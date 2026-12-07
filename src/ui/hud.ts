@@ -1,5 +1,5 @@
 import {
-  ABILITY_SLOTS, DAMAGE_NAME, DAMAGE_NOTE, HEROES, HERO_ORDER,
+  ABILITY_SLOTS, CLASS_NAME, DAMAGE_NAME, DAMAGE_NOTE, HEROES, HERO_ORDER, heroClasses,
   type AbilityDef, type AbilitySlot, type DamageType, type HeroDef, type HeroId, type TalentDef,
 } from '../data/heroes';
 import { ITEMS, ITEM_SLOTS, STIM_PRICE, type ItemId } from '../data/items';
@@ -51,9 +51,14 @@ function typeTag(type: DamageType | 'none', short = false): string {
   return `<span class="dt dt-${type}" title="${DAMAGE_NOTE[type]}">${DAMAGE_NAME[type]}</span>`;
 }
 
-const abilIcon = (def: AbilityDef): string => `<i class="ic" style="${sheetIcon('abil', def.icon)}"></i>`;
-const passiveIcon = (id: PassiveId): string => `<i class="ic" style="${sheetIcon('passives', PASSIVES[id].icon)}"></i>`;
-const itemIcon = (id: ItemId): string => `<i class="ic" style="${sheetIcon('items', ITEMS[id].icon)}"></i>`;
+const abilIcon = (def: AbilityDef): string => `<i class="ic" style="${sheetIcon(def.sheet ?? 'abil', def.icon)}"></i>`;
+const passiveIcon = (id: PassiveId): string => `<i class="ic" style="${sheetIcon(PASSIVES[id].sheet ?? 'passives', PASSIVES[id].icon)}"></i>`;
+const itemIcon = (id: ItemId): string => `<i class="ic" style="${sheetIcon(ITEMS[id].sheet ?? 'items', ITEMS[id].icon)}"></i>`;
+/** Для кого вещь: показываем в Арсенале. */
+const itemFor = (id: ItemId): string => {
+  const f = ITEMS[id].for;
+  return f ? `<i class="for for-${f[0]}">${f.map((c) => CLASS_NAME[c]).join(', ')}</i>` : '';
+};
 const portrait = (def: HeroDef): string => `<i class="ic" style="${sheetIcon('portraits', def.portrait, 3, 2)}"></i>`;
 
 function abilityText(def: AbilityDef, level = 0): string {
@@ -554,7 +559,7 @@ export class Hud {
     const id = world.hero.def.id;
     if (id === 'kharn') return slot === 'r' && world.raging;
     if (id === 'loken') return (slot === 'e' && world.on('stanceUntil')) || (slot === 'w' && world.on('howlUntil'));
-    if (id === 'tarvitz') return (slot === 'w' && world.on('parryUntil')) || (slot === 'e' && world.on('bannerUntil'));
+    if (id === 'tarvitz') return slot === 'e' && world.on('bannerUntil');
     return false;
   }
 
@@ -599,7 +604,7 @@ export class Hud {
       const a = this.abil[slot];
       const adef = def.abilities[slot];
       a.state = '';
-      a.root.querySelector<HTMLElement>('.ab-icon')!.style.cssText = sheetIcon('abil', adef.icon);
+      a.root.querySelector<HTMLElement>('.ab-icon')!.style.cssText = sheetIcon(adef.sheet ?? 'abil', adef.icon);
       a.root.querySelector<HTMLElement>('.ab-type')!.className = `ab-type dt-${adef.type}`;
       a.root.classList.remove('ready-flash');
     }
@@ -628,7 +633,6 @@ export class Hud {
     }).join('');
 
     const d = HEROES[this.selHero];
-    const ranged = !!d.shotSpeed;
     const stat = (label: string, value: string): string => `<div><b>${value}</b><span>${label}</span></div>`;
     const abilities = ABILITY_SLOTS.map((slot) => {
       const a = d.abilities[slot];
@@ -655,7 +659,7 @@ export class Hud {
         ${stat('броня', num(d.armor))}
         ${stat('урон', String(d.damage))}
         ${stat('удар раз в', `${num(d.attackInterval)} с`)}
-        ${stat(ranged ? 'стрелок' : 'ближний бой', String(d.attackRange))}
+        ${stat(heroClasses(d).map((c) => CLASS_NAME[c]).join(' · '), String(d.attackRange))}
         <div class="wide"><b>${typeTag(d.attackType)}</b><span>${d.attackName}</span></div>
       </div>
       <div class="hi-innate"><b>${d.innate.name}.</b> ${d.innate.text}</div>
@@ -750,7 +754,7 @@ export class Hud {
         if (!id) return '<div class="tile sold"><span>куплено</span></div>';
         const it = ITEMS[id];
         return `<button class="tile${is('shop', i)}${h.gold < it.price ? ' poor' : ''}" data-act="shop" data-i="${i}">
-          ${itemIcon(id)}<b>${it.name}</b><em>${it.price}</em></button>`;
+          ${itemIcon(id)}<b>${it.name}</b>${itemFor(id)}<em>${it.price}</em></button>`;
       })
       .join('');
 
@@ -833,7 +837,7 @@ export class Hud {
       if (!id) return '';
       const it = ITEMS[id];
       const full = h.items.length >= ITEM_SLOTS;
-      return box(itemIcon(id), it.name, it.stat, it.text, buy(`Купить · ${it.price}`, !full && h.gold >= it.price, full ? 'Нет места: 6 предметов' : 'Не хватает реквизиций'));
+      return box(itemIcon(id), it.name + ' ' + itemFor(id), it.stat, it.text, buy(`Купить · ${it.price}`, !full && h.gold >= it.price, full ? 'Нет места: 6 предметов' : 'Не хватает реквизиций'));
     }
     if (s.kind === 'own') {
       const id = h.items[s.i];

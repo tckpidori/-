@@ -39,6 +39,18 @@ interface UnitView {
   tinted: number;
   /** Под юнитом ободок, а не тень. */
   ring?: boolean;
+  /** Анимация: прошлая позиция, фаза шага, сглаженная скорость и поворот. */
+  px: number;
+  py: number;
+  phase: number;
+  spd: number;
+  rot: number;
+}
+
+/** Картинка зоны на земле (огонь, лужа, разлом, знамя). */
+interface ZoneView {
+  img: Phaser.GameObjects.Image;
+  key: string;
 }
 
 interface FloatText {
@@ -67,6 +79,9 @@ interface Shape {
   tele: Telegraph | null;
 }
 
+/** Какая картинка у какой зоны на земле. */
+const ZONE_ART: Record<string, string> = { fire: 'u_flame', pool: 'u_bloodpool', rift: 'u_rift', banner: 'u_banner' };
+
 const D = { ground: 0, decal: 1, zone: 2, tele: 3, orb: 4, shadow: 5, unit: 10, hero: 11, top: 13, shot: 14, fx: 15, bars: 16, text: 17 } as const;
 
 function turn(cur: number, target: number, maxStep: number): number {
@@ -89,7 +104,12 @@ export class GameScene extends Phaser.Scene {
   private enemyViews = new Map<number, UnitView & { e: Enemy }>();
   private allyViews = new Map<number, UnitView & { a: Ally }>();
   private shotViews = new Map<number, Phaser.GameObjects.Image>();
-  private heroShotViews = new Map<number, Phaser.GameObjects.Image>();
+  private heroShotViews = new Map<number, { img: Phaser.GameObjects.Image; key: string }>();
+  private zoneViews = new Map<number, ZoneView>();
+  private skullImg!: Phaser.GameObjects.Image;
+  private skullShadow!: Phaser.GameObjects.Image;
+  private psyOrbs: Phaser.GameObjects.Image[] = [];
+  private crucible: Phaser.GameObjects.Image[] = [];
   private orbViews = new Map<number, { img: Phaser.GameObjects.Image; key: string }>();
   private pools = new Map<string, Phaser.GameObjects.Image[]>();
   private decals: Phaser.GameObjects.Image[] = [];
@@ -123,6 +143,13 @@ export class GameScene extends Phaser.Scene {
   private trailT = 0;
   private camX = 0;
   private camY = 0;
+  /** Анимация героя: шаги, вспышка каста, отдача от удара по нему. */
+  private heroPx = 0;
+  private heroPy = 0;
+  private heroPhase = 0;
+  private heroSpd = 0;
+  private castPulse = 0;
+  private hurtKick = 0;
 
   constructor() {
     super('game');
@@ -223,6 +250,16 @@ export class GameScene extends Phaser.Scene {
     this.heroGlow = this.add.image(0, 0, 'glow').setBlendMode(Phaser.BlendModes.ADD).setDepth(D.shadow).setVisible(false);
     this.heroBody = this.add.image(0, 0, 'u_kharn').setDepth(D.hero);
 
+    // Вещи, которые летают рядом с героем.
+    this.skullShadow = this.add.image(0, 0, 'shadow').setDepth(D.shadow).setAlpha(0.5).setVisible(false);
+    this.skullImg = this.add.image(0, 0, 'u_servoskull').setDepth(D.top).setScale(44 / 96).setVisible(false);
+    for (let i = 0; i < 3; i++) {
+      this.psyOrbs.push(this.add.image(0, 0, 'u_psyorb').setDepth(D.top).setBlendMode(Phaser.BlendModes.ADD).setVisible(false));
+    }
+    for (let i = 0; i < 8; i++) {
+      this.crucible.push(this.add.image(0, 0, 'u_flame').setDepth(D.zone).setBlendMode(Phaser.BlendModes.ADD).setVisible(false));
+    }
+
     this.scale.on('resize', this.applyZoom, this);
     this.applyZoom();
     this.bind(this.bridge.world());
@@ -248,8 +285,10 @@ export class GameScene extends Phaser.Scene {
     this.allyViews.clear();
     for (const s of this.shotViews.values()) this.release('bolt', s);
     this.shotViews.clear();
-    for (const s of this.heroShotViews.values()) this.release('streak', s);
+    for (const s of this.heroShotViews.values()) this.release(s.key, s.img);
     this.heroShotViews.clear();
+    for (const z of this.zoneViews.values()) this.release(z.key, z.img);
+    this.zoneViews.clear();
     for (const o of this.orbViews.values()) this.release(o.key, o.img);
     this.orbViews.clear();
     for (const d of this.decals) d.setVisible(false);
@@ -269,6 +308,11 @@ export class GameScene extends Phaser.Scene {
     this.camX = h.x;
     this.camY = h.y;
     this.heroRot = h.facing;
+    this.heroPx = h.x;
+    this.heroPy = h.y;
+    this.heroSpd = 0;
+    this.castPulse = 0;
+    this.hurtKick = 0;
     this.heroFrame = '';
     this.setHeroFrame(false);
     this.heroRing.setScale((h.r * 1.55) / 40 / SS);
@@ -296,13 +340,32 @@ export class GameScene extends Phaser.Scene {
           this.stop(0.05);
         }
         v.shadow.setVisible(false);
-        v.body.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
+        // Белая вспышка, потом тело валится набок, темнеет и тает.
+        const body = v.body;
+        const s0 = body.scale;
+        const side = enemy.id % 2 ? 1 : -1;
+        const hero = this.world.hero;
+        const away = Math.atan2(enemy.y - hero.y, enemy.x - hero.x);
+        body.setTint(0xb0a090).setTintMode(Phaser.TintModes.ADD).setDepth(D.unit - 1);
         this.tweens.add({
-          targets: v.body,
-          alpha: 0,
-          scale: v.body.scale * 1.3,
-          duration: 140,
-          onComplete: () => this.releaseUnit(v),
+          targets: body,
+          scale: s0 * 1.12,
+          duration: 50,
+          onComplete: () => {
+            body.setTint(0x6a4a44).setTintMode(Phaser.TintModes.MULTIPLY);
+            this.tweens.add({
+              targets: body,
+              x: body.x + Math.cos(away) * 16,
+              y: body.y + Math.sin(away) * 16,
+              rotation: body.rotation + side * 1.1,
+              scale: s0 * 0.86,
+              duration: 260,
+              ease: 'Quad.easeOut',
+              onComplete: () => {
+                this.tweens.add({ targets: body, alpha: 0, delay: big ? 500 : 250, duration: 380, onComplete: () => this.releaseUnit(v) });
+              },
+            });
+          },
         });
       }),
     );
@@ -350,6 +413,7 @@ export class GameScene extends Phaser.Scene {
         this.cameras.main.shake(120, clamp(amount / 9000 + 0.003, 0.003, 0.014));
         this.floatText(h.x, h.y - 52, `−${Math.round(amount)}`, type === 'warp' ? '#e07aff' : '#ff5a4a', 23);
         this.blood.explode(5, h.x, h.y);
+        this.hurtKick = 0.14;
         audio.play('hurt');
         haptic(amount > 60 ? 'heavy' : 'medium');
       }),
@@ -490,7 +554,8 @@ export class GameScene extends Phaser.Scene {
     const shadow = this.take('heroRing', D.shadow).setScale((e.r * 1.5) / 40 / SS).setTint(e.def.elite ? 0xff7ad9 : 0xff4a3a).setAlpha(0.6);
     body.setPosition(e.x, e.y).setRotation(e.facing).setAlpha(0);
     shadow.setPosition(e.x, e.y);
-    this.enemyViews.set(e.id, { e, body, shadow, key, frame: e.kind, tinted: 0, ring: true });
+    this.dust.explode(e.def.boss ? 18 : 4, e.x, e.y);
+    this.enemyViews.set(e.id, { e, body, shadow, key, frame: e.kind, tinted: 0, ring: true, px: e.x, py: e.y, phase: e.id, spd: 0, rot: e.facing });
   }
 
   private addAlly(a: Ally): void {
@@ -499,7 +564,7 @@ export class GameScene extends Phaser.Scene {
     const shadow = this.take('shadow', D.shadow).setScale((a.r * 2.8) / 64 / SS);
     body.setPosition(a.x, a.y).setRotation(a.facing);
     shadow.setPosition(a.x + 4, a.y + 6);
-    this.allyViews.set(a.id, { a, body, shadow, key, frame: a.kind, tinted: 0 });
+    this.allyViews.set(a.id, { a, body, shadow, key, frame: a.kind, tinted: 0, px: a.x, py: a.y, phase: a.id, spd: 0, rot: a.facing });
   }
 
   /** Стойка или удар: у кого есть вторая картинка, тот вытягивает руку только в момент атаки. */
@@ -533,10 +598,50 @@ export class GameScene extends Phaser.Scene {
   }
 
   private addHeroShot(s: HeroShot): void {
+    const angle = Math.atan2(s.vy, s.vx);
+    if (s.type === 'warp') {
+      // Варп-снаряд — своя картинка: сгусток пси-огня с хвостом.
+      const img = this.take('u_psybolt', D.shot).setBlendMode(Phaser.BlendModes.ADD);
+      img.setPosition(s.x, s.y).setRotation(angle).setScale((s.src === 'attack' ? 62 : 46) / 112);
+      this.heroShotViews.set(s.id, { img, key: 'u_psybolt' });
+      return;
+    }
     const img = this.take('streak', D.shot).setBlendMode(Phaser.BlendModes.ADD).setTint(TYPE_TINT[s.type]);
     const size = s.src === 'attack' ? 1.7 : 1.1;
-    img.setPosition(s.x, s.y).setRotation(Math.atan2(s.vy, s.vx)).setScale(size / SS, (size * 1.3) / SS);
-    this.heroShotViews.set(s.id, img);
+    img.setPosition(s.x, s.y).setRotation(angle).setScale(size / SS, (size * 1.3) / SS);
+    this.heroShotViews.set(s.id, { img, key: 'streak' });
+  }
+
+  /** Картинка, которая летит из точки в точку и исчезает (граната, копьё). */
+  private fly(key: string, x: number, y: number, x2: number, y2: number, px: number, ms: number, arc: number, spin: number, done: () => void): void {
+    const u = UNITS[key.slice(2)];
+    const img = this.take(key, D.shot).setScale(px / (u?.h ?? 64)).setPosition(x, y);
+    const angle = Math.atan2(y2 - y, x2 - x);
+    img.setRotation(angle);
+    const state = { k: 0 };
+    this.tweens.add({
+      targets: state,
+      k: 1,
+      duration: ms,
+      onUpdate: () => {
+        const k = state.k;
+        img.setPosition(x + (x2 - x) * k, y + (y2 - y) * k - Math.sin(k * Math.PI) * arc);
+        if (spin) img.setRotation(angle + k * spin);
+      },
+      onComplete: () => {
+        this.release(key, img);
+        done();
+      },
+    });
+  }
+
+  /** Языки пламени, которые вспыхивают и гаснут (поджог, огненная полоса). */
+  private flame(x: number, y: number, px: number, ms: number, delay = 0): void {
+    const img = this.take('u_flame', D.zone + 1).setBlendMode(Phaser.BlendModes.ADD);
+    const s = px / 160;
+    img.setPosition(x, y).setScale(s * 0.4).setAlpha(0).setRotation((Math.random() - 0.5) * 0.6);
+    this.tweens.add({ targets: img, alpha: 0.95, scale: s, delay, duration: ms * 0.3, ease: 'Quad.easeOut' });
+    this.tweens.add({ targets: img, alpha: 0, scaleY: s * 1.3, delay: delay + ms * 0.3, duration: ms * 0.7, onComplete: () => this.release('u_flame', img) });
   }
 
   private addOrb(o: Orb): { img: Phaser.GameObjects.Image; key: string } {
@@ -646,6 +751,7 @@ export class GameScene extends Phaser.Scene {
     const h = this.world.hero;
     const audio = this.bridge.audio;
     const id = h.def.id;
+    this.castPulse = 0.2;
     haptic('light');
     if (id === 'kharn' && slot === 'r') {
       this.waveFx(h.x, h.y, 260, 0xff2010, 500);
@@ -656,7 +762,6 @@ export class GameScene extends Phaser.Scene {
       this.waveFx(h.x, h.y, 130, 0xbfd8ff, 360);
       audio.play('block');
     } else if (id === 'tarvitz' && slot === 'w') {
-      this.waveFx(h.x, h.y, 100, 0xffffff, 260);
       audio.play('swing');
     } else if (id === 'tarvitz' && slot === 'r') {
       this.cameras.main.flash(200, 110, 60, 150);
@@ -749,6 +854,7 @@ export class GameScene extends Phaser.Scene {
         for (let i = 1; i <= 12; i++) {
           const k = i / 12;
           this.embers.explode(3, fx.x + (ex - fx.x) * k, fx.y + (ey - fx.y) * k);
+          if (i % 2 === 0) this.flame(fx.x + (ex - fx.x) * k, fx.y + (ey - fx.y) * k, 90, 520, i * 18);
         }
         cam.shake(120, 0.004);
         audio.play('fire');
@@ -781,18 +887,21 @@ export class GameScene extends Phaser.Scene {
         this.sparks.explode(4, fx.x, fx.y);
         break;
       case 'grenade':
-        this.beam(x2, y2, fx.x, fx.y, 0xffc070, 3, 0.12);
-        this.waveFx(fx.x, fx.y, r, 0xffa030, 300);
-        this.dust.explode(12, fx.x, fx.y);
-        this.sparks.explode(10, fx.x, fx.y);
-        cam.shake(120, 0.004);
-        audio.play('land');
+        this.fly('u_grenade', x2, y2, fx.x, fx.y, 26, 220, 70, Math.PI * 3, () => {
+          this.waveFx(fx.x, fx.y, r, 0xffa030, 300);
+          this.flame(fx.x, fx.y, r * 0.9, 380);
+          this.dust.explode(12, fx.x, fx.y);
+          this.sparks.explode(10, fx.x, fx.y);
+          cam.shake(120, 0.004);
+          audio.play('land');
+        });
         break;
       case 'laser':
         this.beam(fx.x, fx.y, x2, y2, 0xff3020, 2.5, 0.12);
         break;
       case 'ignite':
         this.waveFx(fx.x, fx.y, r, 0xff7a1a, 260);
+        this.flame(fx.x, fx.y, Math.min(r, 120), 420);
         this.embers.explode(8, fx.x, fx.y);
         break;
       case 'guard':
@@ -804,6 +913,89 @@ export class GameScene extends Phaser.Scene {
         this.waveFx(fx.x, fx.y, r + 30, 0xbfe0ff, 420);
         this.sparks.explode(10, fx.x, fx.y);
         audio.play('zap');
+        break;
+      case 'crescent': {
+        // «Серп Хемоса»: широкий белый взмах, след клинка и вспышка конуса.
+        const a = fx.angle ?? this.world.hero.facing;
+        const s = r / 134;
+        this.slashFx(fx.x, fx.y, a, s, 0xe8d8ff, 300, 2.1);
+        this.time.delayedCall(40, () => this.slashFx(fx.x, fx.y, a, s * 0.8, 0xffffff, 240, 1.8));
+        this.shapes.push(this.shape('cone', { x: fx.x, y: fx.y, r, angle: a, half: 1.05, color: 0xc8a8ff, dur: 0.22 }));
+        this.sparks.explode(10, fx.x + Math.cos(a) * r * 0.6, fx.y + Math.sin(a) * r * 0.6);
+        this.spinLeft = 0;
+        this.sinceAttack = 0;
+        this.lastRanged = false;
+        cam.shake(130, 0.006);
+        this.stop(0.05);
+        audio.play('q');
+        haptic('medium');
+        break;
+      }
+      case 'cleave':
+        this.slashFx(fx.x, fx.y, (fx.angle ?? this.world.hero.facing) + Math.PI, r / 134, 0xff8a60, 200, Math.PI * 1.2);
+        break;
+      case 'bash':
+        // Громовой молот: молния бьёт сверху в цель.
+        this.beam(fx.x + 30, fx.y - 220, fx.x, fx.y, 0x9ad0ff, 5, 0.2, 20);
+        this.waveFx(fx.x, fx.y, 90, 0x9ad0ff, 260);
+        this.sparks.explode(12, fx.x, fx.y);
+        this.stop(0.04);
+        audio.play('zap');
+        break;
+      case 'twin': {
+        const a = fx.angle ?? this.world.hero.facing;
+        this.slashFx(fx.x, fx.y, a - 0.35, 0.9, 0xc0e0ff, 170);
+        this.time.delayedCall(70, () => this.slashFx(fx.x, fx.y, a + 0.35, 0.9, 0xc0e0ff, 170));
+        break;
+      }
+      case 'jump':
+        this.waveFx(fx.x, fx.y, r, 0xffd0a0, 320);
+        this.dust.explode(20, fx.x, fx.y);
+        this.embers.explode(8, fx.x, fx.y);
+        cam.shake(180, 0.009);
+        this.stop(0.05);
+        audio.play('land');
+        haptic('heavy');
+        break;
+      case 'spear':
+        // Копьё Тзинча: пси-снаряд летит к цели и взрывается.
+        this.fly('u_psybolt', fx.x, fx.y - 30, x2, y2, 40, 160, 0, 0, () => {
+          this.waveFx(x2, y2, 110, 0x7ae0ff, 320);
+          this.sparks.explode(8, x2, y2);
+        });
+        this.beam(fx.x, fx.y - 30, x2, y2, 0x7ae0ff, 3, 0.2);
+        audio.play('zap');
+        break;
+      case 'halo':
+        this.waveFx(fx.x, fx.y, r, 0xffe070, 420);
+        this.waveFx(fx.x, fx.y, r * 0.6, 0xffffff, 320);
+        this.floatText(fx.x, fx.y - 70, 'ОРЕОЛ', '#ffe070', 22);
+        audio.play('block');
+        haptic('medium');
+        break;
+      case 'refresh':
+        this.waveFx(fx.x, fx.y, 160, 0x7ae0ff, 420);
+        this.sparks.explode(14, fx.x, fx.y);
+        this.floatText(fx.x, fx.y - 70, 'ПЕРЕЗАРЯДКА', '#7ae0ff', 20);
+        audio.play('level');
+        break;
+      case 'rift':
+        this.waveFx(fx.x, fx.y, r, 0xb44aff, 400);
+        this.sparks.explode(8, fx.x, fx.y);
+        audio.play('zap');
+        break;
+      case 'whirl': {
+        const a = this.world.hero.facing;
+        const s = (r + 10) / 134;
+        this.slashFx(fx.x, fx.y, a, s, 0xffd0a0, 240, Math.PI * 1.6);
+        this.slashFx(fx.x, fx.y, a + Math.PI, s, 0xffd0a0, 240, Math.PI * 1.6);
+        this.spinLeft = 0.3;
+        audio.play('swing');
+        break;
+      }
+      case 'burst':
+        this.waveFx(fx.x, fx.y, r, 0xffa030, 200);
+        this.sparks.explode(3, fx.x, fx.y);
         break;
     }
   }
@@ -837,8 +1029,9 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.syncHero(dt);
-    this.syncEnemies();
-    this.syncAllies();
+    this.syncEnemies(this.bridge.paused() ? 0 : dt);
+    this.syncAllies(this.bridge.paused() ? 0 : dt);
+    this.syncGear();
     this.syncShotsAndOrbs();
     this.drawGround();
     this.drawAim();
@@ -878,7 +1071,7 @@ export class GameScene extends Phaser.Scene {
     const base = (h.r * HERO_VIS) / BODY;
     let lift = 0;
     let grow = 1;
-    if (h.leap && h.leap.kind === 'leap') {
+    if (h.leap && (h.leap.kind === 'leap' || h.leap.kind === 'jump')) {
       const k = clamp(h.leap.t / h.leap.dur, 0, 1);
       const arc = Math.sin(k * Math.PI);
       lift = arc * 70;
@@ -913,12 +1106,48 @@ export class GameScene extends Phaser.Scene {
     this.heroRot = h.leap ? target : turn(this.heroRot, target, 22 * dt);
     let rot = this.heroRot + offset;
     if (this.spinLeft > 0) rot += (1 - this.spinLeft / 0.3) * Math.PI * 2;
-    const hx = h.x + Math.cos(target) * lunge;
-    const hy = h.y + Math.sin(target) * lunge - lift;
+
+    // Шаги: корпус покачивается в такт, на каждом шаге — пыль из-под ног.
+    const moved = Math.hypot(h.x - this.heroPx, h.y - this.heroPy);
+    this.heroPx = h.x;
+    this.heroPy = h.y;
+    let sway = 0;
+    let side = 0;
+    let pulse = 1 + Math.sin(this.clock * 3) * 0.012;
+    if (dt > 0 && !h.leap && !h.dead) {
+      this.heroSpd += (Math.min(moved / dt, 600) - this.heroSpd) * Math.min(1, dt * 12);
+      const walk = clamp(this.heroSpd / 200, 0, 1);
+      const before = Math.floor(this.heroPhase / Math.PI);
+      this.heroPhase += moved * 0.075;
+      if (walk > 0.3 && Math.floor(this.heroPhase / Math.PI) !== before) {
+        this.dust.explode(2, h.x - Math.cos(h.facing) * 14, h.y - Math.sin(h.facing) * 14);
+      }
+      const st = Math.sin(this.heroPhase);
+      if (!strike) sway = st * 0.1 * walk;
+      side = st * 3.5 * walk;
+      pulse += Math.abs(st) * 0.035 * walk;
+    }
+    if (this.castPulse > 0) {
+      this.castPulse = Math.max(0, this.castPulse - dt);
+      pulse += Math.sin((this.castPulse / 0.2) * Math.PI) * 0.12;
+    }
+    let sx = 1;
+    if (this.hurtKick > 0) {
+      this.hurtKick = Math.max(0, this.hurtKick - dt);
+      sx = 1 - (this.hurtKick / 0.14) * 0.12;
+    }
+    rot += sway;
+    const perp = this.heroRot + Math.PI / 2;
+    const hx = h.x + Math.cos(target) * lunge + Math.cos(perp) * side;
+    const hy = h.y + Math.sin(target) * lunge + Math.sin(perp) * side - lift;
 
     this.heroShadow.setPosition(h.x + 4, h.y + 7).setScale((h.r * 2.9 * (1 - (grow - 1) * 0.8)) / 64 / SS).setAlpha(h.dead ? 0 : 1);
     this.heroRing.setPosition(h.x, h.y).setAlpha(h.dead || h.leap ? 0 : 0.85);
-    this.heroBody.setPosition(hx, hy).setRotation(rot).setScale(base * grow).setVisible(!h.dead);
+    this.heroBody
+      .setPosition(hx, hy)
+      .setRotation(rot)
+      .setScale(base * grow * pulse * sx, base * grow * pulse)
+      .setVisible(!h.dead);
 
     const hurt = world.time - h.hurtAt < 0.09;
     if (hurt) this.heroBody.setTint(0xff5a4a).setTintMode(Phaser.TintModes.FILL);
@@ -942,7 +1171,7 @@ export class GameScene extends Phaser.Scene {
     let glow = 0;
     let size = 3.6;
     if (world.raging) glow = 0xff2010;
-    else if (world.on('parryUntil')) glow = 0xffffff;
+    else if (world.on('haloUntil')) glow = 0xffe070;
     else if (world.on('stanceUntil')) glow = 0x8ab8ff;
     else if (h.shield > 0) glow = 0xffd66e;
     else if (world.on('howlUntil')) {
@@ -959,21 +1188,70 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private syncEnemies(): void {
+  /** Покачивание при ходьбе: шаг, наклон корпуса и сдвиг вбок. Возвращает силу ходьбы 0..1. */
+  private walkAnim(v: UnitView, x: number, y: number, dt: number, stride: number): number {
+    const moved = Math.hypot(x - v.px, y - v.py);
+    v.px = x;
+    v.py = y;
+    if (dt <= 0) return clamp(v.spd / 120, 0, 1);
+    v.spd += (Math.min(moved / dt, 500) - v.spd) * Math.min(1, dt * 10);
+    v.phase += moved * stride;
+    return clamp(v.spd / 120, 0, 1);
+  }
+
+  private syncEnemies(dt: number): void {
     const world = this.world;
     const g = this.barGfx;
+    const hero = world.hero;
     g.clear();
     let embers = 0;
     for (const v of this.enemyViews.values()) {
       const e = v.e;
       if (e.dead) continue;
-      const age = world.time - e.bornAt;
+      const t = world.time;
+      const age = t - e.bornAt;
+      const base = (e.r * (e.kind === 'lucius' ? UNIT_VIS * 1.3 : UNIT_VIS)) / BODY;
+      const walk = this.walkAnim(v, e.x, e.y, dt, 0.11);
+      v.rot = dt > 0 ? turn(v.rot, e.facing, 14 * dt) : v.rot;
       // «Танец клинков»: капитан крутится, пока готовит круговой удар.
       const whirl = e.pending === 'dance' || e.pending === 'dance2' ? this.clock * 16 : 0;
-      v.body.setPosition(e.x, e.y).setRotation(e.facing + whirl).setAlpha(age < 0.35 ? age / 0.35 : 1);
+      const st = Math.sin(v.phase);
+      let rot = v.rot + whirl + st * 0.12 * walk;
+      let fwd = 0;
+      let side = st * 3 * walk;
+      let sx = 1 + Math.abs(st) * 0.04 * walk + Math.sin(this.clock * 3 + e.id) * 0.015;
+      let sy = sx;
+      // Замах: отклоняется назад и «собирается». Удар: выпад вперёд.
+      if (e.state === 'windup') {
+        fwd = -5;
+        rot += Math.sin(this.clock * 30) * 0.03;
+        sx *= 1.06;
+        sy *= 1.06;
+      } else if (t - e.atkAt < 0.2) {
+        const k = (t - e.atkAt) / 0.2;
+        fwd = Math.sin(k * Math.PI) * 10;
+      }
+      // Получил удар: отшатывается от героя и сплющивается.
+      let kx = 0;
+      let ky = 0;
+      const hk = t - e.hitAt;
+      if (hk < 0.12) {
+        const k = 1 - hk / 0.12;
+        const away = Math.atan2(e.y - hero.y, e.x - hero.x);
+        kx = Math.cos(away) * 5 * k;
+        ky = Math.sin(away) * 5 * k;
+        sx *= 1 - 0.1 * k;
+      }
+      // Появление: поднимается из-под земли.
+      const rise = age < 0.35 ? 0.6 + (age / 0.35) * 0.4 : 1;
+      const perp = v.rot + Math.PI / 2;
+      v.body
+        .setPosition(e.x + Math.cos(v.rot) * fwd + Math.cos(perp) * side + kx, e.y + Math.sin(v.rot) * fwd + Math.sin(perp) * side + ky)
+        .setRotation(rot)
+        .setScale(base * sx * rise, base * sy * rise)
+        .setAlpha(age < 0.35 ? age / 0.35 : 1);
       v.shadow.setPosition(e.x, e.y);
 
-      const t = world.time;
       const guard = t < e.guardUntil;
       const striking = !guard && (e.state === 'windup' || e.state === 'dash' || e.state === 'burst' || t - e.atkAt < 0.22);
       this.setFrame(v, striking ? `${e.kind}_atk` : e.kind);
@@ -996,7 +1274,8 @@ export class GameScene extends Phaser.Scene {
       else if (e.rage) tint = 9;
       if (tint !== v.tinted) {
         v.tinted = tint;
-        if (tint === 1) v.body.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
+        // Вспышка удара: высветляем, а не заливаем белым — иначе мягкая тень картинки превращается в белое облако.
+        if (tint === 1) v.body.setTint(0x9a8a80).setTintMode(Phaser.TintModes.ADD);
         else if (tint === 2) v.body.setTint(0xfff08a).setTintMode(Phaser.TintModes.MULTIPLY);
         else if (tint === 3) v.body.setTint(0x9ac0ff).setTintMode(Phaser.TintModes.MULTIPLY);
         else if (tint === 4) v.body.setTint(0xffb0a0).setTintMode(Phaser.TintModes.MULTIPLY);
@@ -1045,31 +1324,69 @@ export class GameScene extends Phaser.Scene {
         g.fillStyle(0xffd66e, 1);
         g.fillRect(x, y - 3, w * clamp(h.shield / h.maxHp, 0, 1), 2);
       }
-      if (world.has('skull')) {
-        const sx = h.x + Math.cos(this.clock * 1.6) * 8;
-        const sy = h.y - 44 + Math.sin(this.clock * 2.3) * 3;
-        g.fillStyle(0x000000, 0.6);
-        g.fillCircle(sx, sy, 8);
-        g.fillStyle(0xe8e0c8, 1);
-        g.fillCircle(sx, sy, 6.5);
-        g.fillStyle(0xff3020, 1);
-        g.fillCircle(sx + 2, sy, 2);
-      }
     }
   }
 
-  private syncAllies(): void {
+  /** Вещи героя, у которых есть тело: сервочереп, пси-сферы, пламя горнила. */
+  private syncGear(): void {
+    const world = this.world;
+    const h = world.hero;
+    const alive = !h.dead;
+
+    const skull = alive && world.has('skull');
+    this.skullImg.setVisible(skull);
+    this.skullShadow.setVisible(skull);
+    if (skull) {
+      // Череп висит над левым плечом, чтобы не прятаться под полоской здоровья.
+      const sx = h.x - 38 + Math.cos(this.clock * 1.6) * 6;
+      const sy = h.y - 30 + Math.sin(this.clock * 2.3) * 4;
+      const near = world.nearestEnemy(h.x, h.y, 380);
+      const look = near ? Math.atan2(near.y - sy, near.x - sx) : 0;
+      this.skullImg.setPosition(sx, sy).setRotation(Math.sin(this.clock * 1.3) * 0.15).setFlipX(near ? Math.cos(look) < 0 : false);
+      this.skullShadow.setPosition(sx + 6, sy + 34).setScale(0.45 / SS);
+    }
+
+    const orbs = alive ? world.orbPositions() : [];
+    for (let i = 0; i < this.psyOrbs.length; i++) {
+      const img = this.psyOrbs[i];
+      const o = orbs[i];
+      img.setVisible(!!o);
+      if (o) img.setPosition(o.x, o.y).setRotation(this.clock * 4 + i).setScale((34 + Math.sin(this.clock * 9 + i) * 4) / 96);
+    }
+
+    const fire = alive && world.has('crucible');
+    for (let i = 0; i < this.crucible.length; i++) {
+      const img = this.crucible[i];
+      img.setVisible(fire);
+      if (!fire) continue;
+      const a = this.clock * 0.8 + (i / this.crucible.length) * Math.PI * 2;
+      const flick = 0.85 + Math.sin(this.clock * 18 + i * 1.7) * 0.15;
+      img.setPosition(h.x + Math.cos(a) * 225, h.y + Math.sin(a) * 225).setScale(0.26 * flick, 0.3 * flick).setAlpha(0.7);
+    }
+  }
+
+  private syncAllies(dt: number): void {
     const world = this.world;
     for (const v of this.allyViews.values()) {
       const a = v.a;
       if (a.dead) continue;
       const age = world.time - a.bornAt;
-      const punch = world.time - a.attackAt < 0.1 ? 1.12 : 1;
+      const ak = world.time - a.attackAt;
+      const punch = ak < 0.16 ? 1 + Math.sin((ak / 0.16) * Math.PI) * 0.12 : 1;
       const base = (a.r * UNIT_VIS) / BODY;
       const left = a.until - world.time;
       // Перед исчезновением союзник мигает.
       const fade = left < 1.5 ? 0.45 + Math.abs(Math.sin(this.clock * 12)) * 0.4 : a.kind === 'ghost' ? 0.9 : 1;
-      v.body.setPosition(a.x, a.y).setRotation(a.facing).setScale(base * punch).setAlpha(age < 0.3 ? (age / 0.3) * fade : fade);
+      const walk = a.kind === 'turret' ? 0 : this.walkAnim(v, a.x, a.y, dt, a.kind === 'wolf' ? 0.16 : 0.11);
+      v.rot = dt > 0 ? turn(v.rot, a.facing, 16 * dt) : v.rot;
+      const st = Math.sin(v.phase);
+      const lunge = ak < 0.16 ? Math.sin((ak / 0.16) * Math.PI) * 7 : 0;
+      const rise = age < 0.3 ? 0.7 + (age / 0.3) * 0.3 : 1;
+      v.body
+        .setPosition(a.x + Math.cos(v.rot) * lunge, a.y + Math.sin(v.rot) * lunge)
+        .setRotation(a.kind === 'turret' ? a.facing : v.rot + st * 0.13 * walk)
+        .setScale(base * punch * rise * (1 + Math.abs(st) * 0.04 * walk))
+        .setAlpha(age < 0.3 ? (age / 0.3) * fade : fade);
       v.shadow.setPosition(a.x + 4, a.y + 6);
     }
   }
@@ -1085,11 +1402,17 @@ export class GameScene extends Phaser.Scene {
       this.shotViews.delete(id);
     }
 
-    for (const img of this.heroShotViews.values()) img.setData('seen', false);
-    for (const s of world.heroShots) this.heroShotViews.get(s.id)?.setPosition(s.x, s.y).setData('seen', true);
-    for (const [id, img] of this.heroShotViews) {
-      if (img.getData('seen')) continue;
-      this.release('streak', img);
+    for (const v of this.heroShotViews.values()) v.img.setData('seen', false);
+    for (const s of world.heroShots) {
+      const v = this.heroShotViews.get(s.id);
+      if (!v) continue;
+      v.img.setPosition(s.x, s.y).setData('seen', true);
+      if (v.key === 'u_psybolt') v.img.setAlpha(0.85 + Math.sin(this.clock * 30 + s.id) * 0.15);
+    }
+    for (const [id, v] of this.heroShotViews) {
+      if (v.img.getData('seen')) continue;
+      if (v.key === 'u_psybolt') this.sparks.explode(2, v.img.x, v.img.y);
+      this.release(v.key, v.img);
       this.heroShotViews.delete(id);
     }
 
@@ -1113,30 +1436,52 @@ export class GameScene extends Phaser.Scene {
     const world = this.world;
     const z = this.zoneGfx;
     z.clear();
+    for (const v of this.zoneViews.values()) v.img.setData('seen', false);
     for (const zone of world.zones) {
       const a = clamp(zone.until - world.time, 0, 1);
+      let v = this.zoneViews.get(zone.id);
+      if (!v) {
+        const key = ZONE_ART[zone.kind];
+        const img = this.take(key, zone.kind === 'banner' ? D.unit : D.zone);
+        const u = UNITS[key.slice(2)];
+        img.setOrigin(u.ox, u.oy).setRotation(zone.kind === 'pool' ? zone.id * 1.3 : 0).setAlpha(0);
+        if (zone.kind === 'fire' || zone.kind === 'rift') img.setBlendMode(Phaser.BlendModes.ADD);
+        v = { img, key };
+        this.zoneViews.set(zone.id, v);
+        if (zone.kind === 'banner') this.dust.explode(10, zone.x, zone.y);
+      }
+      const img = v.img;
+      img.setData('seen', true);
+      // Появляется за 0,2 с, гаснет в последнюю секунду.
+      const fadeIn = Math.min(1, img.alpha + 0.12);
       if (zone.kind === 'fire') {
         const flick = 0.8 + Math.sin(this.clock * 20 + zone.id) * 0.2;
-        z.fillStyle(0xff5a10, 0.3 * a * flick);
+        z.fillStyle(0xff5a10, 0.18 * a * flick);
         z.fillCircle(zone.x, zone.y, zone.r);
-        z.fillStyle(0xffc040, 0.22 * a * flick);
-        z.fillCircle(zone.x, zone.y, zone.r * 0.55);
+        const s = (zone.r * 2.2) / 160;
+        img.setPosition(zone.x, zone.y).setScale(s * (0.95 + flick * 0.08), s * (0.9 + flick * 0.2)).setAlpha(Math.min(fadeIn, a) * 0.9);
       } else if (zone.kind === 'banner') {
-        z.fillStyle(0xffd66e, 0.08 * a);
+        z.fillStyle(0xffd66e, 0.07 * a);
         z.fillCircle(zone.x, zone.y, zone.r);
-        z.lineStyle(4, 0xffd66e, 0.7 * a);
+        z.lineStyle(4, 0xffd66e, (0.5 + Math.sin(this.clock * 4) * 0.2) * a);
         z.strokeCircle(zone.x, zone.y, zone.r);
-        z.fillStyle(0x5a2a80, a);
-        z.fillRect(zone.x - 3, zone.y - 26, 22, 16);
-        z.fillStyle(0xffd66e, a);
-        z.fillRect(zone.x - 4, zone.y - 28, 4, 34);
-        z.fillCircle(zone.x - 2, zone.y + 6, 6);
+        img.setPosition(zone.x, zone.y).setScale(96 / 150).setRotation(Math.sin(this.clock * 2.2) * 0.05).setAlpha(Math.min(fadeIn, a));
+      } else if (zone.kind === 'rift') {
+        z.fillStyle(0x3a0a5a, 0.35 * a);
+        z.fillCircle(zone.x, zone.y, zone.r);
+        z.lineStyle(3, 0xb44aff, 0.5 * a);
+        z.strokeCircle(zone.x, zone.y, zone.r * (0.9 + Math.sin(this.clock * 6) * 0.08));
+        img.setPosition(zone.x, zone.y).setRotation(-this.clock * 2.4).setScale((zone.r * 1.9) / 160).setAlpha(Math.min(fadeIn, a));
       } else {
-        z.fillStyle(0x5e0808, 0.45 * a);
-        z.fillCircle(zone.x, zone.y, zone.r);
-        z.lineStyle(3, 0xa01010, 0.6 * a);
+        z.lineStyle(3, 0xa01010, 0.45 * a);
         z.strokeCircle(zone.x, zone.y, zone.r);
+        img.setPosition(zone.x, zone.y).setScale((zone.r * 2.3) / 160).setAlpha(Math.min(fadeIn, a) * 0.9);
       }
+    }
+    for (const [id, v] of this.zoneViews) {
+      if (v.img.getData('seen')) continue;
+      this.release(v.key, v.img);
+      this.zoneViews.delete(id);
     }
 
     const g = this.teleGfx;

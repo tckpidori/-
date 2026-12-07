@@ -7,14 +7,16 @@ import {
   HEROES,
   MAX_LEVEL,
   cooldownAt,
+  heroClasses,
   xpForLevel,
   type AbilitySlot,
+  type HeroClass,
   type DamageType,
   type HeroDef,
   type HeroId,
   type TalentDef,
 } from '../data/heroes';
-import { ITEMS, ITEM_IDS, ITEM_SLOTS, REROLL_PRICE, STIM_PRICE, type ItemId } from '../data/items';
+import { ITEMS, ITEM_IDS, ITEM_SLOTS, REROLL_PRICE, STIM_PRICE, itemFits, type ItemId } from '../data/items';
 import { PASSIVES, PASSIVE_IDS, PASSIVE_PRICE, PASSIVE_SLOTS, type PassiveId } from '../data/passives';
 import { ARENA, MAX_ALIVE, PILLARS, roundDef, type RoundDef } from '../data/rounds';
 import { KITS } from './kits';
@@ -88,6 +90,8 @@ export interface Enemy {
   atkAt: number;
   /** Момент последнего попадания — для вспышки на экране. */
   hitAt: number;
+  /** Когда последний раз задела пси-сфера «Кольца Тзинча». */
+  orbAt?: number;
   bornAt: number;
   dead: boolean;
 }
@@ -178,7 +182,7 @@ export interface Orb {
   dead: boolean;
 }
 
-export type ZoneKind = 'pool' | 'fire' | 'banner';
+export type ZoneKind = 'pool' | 'fire' | 'banner' | 'rift';
 
 export interface Zone {
   id: number;
@@ -207,7 +211,8 @@ export interface Aim {
 }
 
 export interface Leap {
-  kind: 'leap' | 'dash';
+  /** jump — прыжок «Прыжкового ранца», не способность. */
+  kind: 'leap' | 'dash' | 'jump';
   slot: AbilitySlot;
   t: number;
   dur: number;
@@ -246,6 +251,8 @@ export interface Mods {
   regen: number;
   evasion: number;
   warpRes: number;
+  /** Дальность атаки. */
+  range: number;
 }
 
 export interface Hero {
@@ -283,6 +290,7 @@ export interface Hero {
   regen: number;
   evasion: number;
   warpRes: number;
+  range: number;
   /** Время до следующей атаки. */
   atkCd: number;
   /** Остаток замаха; меньше 0 — замаха нет. */
@@ -326,7 +334,8 @@ export interface CampState {
 export interface Fx {
   kind:
     | 'spin' | 'land' | 'roar' | 'dash' | 'howl' | 'counter' | 'parry' | 'banner' | 'blink' | 'lane' | 'cone'
-    | 'gaze' | 'rubric' | 'bolt' | 'nova' | 'grenade' | 'laser' | 'ignite' | 'block' | 'summon' | 'guard';
+    | 'gaze' | 'rubric' | 'bolt' | 'nova' | 'grenade' | 'laser' | 'ignite' | 'block' | 'summon' | 'guard'
+    | 'crescent' | 'cleave' | 'bash' | 'twin' | 'jump' | 'spear' | 'halo' | 'refresh' | 'rift' | 'whirl' | 'burst';
   x: number;
   y: number;
   x2?: number;
@@ -399,6 +408,8 @@ export class World {
   readonly rng: Rng;
   readonly hero: Hero;
   readonly kit: Kit;
+  /** Ближний бой, стрелок, псайкер: от этого зависят товары и пассивки. */
+  readonly classes: HeroClass[];
   readonly enemies: Enemy[] = [];
   readonly teles: Telegraph[] = [];
   readonly shots: Shot[] = [];
@@ -442,6 +453,7 @@ export class World {
     this.rng = new Rng(seed);
     const def = HEROES[heroId];
     this.kit = KITS[heroId] ?? KITS.kharn!;
+    this.classes = heroClasses(def);
     const mk = (): AbilityState => ({ level: 0, cd: 0, cdMax: 1 });
     this.hero = {
       def,
@@ -476,6 +488,7 @@ export class World {
       regen: def.regen,
       evasion: 0,
       warpRes: def.warpRes,
+      range: def.attackRange,
       atkCd: 0.3,
       swing: -1,
       swingDur: 0,
@@ -559,7 +572,7 @@ export class World {
     const m: Mods = {
       hp: h.baseHp, hpMult: 1, armor: h.baseArmor, armorMult: 1, dmg: h.baseDamage, atkMult: 1, strike: 1, interval: 1,
       haste: 1, speed: d.speed, crit: d.critChance, power: 0, cdr: 1, dmgMult: 1, heal: 1, pickup: d.shotSpeed ? 320 : 150,
-      regen: d.regen, evasion: 0, warpRes: d.warpRes,
+      regen: d.regen, evasion: 0, warpRes: d.warpRes, range: d.attackRange,
     };
     for (const id of h.items) {
       switch (id) {
@@ -577,6 +590,29 @@ export class World {
         case 'refractor': if (this.on('refrUntil')) m.haste += 0.1; break;
         case 'skull': m.pickup *= 1.1; break;
         case 'rosary': m.hp += 100; break;
+        case 'eviscerator': m.dmg += 12; break;
+        case 'thunder_hammer': m.dmg += 10; break;
+        case 'chalice': m.dmg += 6; break;
+        case 'storm_shield': m.hp += 200; break;
+        case 'spiked_armor': m.armor += 3; break;
+        case 'twin_blades': m.haste += 0.12; break;
+        case 'jump_pack': m.speed *= 1.08; break;
+        case 'crucible': m.hp += 150; break;
+        case 'long_barrel': m.dmg += 10; m.range += 120; break;
+        case 'arc_rifle': m.haste += 0.08; break;
+        case 'kraken': m.dmg += 8; break;
+        case 'cryo': m.hp += 150; break;
+        case 'autoloader': m.haste += 0.1; break;
+        case 'camo_cloak': m.haste += 0.12; m.evasion += 0.2; break;
+        case 'grimoire': m.power += 0.15; break;
+        case 'warp_core': m.cdr *= 0.8; m.hp += 100; break;
+        case 'idol': m.power += 0.05; break;
+        case 'spear': m.power += 0.05; break;
+        case 'bloodstone': m.hp += 250; break;
+        case 'tesseract': m.cdr *= 0.9; break;
+        case 'iron_halo': m.armor += 3; break;
+        case 'greaves': m.speed *= 1.12; m.dmg += 5; break;
+        case 'standard': m.dmgMult *= 1.1; break;
         default: break;
       }
     }
@@ -629,6 +665,7 @@ export class World {
     h.regen = m.regen;
     h.evasion = m.evasion;
     h.warpRes = m.warpRes;
+    h.range = m.range;
     const maxHp = Math.round(m.hp * m.hpMult);
     if (maxHp !== h.maxHp) {
       if (maxHp > h.maxHp && !h.dead) h.hp += maxHp - h.maxHp;
@@ -668,7 +705,9 @@ export class World {
   private rollPassives(count: number, allowOwned = false): PassiveId[] {
     const h = this.hero;
     const pool = PASSIVE_IDS.filter((id) => {
-      if (PASSIVES[id].skip?.includes(h.def.id)) return false;
+      const def = PASSIVES[id];
+      if (def.skip?.includes(h.def.id)) return false;
+      if (def.for && !def.for.some((c) => this.classes.includes(c))) return false;
       const lvl = this.passive(id);
       return lvl === 0 || (allowOwned && lvl < 2);
     });
@@ -720,8 +759,9 @@ export class World {
     let cut = 0;
     if (type === 'phys') {
       const armor = e.armor - (this.time < e.shredUntil ? e.shredAmt : 0);
-      // Огонь пробивает половину брони.
-      cut = this.armorCut(src === 'fire' ? armor * 0.5 : armor);
+      // Огонь и болты «Кракен» пробивают половину брони.
+      const half = src === 'fire' || (src === 'attack' && this.has('kraken'));
+      cut = this.armorCut(half ? armor * 0.5 : armor);
     } else if (type === 'warp') {
       cut = e.warpRes;
     }
@@ -735,6 +775,19 @@ export class World {
     this.stats.dealt += amount;
     this.stats.byType[type] += amount;
     h.v.dealtAcc = (h.v.dealtAcc ?? 0) + amount;
+    if (src === 'attack') {
+      let steal = 0;
+      if (this.has('chalice')) steal += h.hp < h.maxHp * 0.35 ? 0.25 : 0.1;
+      if (this.has('standard')) steal += 0.05;
+      if (steal > 0) this.healHero(amount * steal);
+      if (this.has('cryo')) this.slow(e, 0.3, 2);
+    } else if (src === 'ability') {
+      if (this.has('grimoire')) this.healHero(amount * 0.08);
+      if (this.has('idol')) {
+        e.vulnAmt = this.time < e.vulnUntil ? Math.max(e.vulnAmt, 0.15) : 0.15;
+        e.vulnUntil = Math.max(e.vulnUntil, this.time + 4);
+      }
+    }
     const lethal = e.hp <= 0;
     this.events.emit('hit', { enemy: e, amount, crit, lethal, type, src });
     if (lethal) this.killEnemy(e, false);
@@ -793,6 +846,11 @@ export class World {
       this.fx({ kind: 'block', x: h.x, y: h.y });
       return false;
     }
+    if (this.has('void_shield') && !this.on('voidAt')) {
+      h.v.voidAt = this.time + 12;
+      this.fx({ kind: 'block', x: h.x, y: h.y });
+      return false;
+    }
     if (type === 'warp' && this.has('psi_hood') && !this.on('hoodAt')) {
       h.v.hoodAt = this.time + 20;
       this.fx({ kind: 'block', x: h.x, y: h.y });
@@ -800,6 +858,8 @@ export class World {
     }
     const cut = type === 'phys' ? this.armorCut(h.armor) : type === 'warp' ? h.warpRes : 0;
     let real = Math.max(1, amount * (1 - cut));
+    if (this.has('storm_shield')) real = Math.max(1, real - 18);
+    if (this.on('haloUntil')) real *= 0.5;
     if (this.has('plate') && !this.on('plateAt')) {
       h.v.plateAt = this.time + 6;
       real *= 0.5;
@@ -819,6 +879,16 @@ export class World {
     h.hp -= real;
     h.hurtAt = this.time;
     this.stats.taken += real;
+    if (this.has('spiked_armor')) {
+      const e = this.attackerAt(fromX, fromY);
+      if (e) this.damageEnemy(e, real * 0.35, 'pure', 'item');
+    }
+    if (this.has('iron_halo') && h.hp > 0 && h.hp < h.maxHp * 0.5 && !this.on('haloAt')) {
+      h.v.haloAt = this.time + 30;
+      h.v.haloUntil = this.time + 4;
+      h.kx = h.ky = 0;
+      this.fx({ kind: 'halo', x: h.x, y: h.y, r: 150 });
+    }
     if (h.hp <= 0 && this.kit.lethal?.(this)) h.hp = 1;
     if (h.hp <= 0 && this.has('rosary') && h.v.rosaryRound !== this.roundIndex) {
       h.v.rosaryRound = this.roundIndex;
@@ -1032,6 +1102,21 @@ export class World {
 
     this.events.emit('cast', { slot, x: h.x, y: h.y });
     this.runAbility(slot, lvl, aim, 1);
+    if (this.has('bloodstone')) {
+      const healed = this.healHero(h.maxHp * 0.04);
+      if (healed > 8) this.events.emit('heal', { amount: healed });
+    }
+    if (slot === 'r' && this.has('tesseract')) {
+      for (const s2 of ['q', 'w', 'e'] as const) h.abilities[s2].cd = 0;
+      this.fx({ kind: 'refresh', x: h.x, y: h.y, r: 120 });
+    }
+    if (this.passive('rift')) {
+      const at = this.densest(h.x, h.y, 520, 140);
+      if (at) {
+        this.addZone('rift', at.x, at.y, 120, 4, this.pv('rift'), 0);
+        this.fx({ kind: 'rift', x: at.x, y: at.y, r: 120 });
+      }
+    }
     if (this.passive('builder')) {
       const a2 = this.rng.range(0, TAU);
       this.addAlly('turret', h.x + Math.cos(a2) * 60, h.y + Math.sin(a2) * 60, this.pv('builder'), 0.4);
@@ -1055,28 +1140,7 @@ export class World {
 
   private chainLightning(power: number): void {
     const h = this.hero;
-    const dmg = (this.pv('chain') + 10 * h.level) * power;
-    let x = h.x;
-    let y = h.y;
-    const used = new Set<number>();
-    for (let i = 0; i < 5; i++) {
-      let best: Enemy | null = null;
-      let bestD = (i === 0 ? 520 : 300) ** 2;
-      for (const e of this.enemies) {
-        if (e.dead || used.has(e.id)) continue;
-        const d = dist2(e.x, e.y, x, y);
-        if (d < bestD) {
-          bestD = d;
-          best = e;
-        }
-      }
-      if (!best) break;
-      used.add(best.id);
-      this.fx({ kind: 'bolt', x, y, x2: best.x, y2: best.y });
-      x = best.x;
-      y = best.y;
-      this.damageEnemy(best, dmg, 'warp', 'ability');
-    }
+    this.chain(h.x, h.y, 5, (this.pv('chain') + 10 * h.level) * power, 'warp', 'ability');
   }
 
   nearestEnemy(x: number, y: number, maxDist: number): Enemy | null {
@@ -1160,7 +1224,8 @@ export class World {
       if (k >= 1) {
         h.leap = null;
         h.atkCd = Math.min(h.atkCd, 0.1);
-        this.kit.leapEnd?.(this, leap);
+        if (leap.kind === 'jump') this.jumpLand();
+        else this.kit.leapEnd?.(this, leap);
       }
       return;
     }
@@ -1181,6 +1246,7 @@ export class World {
       h.stillT = 0;
       h.runT += dt;
       if (this.has('servos') && h.runT >= 2) h.v.servoReady = 1;
+      if (this.passive('momentum') && h.runT >= 1) h.v.momReady = 1;
       if (this.passive('fire_trail')) {
         h.v.trailT = (h.v.trailT ?? 0) - dt;
         if (h.v.trailT <= 0) {
@@ -1192,6 +1258,7 @@ export class World {
       h.stillT += dt;
       h.runT = 0;
     }
+    if (this.on('haloUntil')) h.kx = h.ky = 0;
     if (h.kx !== 0 || h.ky !== 0) {
       h.x += h.kx * dt;
       h.y += h.ky * dt;
@@ -1221,7 +1288,7 @@ export class World {
     } else {
       h.atkCd -= dt;
       if (canAttack && h.atkCd <= 0) {
-        const target = this.nearestEnemy(h.x, h.y, h.def.attackRange);
+        const target = this.nearestEnemy(h.x, h.y, h.range);
         if (target) {
           const interval = this.attackInterval();
           h.swingDur = Math.min(0.2, interval * 0.24);
@@ -1237,7 +1304,7 @@ export class World {
 
   private resolveAttack(): void {
     const h = this.hero;
-    const range = h.def.attackRange;
+    const range = h.range;
     let crit = this.rng.chance(h.critChance);
     if (h.v.nextCrit) {
       crit = true;
@@ -1249,18 +1316,16 @@ export class World {
       h.v.servoReady = 0;
       h.runT = 0;
     }
+    if (this.passive('momentum') && h.v.momReady) {
+      h.v.momReady = 0;
+      strike *= this.pv('momentum') / 100;
+      h.v.momHit = 1;
+    }
     if (h.def.shotSpeed) {
-      // Стрелок: целимся заново, цель могла сместиться за время замаха.
-      // Залп: по снаряду в каждого из ближайших врагов. Первый бьёт в полную силу, остальные на 70%.
-      const count = (h.def.shotCount ?? 1) + (h.def.shotCount ? Math.floor(h.level / 7) : 0);
-      const targets = this.nearestEnemies(h.x, h.y, range + 60, count);
-      if (targets.length > 0) h.swingAngle = Math.atan2(targets[0].y - h.y, targets[0].x - h.x);
-      const pierce = h.def.shotPierce ?? 0;
-      for (let i = 0; i < Math.max(1, targets.length); i++) {
-        const t = targets[i];
-        const ang = t ? Math.atan2(t.y - h.y, t.x - h.x) : h.swingAngle;
-        this.fireShot(h.x + Math.cos(ang) * 30, h.y + Math.sin(ang) * 30, ang, h.def.shotSpeed, h.damage * (i === 0 ? 1 : 0.7), h.def.attackType, 'attack', crit, strike, pierce);
-      }
+      this.volley(1, crit, strike);
+      const n = (h.v.volleys = (h.v.volleys ?? 0) + 1);
+      if (this.has('arc_rifle') && n % 4 === 0) this.chain(h.x, h.y, 4, 70 + 6 * h.level, 'phys', 'item');
+      if (this.passive('barrage') && n % 3 === 0) h.v.barrageAt = this.time + 0.16;
       this.sideFire(strike);
       this.events.emit('heroAttack', { angle: h.swingAngle, crit, hits: 0, ranged: true });
       return;
@@ -1277,13 +1342,124 @@ export class World {
       if (!close && Math.abs(angleDiff(Math.atan2(dy, dx), h.swingAngle)) > h.def.attackArc) continue;
       hit.push(e);
     }
+    // Парные клинки: раз в 3 с удар проходит дважды и замедляет.
+    const twin = this.has('twin_blades') && !this.on('twinAt') && hit.length > 0;
+    if (twin) h.v.twinAt = this.time + 3;
+    const shove = h.v.momHit ? 260 : crit ? 150 : 90;
+    h.v.momHit = 0;
     for (const e of hit) {
       this.damageEnemy(e, h.damage * strike, h.def.attackType, 'attack', crit);
-      this.push(e, h.x, h.y, crit ? 150 : 90);
+      if (twin) {
+        this.damageEnemy(e, h.damage * strike, h.def.attackType, 'attack', false);
+        this.slow(e, 0.4, 1.5);
+      }
+      this.push(e, h.x, h.y, shove);
+    }
+    if (twin) this.fx({ kind: 'twin', x: h.x, y: h.y, angle: h.swingAngle, r: range });
+    // Эвисцератор: рассечение по всем вокруг, кроме уже задетых.
+    if (this.has('eviscerator')) {
+      const struck = new Set(hit.map((e) => e.id));
+      let any = false;
+      for (const e of this.enemiesIn(h.x, h.y, range + 30)) {
+        if (struck.has(e.id)) continue;
+        any = true;
+        this.damageEnemy(e, h.damage * strike * 0.4, h.def.attackType, 'item', crit);
+      }
+      if (any || hit.length > 0) this.fx({ kind: 'cleave', x: h.x, y: h.y, r: range + 30 });
+    }
+    // Вихрь резни: каждая 3-я атака — круговой удар.
+    if (this.passive('whirl')) {
+      const n = (h.v.whirlN = (h.v.whirlN ?? 0) + 1);
+      if (n % 3 === 0) {
+        for (const e of this.enemiesIn(h.x, h.y, 200)) {
+          this.damageEnemy(e, (h.damage * strike * this.pv('whirl')) / 100, h.def.attackType, 'item', crit);
+          this.push(e, h.x, h.y, 120);
+        }
+        this.fx({ kind: 'whirl', x: h.x, y: h.y, r: 200 });
+      }
     }
     this.afterAttack(hit, strike, crit);
     this.sideFire(strike);
     this.events.emit('heroAttack', { angle: h.swingAngle, crit, hits: hit.length, ranged: false });
+  }
+
+  /**
+   * Залп стрелка: по снаряду в каждого из ближайших врагов. Первый бьёт в полную силу, остальные на 70%.
+   * mult < 1 — повтор залпа («Шквал»).
+   */
+  private volley(mult: number, crit: boolean, strike: number): void {
+    const h = this.hero;
+    const speed = h.def.shotSpeed ?? 900;
+    const count = (h.def.shotCount ?? 1) + (h.def.shotCount ? Math.floor(h.level / 7) : 0) + (this.has('autoloader') ? 1 : 0);
+    const targets = this.nearestEnemies(h.x, h.y, h.range + 60, count);
+    if (targets.length > 0) h.swingAngle = Math.atan2(targets[0].y - h.y, targets[0].x - h.x);
+    const pierce = (h.def.shotPierce ?? 0) + (this.has('kraken') ? 2 : 0);
+    for (let i = 0; i < Math.max(1, targets.length); i++) {
+      const t = targets[i];
+      const ang = t ? Math.atan2(t.y - h.y, t.x - h.x) : h.swingAngle;
+      this.fireShot(h.x + Math.cos(ang) * 30, h.y + Math.sin(ang) * 30, ang, speed, h.damage * mult * (i === 0 ? 1 : 0.7), h.def.attackType, 'attack', crit, strike, pierce);
+    }
+  }
+
+  /** Молния по цепочке врагов от точки. */
+  chain(x: number, y: number, count: number, dmg: number, type: DamageType, src: DamageSrc): void {
+    const used = new Set<number>();
+    for (let i = 0; i < count; i++) {
+      let best: Enemy | null = null;
+      let bestD = (i === 0 ? 560 : 300) ** 2;
+      for (const e of this.enemies) {
+        if (e.dead || used.has(e.id)) continue;
+        const d = dist2(e.x, e.y, x, y);
+        if (d < bestD) {
+          bestD = d;
+          best = e;
+        }
+      }
+      if (!best) break;
+      used.add(best.id);
+      this.fx({ kind: 'bolt', x, y, x2: best.x, y2: best.y });
+      x = best.x;
+      y = best.y;
+      this.damageEnemy(best, dmg, type, src);
+    }
+  }
+
+  /** Точка, где рядом больше всего врагов (центр толпы). */
+  densest(x: number, y: number, maxDist: number, radius: number): { x: number; y: number } | null {
+    let best: Enemy | null = null;
+    let bestN = 0;
+    for (const e of this.enemies) {
+      if (e.dead || dist2(e.x, e.y, x, y) > maxDist * maxDist) continue;
+      const n = this.enemiesIn(e.x, e.y, radius).length;
+      if (n > bestN) {
+        bestN = n;
+        best = e;
+      }
+    }
+    return best ? { x: best.x, y: best.y } : null;
+  }
+
+  /** Где сейчас пси-сферы «Кольца Тзинча». */
+  orbPositions(): { x: number; y: number }[] {
+    const h = this.hero;
+    if (!this.passive('orbs')) return [];
+    const out: { x: number; y: number }[] = [];
+    for (let i = 0; i < 3; i++) {
+      const a = this.time * 2.6 + (i * TAU) / 3;
+      out.push({ x: h.x + Math.cos(a) * 120, y: h.y + Math.sin(a) * 120 });
+    }
+    return out;
+  }
+
+  /** Приземление «Прыжкового ранца». */
+  private jumpLand(): void {
+    const h = this.hero;
+    for (const e of this.enemiesIn(h.x, h.y, 150)) {
+      this.damageEnemy(e, h.damage, 'phys', 'item');
+      this.slow(e, 0.4, 1.5);
+      this.push(e, h.x, h.y, 140);
+    }
+    this.fx({ kind: 'jump', x: h.x, y: h.y, r: 150 });
   }
 
   /** «Огонь с хода»: каждая атака — ещё и очередь из болт-пистолета по трём ближайшим врагам. */
@@ -1309,6 +1485,11 @@ export class World {
     if (this.has('bolts')) this.delayed.push({ at: this.time + 0.5, x: first.x, y: first.y, r: 75, dmg: h.damage * strike * 0.4 });
     if (this.has('scope') && crit) for (const e of hit) e.markUntil = this.time + 3;
     if (this.passive('executioner')) for (const e of hit) this.stun(e, 0.4);
+    if (this.has('thunder_hammer') && this.rng.chance(0.2)) {
+      this.fx({ kind: 'bash', x: first.x, y: first.y, r: 60 });
+      this.damageEnemy(first, 90, 'phys', 'item');
+      this.stun(first, 0.8);
+    }
     if (this.passive('ricochet')) {
       const dmg = (h.damage * strike * this.pv('ricochet')) / 100;
       const used = new Set(hit.map((e) => e.id));
@@ -1381,9 +1562,52 @@ export class World {
         v.skullT = 0.5;
         const e = this.nearestEnemy(h.x, h.y, 380);
         if (e) {
-          this.fx({ kind: 'laser', x: h.x, y: h.y - 44, x2: e.x, y2: e.y });
+          this.fx({ kind: 'laser', x: h.x - 38, y: h.y - 30, x2: e.x, y2: e.y });
           this.damageEnemy(e, 7.5, 'phys', 'item');
         }
+      }
+    }
+    if (this.has('crucible')) {
+      v.crucT = (v.crucT ?? 0) - dt;
+      if (v.crucT <= 0) {
+        v.crucT = 0.5;
+        for (const e of this.enemiesIn(h.x, h.y, 240)) this.damageEnemy(e, 12, 'phys', 'fire');
+      }
+    }
+    if (this.has('spear')) {
+      v.spearT = (v.spearT ?? 4) - dt;
+      if (v.spearT <= 0) {
+        let best: Enemy | null = null;
+        for (const e of this.enemiesIn(h.x, h.y, 650)) if (!best || e.hp > best.hp) best = e;
+        if (best) {
+          v.spearT = 7;
+          this.fx({ kind: 'spear', x: h.x, y: h.y, x2: best.x, y2: best.y });
+          this.damageEnemy(best, 220 + 10 * h.level, 'warp', 'item');
+        } else v.spearT = 0.5;
+      }
+    }
+    if (this.has('jump_pack') && !h.leap && !this.on('lockUntil')) {
+      v.jumpT = (v.jumpT ?? 3) - dt;
+      if (v.jumpT <= 0) {
+        const e = this.nearestEnemy(h.x, h.y, 560);
+        if (e && dist2(e.x, e.y, h.x, h.y) > 220 * 220) {
+          v.jumpT = 7;
+          const d = Math.hypot(e.x - h.x, e.y - h.y) || 1;
+          const stop = Math.max(0, d - e.r - h.r - 10);
+          this.launch('jump', 'q', h.x + ((e.x - h.x) / d) * stop, h.y + ((e.y - h.y) / d) * stop, 0.38, 1, 1);
+        } else v.jumpT = 0.4;
+      }
+    }
+    if ((v.barrageAt ?? -1) > 0 && this.time >= v.barrageAt) {
+      v.barrageAt = -1;
+      this.volley(this.pv('barrage') / 100, false, h.strike);
+      this.events.emit('heroAttack', { angle: h.swingAngle, crit: false, hits: 0, ranged: true });
+    }
+    for (const o of this.orbPositions()) {
+      for (const e of this.enemiesIn(o.x, o.y, 24)) {
+        if (this.time - (e.orbAt ?? -9) < 0.6) continue;
+        e.orbAt = this.time;
+        this.damageEnemy(e, this.pv('orbs') + 3 * h.level, 'warp', 'item');
       }
     }
     if (this.passive('wolves') && this.alliesOf('wolf') < 2) {
@@ -1416,7 +1640,7 @@ export class World {
         if (d <= reach && a.cd <= 0) {
           a.cd = a.interval;
           a.attackAt = this.time;
-          const dmg = h.damage * a.scale;
+          const dmg = h.damage * a.scale * (this.has('standard') ? 1.5 : 1);
           if (a.shotSpeed > 0) this.fireShot(a.x + (dx / d) * 28, a.y + (dy / d) * 28, a.facing, a.shotSpeed, dmg, a.type, 'ally');
           else this.damageEnemy(target, dmg, a.type, 'ally');
         }
@@ -1464,6 +1688,11 @@ export class World {
         s.hit.push(e.id);
         this.damageEnemy(e, s.dmg * s.strike, s.type, s.src, s.crit);
         if (s.src === 'attack' && first) this.afterAttack([e], s.strike, s.crit);
+        if (s.src === 'attack' && this.passive('explosive')) {
+          const boom = (s.dmg * s.strike * this.pv('explosive')) / 100;
+          this.fx({ kind: 'burst', x: s.x, y: s.y, r: 90 });
+          for (const o of this.enemiesIn(s.x, s.y, 90)) if (o !== e) this.damageEnemy(o, boom, s.type, 'item');
+        }
         if (s.pierce-- <= 0) {
           s.dead = true;
           break;
@@ -1475,10 +1704,7 @@ export class World {
   // ───────────────────────── лагерь и лавки ─────────────────────────
 
   private openCamp(reward: number): void {
-    const h = this.hero;
-    const pool = ITEM_IDS.filter((id) => !h.items.includes(id));
-    const arsenal: ItemId[] = [];
-    while (arsenal.length < 5 && pool.length > 0) arsenal.push(pool.splice(this.rng.int(0, pool.length - 1), 1)[0]);
+    const arsenal = this.rollArsenal();
     // После капитана Лавка улучшений есть всегда; в остальных лагерях — одна случайная из двух.
     const afterBoss = !!this.currentRound?.captain;
     const upgradeShop = afterBoss || this.rng.chance(0.5);
@@ -1523,10 +1749,27 @@ export class World {
     if (!camp || h.gold < camp.rerollPrice) return false;
     h.gold -= camp.rerollPrice;
     camp.rerollPrice += REROLL_PRICE;
-    const pool = ITEM_IDS.filter((id) => !h.items.includes(id));
-    camp.arsenal = [];
-    while (camp.arsenal.length < 5 && pool.length > 0) camp.arsenal.push(pool.splice(this.rng.int(0, pool.length - 1), 1)[0]);
+    camp.arsenal = this.rollArsenal();
     return true;
+  }
+
+  /**
+   * Пять товаров Арсенала: только вещи под класс героя.
+   * Хотя бы две — именно для его класса, а не общие: так видно, во что собирать героя.
+   */
+  private rollArsenal(): ItemId[] {
+    const h = this.hero;
+    const fit = ITEM_IDS.filter((id) => !h.items.includes(id) && itemFits(id, this.classes));
+    const own = fit.filter((id) => ITEMS[id].for);
+    const out: ItemId[] = [];
+    const take = (list: ItemId[]): void => {
+      const pick = list.filter((id) => !out.includes(id));
+      if (pick.length > 0) out.push(pick[this.rng.int(0, pick.length - 1)]);
+    };
+    take(own);
+    take(own);
+    while (out.length < 5 && out.length < fit.length) take(fit);
+    return out;
   }
 
   campHeal(): boolean {
@@ -1695,7 +1938,7 @@ export class World {
     }
     this.zones.length = 0;
     this.queued.length = 0;
-    const reward = this.currentRound?.reward ?? 0;
+    const reward = Math.round((this.currentRound?.reward ?? 0) * (this.has('tithe') ? 1.4 : 1));
     h.gold += reward;
     const healed = this.healHero(h.maxHp * 0.2);
     if (healed > 0) this.events.emit('heal', { amount: healed });
@@ -2477,14 +2720,25 @@ export class World {
       z.tick -= dt;
       const tick = z.tick <= 0;
       if (tick) z.tick = 0.5;
-      if (!tick && z.slow <= 0) continue;
+      if (!tick && z.slow <= 0 && z.kind !== 'rift') continue;
       for (const e of this.enemies) {
         if (e.dead) continue;
         const reach = z.r + e.r;
         if (dist2(e.x, e.y, z.x, z.y) > reach * reach) continue;
         if (z.slow > 0) this.slow(e, z.slow, 0.3);
+        if (z.kind === 'rift' && !e.def.boss) {
+          // Разлом затягивает врагов к центру.
+          const dx = z.x - e.x;
+          const dy = z.y - e.y;
+          const d = Math.hypot(dx, dy) || 1;
+          if (d > 12) {
+            e.x += (dx / d) * 70 * dt;
+            e.y += (dy / d) * 70 * dt;
+          }
+        }
         if (tick && z.dps > 0) {
-          if (z.kind === 'fire') this.damageEnemy(e, z.dps * 0.5, 'phys', 'fire');
+          if (z.kind === 'rift') this.damageEnemy(e, z.dps * 0.5, 'warp', 'item');
+          else if (z.kind === 'fire') this.damageEnemy(e, z.dps * 0.5, 'phys', 'fire');
           else this.damageEnemy(e, z.dps * 0.5, 'pure', 'dot');
         }
       }

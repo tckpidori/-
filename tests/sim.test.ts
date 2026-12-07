@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { World } from '../src/sim/World';
 import type { HeroId } from '../src/data/heroes';
 import { PASSIVE_IDS } from '../src/data/passives';
-import { ITEM_IDS } from '../src/data/items';
+import { ITEMS, ITEM_IDS } from '../src/data/items';
+import { PASSIVES } from '../src/data/passives';
 import { botStep } from './bot';
 
 const DT = 1 / 60;
@@ -150,5 +151,79 @@ describe('симуляция боя', () => {
       w.step(DT, botStep(w, 4));
     }
     expect(Number.isFinite(e.x + e.y + w.hero.x + w.hero.y)).toBe(true);
+  });
+
+  it('Арсенал и пассивки предлагают только то, что подходит герою', () => {
+    const cases: Array<[HeroId, string[]]> = [
+      ['kharn', ['melee']],
+      ['tarvitz', ['melee']],
+      ['loken', ['melee']],
+      ['regulus', ['ranged']],
+      ['ahriman', ['ranged', 'caster']],
+    ];
+    for (const [hero, classes] of cases) {
+      const w = new World(5, hero);
+      expect([...w.classes].sort()).toEqual([...classes].sort());
+      const fits = (f?: string[]) => !f || f.some((c) => classes.includes(c));
+      for (let i = 0; i < 60; i++) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const offer = (w as any).rollArsenal() as string[];
+        expect(offer.length).toBe(5);
+        for (const id of offer) expect(fits(ITEMS[id as keyof typeof ITEMS].for), `${hero}: ${id}`).toBe(true);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const pass = (w as any).rollPassives(3) as string[];
+        for (const id of pass) expect(fits(PASSIVES[id as keyof typeof PASSIVES].for), `${hero}: ${id}`).toBe(true);
+      }
+    }
+    // Мечнику никогда не предложат прицел, стрелку — эвисцератор.
+    const k = new World(9, 'kharn');
+    const l = new World(9, 'regulus');
+    for (let i = 0; i < 60; i++) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      expect((k as any).rollArsenal()).not.toContain('scope');
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      expect((l as any).rollArsenal()).not.toContain('eviscerator');
+    }
+  });
+
+  it('«Серп Хемоса» бьёт широкой дугой перед собой, а не за спиной', () => {
+    const w = new World(6, 'tarvitz');
+    w.choosePassive(w.passiveOffer[0]);
+    w.hero.points = 1;
+    expect(w.levelAbility('w')).toBe(true);
+    const h = w.hero;
+    const front = w.spawnEnemy('terminator', h.x + 180, h.y + 60);
+    const back = w.spawnEnemy('terminator', h.x - 180, h.y);
+    front.hp = front.maxHp = back.hp = back.maxHp = 1e5;
+    expect(w.cast('w', { dx: 1, dy: 0, power: 1 })).toBe(true);
+    expect(front.hp).toBeLessThan(1e5);
+    expect(back.hp).toBe(1e5);
+    expect(front.stunUntil).toBeGreaterThan(w.time);
+  });
+
+  it('предметы: пустотный щит гасит удар, тессеракт сбрасывает способности', () => {
+    const w = new World(7, 'kharn');
+    w.choosePassive(w.passiveOffer[0]);
+    w.hero.items.push('void_shield');
+    w.recalc();
+    const hp = w.hero.hp;
+    w.damageHero(200, 'phys', w.hero.x + 50, w.hero.y);
+    expect(w.hero.hp).toBe(hp);
+    w.damageHero(200, 'phys', w.hero.x + 50, w.hero.y);
+    expect(w.hero.hp).toBeLessThan(hp);
+
+    const t = new World(8, 'kharn');
+    t.choosePassive(t.passiveOffer[0]);
+    t.hero.items.push('tesseract');
+    t.recalc();
+    t.hero.level = 6;
+    t.hero.points = 2;
+    t.levelAbility('q');
+    t.levelAbility('r');
+    t.spawnEnemy('cultist', t.hero.x + 60, t.hero.y);
+    expect(t.cast('q')).toBe(true);
+    expect(t.hero.abilities.q.cd).toBeGreaterThan(0);
+    expect(t.cast('r')).toBe(true);
+    expect(t.hero.abilities.q.cd).toBe(0);
   });
 });

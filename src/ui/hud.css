@@ -1613,3 +1613,31 @@ h2 { font-size: calc(var(--u) * 7); }
     opacity: 1;
   }
 }
+
+/* Для кого вещь: ближний бой, стрелок, псайкер. */
+i.for {
+  display: inline-block;
+  font-style: normal;
+  font-weight: 700;
+  font-size: calc(var(--u) * 1.9);
+  line-height: 1;
+  padding: calc(var(--u) * 0.45) calc(var(--u) * 0.9);
+  border-radius: calc(var(--u) * 1);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+i.for-melee {
+  color: #ffd1c4;
+  background: rgba(190, 50, 30, 0.45);
+}
+i.for-ranged {
+  color: #ffe7b0;
+  background: rgba(170, 120, 20, 0.45);
+}
+i.for-caster {
+  color: #e2d1ff;
+  background: rgba(110, 60, 200, 0.45);
+}
+.cd-name i.for {
+  margin-left: calc(var(--u) * 0.8);
+}

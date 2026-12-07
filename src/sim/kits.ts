@@ -11,6 +11,11 @@ import type { Aim, Enemy, Kit, World } from './World';
 
 const lv = <T>(arr: readonly T[], lvl: number): T => arr[clamp(lvl, 1, arr.length) - 1];
 
+function aimAngle(w: World, aim: Aim | undefined, reach: number): number {
+  const a = w.aimDir(aim, reach);
+  return Math.atan2(a.dy, a.dx);
+}
+
 // ───────────────────────── Кхарн ─────────────────────────
 
 const K = {
@@ -175,7 +180,7 @@ const loken: Kit = {
 const T = {
   perf: { max: 20, crit: 0.02 },
   q: { mult: [1.3, 1.6, 1.9, 2.2], range: 300, time: 0.16 },
-  w: { mult: [3.0, 3.6, 4.2, 4.8], time: 1.2 },
+  w: { mult: [2.0, 2.5, 3.0, 3.5], range: 300, half: 1.05, stun: 0.6, push: 260, perf: 3 },
   e: { dmg: [0.3, 0.4, 0.5, 0.6], evasion: 0.25, radius: 260, time: 8 },
   r: { strikes: [8, 10, 12], mult: 1.5, radius: 600, gap: 0.11 },
 } as const;
@@ -210,9 +215,22 @@ const tarvitz: Kit = {
       w.launch('dash', slot, h.x + a.dx * d, h.y + a.dy * d, T.q.time, lvl, power);
       w.fx({ kind: 'dash', x: sx, y: sy, x2: h.leap!.tx, y2: h.leap!.ty });
     } else if (slot === 'w') {
-      h.v.parryUntil = w.time + T.w.time * (power < 1 ? 0.6 : 1);
-      h.v.parryMult = lv(T.w.mult, lvl) * power;
-      h.v.parryDone = 0;
+      // Серп Хемоса: широкий взмах конусом, крит по шансу героя.
+      const ang = aimAngle(w, aim, T.w.range);
+      h.facing = ang;
+      h.swingAngle = ang;
+      let gained = 0;
+      for (const e of w.enemiesIn(h.x, h.y, T.w.range)) {
+        const close = Math.hypot(e.x - h.x, e.y - h.y) < h.r + e.r + 20;
+        if (!close && Math.abs(angleDiff(Math.atan2(e.y - h.y, e.x - h.x), ang)) > T.w.half) continue;
+        const crit = w.rng.chance(h.critChance);
+        w.damageEnemy(e, h.damage * lv(T.w.mult, lvl) * power, 'phys', 'ability', crit);
+        w.push(e, h.x, h.y, T.w.push);
+        w.stun(e, T.w.stun);
+        if (gained < T.w.perf) gained++;
+      }
+      h.v.perf = Math.min(T.perf.max, (h.v.perf ?? 0) + gained);
+      w.fx({ kind: 'crescent', x: h.x, y: h.y, angle: ang, r: T.w.range });
     } else if (slot === 'e') {
       h.v.bannerUntil = w.time + T.e.time * power;
       h.v.bannerX = h.x;
@@ -239,20 +257,6 @@ const tarvitz: Kit = {
   leapEnd(w, leap) {
     const h = w.hero;
     if (leap.hit.size > 0) h.v.perf = Math.min(T.perf.max, (h.v.perf ?? 0) + 1);
-  },
-  block(w, fromX, fromY) {
-    const h = w.hero;
-    if (!w.on('parryUntil')) return false;
-    if (h.v.parryDone) return true;
-    h.v.parryDone = 1;
-    h.abilities.q.cd = 0;
-    const e = w.attackerAt(fromX, fromY);
-    if (e) {
-      w.fx({ kind: 'counter', x: h.x, y: h.y, x2: e.x, y2: e.y });
-      w.damageEnemy(e, h.damage * (h.v.parryMult ?? 3), 'phys');
-      w.stun(e, 0.6);
-    }
-    return true;
   },
   hurt(w) {
     const h = w.hero;
@@ -306,10 +310,6 @@ const A = {
   r: { dmg: [400, 550, 700], radius: 500, time: 20, max: 6, scale: 0.45 },
 } as const;
 
-function aimAngle(w: World, aim: Aim | undefined, reach: number): number {
-  const a = w.aimDir(aim, reach);
-  return Math.atan2(a.dy, a.dx);
-}
 
 const ahriman: Kit = {
   label: (w) => `Заряды ${w.hero.v.cults ?? 0}/${w.hero.talents.has('ahriman_cult') ? 2 : 3}`,

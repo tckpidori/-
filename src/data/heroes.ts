@@ -31,6 +31,8 @@ export interface AbilityDef {
   full?: boolean;
   /** Номер картинки на листе иконок способностей. */
   icon: number;
+  /** Лист иконок, если не основной. */
+  sheet?: string;
   /** Описание. `{v}` заменяется числами по уровням. */
   text: string;
   values: string[];
@@ -51,6 +53,8 @@ export interface HeroDef {
   difficulty: string;
   /** Герой ещё не готов: виден в выборе, но не играется. */
   locked?: boolean;
+  /** Псайкер: Арсенал предлагает ему вещи для способностей. */
+  caster?: boolean;
   /** Номер портрета на листе. */
   portrait: number;
   hp: number;
@@ -84,6 +88,16 @@ export interface HeroDef {
   /** Уровни героя, на которых можно вложить очко в ульту. */
   ultLevels: number[];
   talents: { level: number; options: [TalentDef, TalentDef] }[];
+}
+
+/** Класс героя решает, какие вещи и пассивки ему предлагают. */
+export type HeroClass = 'melee' | 'ranged' | 'caster';
+export const CLASS_NAME: Record<HeroClass, string> = { melee: 'ближний бой', ranged: 'стрелок', caster: 'псайкер' };
+
+export function heroClasses(def: HeroDef): HeroClass[] {
+  const out: HeroClass[] = [def.shotSpeed ? 'ranged' : 'melee'];
+  if (def.caster) out.push('caster');
+  return out;
 }
 
 const ULT = [6, 12, 18];
@@ -140,7 +154,7 @@ export const HEROES: Record<HeroId, HeroDef> = {
   },
   tarvitz: {
     id: 'tarvitz', name: 'Саул Тарвиц', title: 'Мечник Детей Императора', legion: 'Дети Императора',
-    role: 'Фехтовальщик. Криты, парирование, не стоит под ударами', difficulty: 'Средний', portrait: 2,
+    role: 'Фехтовальщик. Криты, широкие взмахи, не стоит под ударами', difficulty: 'Средний', portrait: 2,
     hp: 880, hpPerLevel: 42, armor: 5, armorPerLevel: 0.3, warpRes: 0.15,
     damage: 42, damagePerLevel: 2.7, attackInterval: 0.75, attackRange: 135, attackArc: Math.PI / 3,
     attackType: 'phys', attackName: 'Силовой меч', speed: 330, regen: 2, critChance: 0.08, critMult: 2, radius: 23,
@@ -148,8 +162,8 @@ export const HEROES: Record<HeroId, HeroDef> = {
     abilities: {
       q: { name: 'Выпад', cooldown: 6, maxLevel: 4, type: 'phys', aim: 'dir', range: 300, area: 57, icon: 8,
         text: 'Выпад на 300 сквозь врагов, всегда крит: {v} атаки. Попал — +1 Совершенство.', values: ['130%', '160%', '190%', '220%'] },
-      w: { name: 'Парирование', cooldown: 12, maxLevel: 4, type: 'phys', icon: 9,
-        text: '1,2 с все удары по нему блокируются. На первый — ответ на {v} атаки и мгновенная перезарядка Выпада.', values: ['300%', '360%', '420%', '480%'] },
+      w: { name: 'Серп Хемоса', cooldown: 9, maxLevel: 4, type: 'phys', aim: 'dir', range: 300, cone: 1.05, full: true, icon: 15, sheet: 'icons3',
+        text: 'Широкий взмах перед собой на 300: {v} атаки каждому, может критовать. Отбрасывает и оглушает на 0,6 с. Каждый задетый — +1 Совершенство (до 3 за взмах).', values: ['200%', '250%', '300%', '350%'] },
       e: { name: 'Рубеж Истваана III', cooldown: 20, maxLevel: 4, type: 'none', icon: 10,
         text: 'Знамя на 8 с. Рядом с ним урон выше и 25% уклонения. {v}.', values: ['+30%', '+40%', '+50%', '+60%'] },
       r: { name: 'Клинок Фениксийцев', cooldown: 70, maxLevel: 3, type: 'phys', icon: 11,
@@ -166,6 +180,7 @@ export const HEROES: Record<HeroId, HeroDef> = {
     role: 'Псайкер. Каждая атака — залп по нескольким врагам. Слаб вблизи', difficulty: 'Средний', portrait: 3,
     hp: 650, hpPerLevel: 34, armor: 2, armorPerLevel: 0.2, warpRes: 0.35,
     damage: 48, damagePerLevel: 2.8, attackInterval: 1.05, attackRange: 500, attackArc: 0,
+    caster: true,
     attackType: 'warp', shotSpeed: 900, shotPierce: 1, shotCount: 3, attackName: 'Пси-залп по трём врагам', speed: 300, regen: 2, critChance: 0.05, critMult: 2, radius: 23,
     innate: { name: 'Пять культов', text: 'Каждая способность даёт заряд. На 3 зарядах следующая способность срабатывает дважды, второй раз с 60% силы.' },
     abilities: {
