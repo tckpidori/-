@@ -2,6 +2,7 @@ import * as Phaser from 'phaser';
 import type { AbilitySlot, HeroId } from './data/heroes';
 import type { PassiveId } from './data/passives';
 import { PASSIVES } from './data/passives';
+import { roundDef } from './data/rounds';
 import { AudioKit } from './platform/audio';
 import { haptic, loadTelegram, safeInsets } from './platform/telegram';
 import { World, type Aim } from './sim/World';
@@ -187,7 +188,7 @@ function wireWorld(w: World): void {
     hud.banner(def.name, def.hint, 2600, def.captain ? 'danger' : 'normal');
   });
   w.events.on('roundEnd', ({ index, reward }) => {
-    if (w.stats.captainKilled && index === 3) hud.banner('Капитан повержен', `+${reward} реквизиций. Дальше — штурмы`, 2400, 'gold');
+    if (roundDef(index).captain) hud.banner('Капитан повержен', `+${reward} реквизиций. Дальше — штурмы`, 2400, 'gold');
     else hud.toast(`Раунд пройден · +${reward} реквизиций`, 1800);
   });
   w.events.on('camp', () => {

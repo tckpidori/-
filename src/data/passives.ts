@@ -27,8 +27,8 @@ export interface PassiveDef {
 }
 
 export const PASSIVES: Record<PassiveId, PassiveDef> = {
-  run_gun: { id: 'run_gun', name: 'Огонь с хода', icon: 0, a: [60, 90],
-    text: 'Атакуешь только на бегу. Скорость атаки +{a}%.', cost: 'Стоя не атакуешь', best: ['tarvitz', 'ahriman'] },
+  run_gun: { id: 'run_gun', name: 'Огонь с хода', icon: 0, a: [60, 90], b: [35, 50],
+    text: 'Атакуешь только на бегу. Скорость атаки +{a}%. Каждая атака — ещё и очередь по 3 ближайшим врагам: {b}% урона.', cost: 'Стоя не атакуешь', best: ['tarvitz', 'ahriman'] },
   trench: { id: 'trench', name: 'Окоп Дорна', icon: 1, a: [50, 75], b: [40, 60],
     text: 'Простоял 1 с — окопался: броня +{a}%, урон атаки +{b}%.', cost: 'Первый шаг снимает', best: ['loken', 'ahriman'] },
   black_rage: { id: 'black_rage', name: 'Чёрная ярость', icon: 2, a: [60, 90],
@@ -41,8 +41,8 @@ export const PASSIVES: Record<PassiveId, PassiveDef> = {
     text: 'За бегущим героем горит прометий: {a}% скорости бега в секунду.', best: ['tarvitz'] },
   blood_feast: { id: 'blood_feast', name: 'Кровавый пир', icon: 7, a: [3, 4.5],
     text: 'Каждое убийство лечит {a}% ОЗ.', cost: 'ОЗ тают на 1% в секунду', best: ['kharn'] },
-  ricochet: { id: 'ricochet', name: 'Рикошет', icon: 8, a: [60, 90],
-    text: 'Атаки отскакивают ещё на 2 цели с {a}% урона.', best: ['ahriman', 'tarvitz'] },
+  ricochet: { id: 'ricochet', name: 'Рикошет', icon: 8, a: [50, 75],
+    text: 'Атаки отскакивают ещё на 4 цели с {a}% урона.', best: ['ahriman', 'tarvitz'] },
   executioner: { id: 'executioner', name: 'Удар палача', icon: 9, a: [300, 450],
     text: 'Каждая атака бьёт на {a}% и оглушает на 0,4 с.', cost: 'Атакуешь вдвое реже', best: ['loken', 'kharn'] },
   wolves: { id: 'wolves', name: 'Стая Фенриса', icon: 10, a: [60, 90],

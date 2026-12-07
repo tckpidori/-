@@ -14,10 +14,10 @@ const lv = <T>(arr: readonly T[], lvl: number): T => arr[clamp(lvl, 1, arr.lengt
 // ───────────────────────── Кхарн ─────────────────────────
 
 const K = {
-  q: { mult: [1.8, 2.2, 2.6, 3.0], radius: 165, heal: 0.4 },
+  q: { mult: [1.8, 2.2, 2.6, 3.0], radius: 165, heal: 0.15 },
   w: { mult: [1.2, 1.6, 2.0, 2.4], range: 500, radius: 155, slow: 0.4, slowTime: 2, airTime: 0.42 },
   e: { fear: [1.5, 1.8, 2.1, 2.4], bonus: [0.4, 0.5, 0.6, 0.7], radius: 400 },
-  r: { time: [10, 12, 14], perStep: [0.1, 0.12, 0.14], heal: [0.25, 0.3, 0.35] },
+  r: { time: [10, 12, 14], perStep: [0.1, 0.12, 0.14], heal: [0.08, 0.1, 0.12] },
   nails: { maxBonus: 1, fullAt: 0.1, healPenalty: 0.25 },
   pool: { radius: 170, time: 5, slow: 0.5, dps: 18 },
 } as const;
@@ -234,7 +234,7 @@ const tarvitz: Kit = {
   leapHit(w, e, leap) {
     const h = w.hero;
     w.damageEnemy(e, h.damage * lv(T.q.mult, leap.level), 'phys', 'ability', true);
-    if (h.talents.has('tarvitz_lunge')) w.healHero(h.maxHp * 0.04);
+    if (h.talents.has('tarvitz_lunge')) w.healHero(h.maxHp * 0.02);
   },
   leapEnd(w, leap) {
     const h = w.hero;

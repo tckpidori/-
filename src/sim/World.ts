@@ -55,7 +55,7 @@ export interface Enemy {
   shotsLeft: number;
   hitDone: boolean;
   /** Что капитан делает после замаха. */
-  pending: '' | 'swing' | 'scream' | 'dash' | 'slam';
+  pending: '' | 'swing' | 'scream' | 'dash' | 'slam' | 'nova' | 'guard' | 'whip' | 'dance' | 'dance2';
   /** Сколько раз капитан уже звал свиту. */
   summons: number;
   slowUntil: number;
@@ -78,6 +78,14 @@ export interface Enemy {
   /** Скорость отбрасывания. */
   kx: number;
   ky: number;
+  /** Второй таймер: очередь терминатора, стойка Люция. */
+  cd2: number;
+  /** Пока действует стойка, урон по врагу почти гасится. */
+  guardUntil: number;
+  /** Капитан в ярости: бьёт чаще. */
+  rage: boolean;
+  /** Момент последней атаки — для картинки удара. */
+  atkAt: number;
   /** Момент последнего попадания — для вспышки на экране. */
   hitAt: number;
   bornAt: number;
@@ -318,7 +326,7 @@ export interface CampState {
 export interface Fx {
   kind:
     | 'spin' | 'land' | 'roar' | 'dash' | 'howl' | 'counter' | 'parry' | 'banner' | 'blink' | 'lane' | 'cone'
-    | 'gaze' | 'rubric' | 'bolt' | 'nova' | 'grenade' | 'laser' | 'ignite' | 'block' | 'summon';
+    | 'gaze' | 'rubric' | 'bolt' | 'nova' | 'grenade' | 'laser' | 'ignite' | 'block' | 'summon' | 'guard';
   x: number;
   y: number;
   x2?: number;
@@ -717,7 +725,11 @@ export class World {
     } else if (type === 'warp') {
       cut = e.warpRes;
     }
-    const amount = Math.max(1, base * mult * (1 - cut));
+    let amount = Math.max(1, base * mult * (1 - cut));
+    if (this.time < e.guardUntil) {
+      amount = Math.max(1, amount * (1 - ATK.lucius.guardCut));
+      if (src !== 'dot' && src !== 'fire') this.riposte(e);
+    }
     e.hp -= amount;
     e.hitAt = this.time;
     this.stats.dealt += amount;
@@ -1081,6 +1093,18 @@ export class World {
     return best;
   }
 
+  /** Несколько ближайших врагов, от ближнего к дальнему. */
+  nearestEnemies(x: number, y: number, maxDist: number, count: number): Enemy[] {
+    const found: { e: Enemy; d: number }[] = [];
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      const d = dist2(e.x, e.y, x, y) - e.r * e.r;
+      if (d < maxDist * maxDist) found.push({ e, d });
+    }
+    found.sort((a, b) => a.d - b.d);
+    return found.slice(0, count).map((f) => f.e);
+  }
+
   // ───────────────────────── шаг симуляции ─────────────────────────
 
   step(dt: number, input: MoveInput): void {
@@ -1227,9 +1251,17 @@ export class World {
     }
     if (h.def.shotSpeed) {
       // Стрелок: целимся заново, цель могла сместиться за время замаха.
-      const target = this.nearestEnemy(h.x, h.y, range + 60);
-      if (target) h.swingAngle = Math.atan2(target.y - h.y, target.x - h.x);
-      this.fireShot(h.x + Math.cos(h.swingAngle) * 30, h.y + Math.sin(h.swingAngle) * 30, h.swingAngle, h.def.shotSpeed, h.damage, h.def.attackType, 'attack', crit, strike, h.def.shotPierce ?? 0);
+      // Залп: по снаряду в каждого из ближайших врагов. Первый бьёт в полную силу, остальные на 70%.
+      const count = (h.def.shotCount ?? 1) + (h.def.shotCount ? Math.floor(h.level / 7) : 0);
+      const targets = this.nearestEnemies(h.x, h.y, range + 60, count);
+      if (targets.length > 0) h.swingAngle = Math.atan2(targets[0].y - h.y, targets[0].x - h.x);
+      const pierce = h.def.shotPierce ?? 0;
+      for (let i = 0; i < Math.max(1, targets.length); i++) {
+        const t = targets[i];
+        const ang = t ? Math.atan2(t.y - h.y, t.x - h.x) : h.swingAngle;
+        this.fireShot(h.x + Math.cos(ang) * 30, h.y + Math.sin(ang) * 30, ang, h.def.shotSpeed, h.damage * (i === 0 ? 1 : 0.7), h.def.attackType, 'attack', crit, strike, pierce);
+      }
+      this.sideFire(strike);
       this.events.emit('heroAttack', { angle: h.swingAngle, crit, hits: 0, ranged: true });
       return;
     }
@@ -1250,7 +1282,19 @@ export class World {
       this.push(e, h.x, h.y, crit ? 150 : 90);
     }
     this.afterAttack(hit, strike, crit);
+    this.sideFire(strike);
     this.events.emit('heroAttack', { angle: h.swingAngle, crit, hits: hit.length, ranged: false });
+  }
+
+  /** «Огонь с хода»: каждая атака — ещё и очередь из болт-пистолета по трём ближайшим врагам. */
+  private sideFire(strike: number): void {
+    if (!this.passive('run_gun')) return;
+    const h = this.hero;
+    const dmg = (h.damage * strike * this.pv('run_gun', 'b')) / 100;
+    for (const t of this.nearestEnemies(h.x, h.y, 460, 3)) {
+      const ang = Math.atan2(t.y - h.y, t.x - h.x);
+      this.fireShot(h.x + Math.cos(ang) * 26, h.y + Math.sin(ang) * 26, ang, 1000, dmg, 'phys', 'item', false, 1, 0);
+    }
   }
 
   /** Всё, что предметы и пассивки добавляют к обычной атаке. */
@@ -1270,9 +1314,9 @@ export class World {
       const used = new Set(hit.map((e) => e.id));
       let x = first.x;
       let y = first.y;
-      for (let i = 0; i < 2; i++) {
+      for (let i = 0; i < 4; i++) {
         let best: Enemy | null = null;
-        let bestD = 280 * 280;
+        let bestD = 300 * 300;
         for (const e of this.enemies) {
           if (e.dead || used.has(e.id)) continue;
           const d = dist2(e.x, e.y, x, y);
@@ -1436,7 +1480,7 @@ export class World {
     const arsenal: ItemId[] = [];
     while (arsenal.length < 5 && pool.length > 0) arsenal.push(pool.splice(this.rng.int(0, pool.length - 1), 1)[0]);
     // После капитана Лавка улучшений есть всегда; в остальных лагерях — одна случайная из двух.
-    const afterBoss = this.stats.captainKilled && this.roundIndex === 3;
+    const afterBoss = !!this.currentRound?.captain;
     const upgradeShop = afterBoss || this.rng.chance(0.5);
     this.camp = {
       arsenal,
@@ -1736,6 +1780,10 @@ export class World {
       dotT: 0,
       kx: 0,
       ky: 0,
+      cd2: this.rng.range(2, 4),
+      guardUntil: -1,
+      rage: false,
+      atkAt: -9,
       hitAt: -9,
       bornAt: this.time,
       dead: false,
@@ -1807,6 +1855,9 @@ export class World {
           case 'eidolon':
             this.aiEidolon(e, d, nx, ny, slowed, edt);
             break;
+          case 'lucius':
+            this.aiLucius(e, d, nx, ny, slowed, edt);
+            break;
         }
       }
 
@@ -1834,6 +1885,7 @@ export class World {
       e.cd -= dt;
       if (e.cd <= 0) {
         e.cd = a.every;
+        e.atkAt = this.time;
         this.damageHero(a.dmg * e.power, 'phys', e.x, e.y);
       }
     } else {
@@ -1970,6 +2022,13 @@ export class World {
     }
   }
 
+  /** Выпускает снаряд врага. */
+  private enemyShot(x: number, y: number, ang: number, speed: number, dmg: number): void {
+    const shot: Shot = { id: this.nextId++, x, y, vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed, dmg, life: 2.4, dead: false };
+    this.shots.push(shot);
+    this.events.emit('shot', { shot });
+  }
+
   private aiTerminator(e: Enemy, d: number, nx: number, ny: number, slowed: number, dt: number): void {
     const a = ATK.terminator;
     if (e.state === 'windup') {
@@ -1980,30 +2039,68 @@ export class World {
       }
       return;
     }
+    if (e.state === 'burst') {
+      // Очередь из комби-болтера: стоит и стреляет туда, куда прицелился.
+      e.t -= dt;
+      if (e.t <= 0) {
+        const ang = Math.atan2(e.ay, e.ax) + this.rng.range(-0.06, 0.06);
+        this.enemyShot(e.x + e.ax * (e.r + 6), e.y + e.ay * (e.r + 6), ang, a.gunSpeed, a.gunDmg * e.power);
+        e.atkAt = this.time;
+        e.shotsLeft--;
+        e.t = a.gunGap;
+        if (e.shotsLeft <= 0) {
+          e.state = 'move';
+          e.cd2 = a.gunEvery * this.rng.range(0.85, 1.15);
+        }
+      }
+      return;
+    }
     e.facing = Math.atan2(ny, nx);
     e.cd -= dt;
+    e.cd2 -= dt;
     if (d > this.hero.r + e.r + 4) this.moveEnemy(e, nx, ny, e.speed * slowed, dt);
     if (e.cd <= 0 && d < a.trigger + this.hero.r && !this.hero.leap) {
       e.state = 'windup';
       e.t = a.windup;
+      e.atkAt = this.time;
       this.addTele({
         shape: 'circle', x: e.x, y: e.y, angle: 0,
         size: a.radius, half: 0, dur: a.windup, dmg: a.dmg * e.power, push: 0, owner: e,
       });
+    } else if (e.cd2 <= 0 && d > a.gunMin && d < a.gunMax && !this.hero.leap) {
+      e.state = 'burst';
+      e.shotsLeft = a.gunShots;
+      e.t = a.gunAim;
+      e.ax = nx;
+      e.ay = ny;
+      this.addTele({ shape: 'line', x: e.x, y: e.y, angle: Math.atan2(ny, nx), size: 560, half: 5, dur: a.gunAim, dmg: 0, push: 0, owner: e });
+    }
+  }
+
+  /** Капитан зовёт свиту на двух отметках здоровья и впадает в ярость на третьей. */
+  private captainPhases(e: Enemy, rageAt: number, summon: () => void): void {
+    const frac = e.hp / e.maxHp;
+    if ((e.summons === 0 && frac < 0.66) || (e.summons === 1 && frac < 0.33)) {
+      e.summons++;
+      summon();
+      this.events.emit('captainRoar', { enemy: e });
+    }
+    if (!e.rage && frac < rageAt) {
+      e.rage = true;
+      this.events.emit('captainRoar', { enemy: e });
+      this.events.emit('squad', { label: 'Капитан в ярости!' });
     }
   }
 
   private aiEidolon(e: Enemy, d: number, nx: number, ny: number, slowed: number, dt: number): void {
     const a = ATK.eidolon;
-
-    // Свита на 66% и 33% здоровья.
-    const frac = e.hp / e.maxHp;
-    if ((e.summons === 0 && frac < 0.66) || (e.summons === 1 && frac < 0.33)) {
-      e.summons++;
+    this.captainPhases(e, a.rageAt, () => {
       for (let i = 0; i < 3; i++) this.spawnNear('berserker', e.x, e.y, 150);
       for (let i = 0; i < 6; i++) this.spawnNear('cultist', e.x, e.y, 190);
-      this.events.emit('captainRoar', { enemy: e });
-    }
+    });
+    // В ярости замахи короче.
+    const fast = e.rage ? 0.85 : 1;
+    const pause = e.rage ? a.ragePause : a.pause;
 
     if (e.state === 'windup') {
       e.t -= dt;
@@ -2013,10 +2110,39 @@ export class World {
           e.t = a.dashLen / a.dashSpeed;
           e.hitDone = false;
         } else {
+          if (e.pending === 'nova') {
+            // Какофония: кольцо снарядов, в ярости — два кольца вразбивку.
+            const rings = e.rage ? 2 : 1;
+            for (let r = 0; r < rings; r++) {
+              const off = (r * Math.PI) / a.novaShots;
+              for (let i = 0; i < a.novaShots; i++) {
+                const ang = (i / a.novaShots) * TAU + off;
+                this.enemyShot(e.x + Math.cos(ang) * e.r, e.y + Math.sin(ang) * e.r, ang, a.novaSpeed * (1 - r * 0.3), a.novaDmg * e.power);
+              }
+            }
+          }
           e.state = 'move';
-          e.cd = a.pause;
+          e.cd = pause;
         }
         e.pending = '';
+      }
+      return;
+    }
+    if (e.state === 'burst') {
+      // Соник-залп: круги падают туда, где герой стоит прямо сейчас.
+      e.t -= dt;
+      if (e.t <= 0) {
+        const h = this.hero;
+        this.addTele({
+          shape: 'circle', x: h.x, y: h.y, angle: 0,
+          size: a.barrageRadius, half: 0, dur: a.barrageFuse, dmg: a.barrageDmg * e.power, push: 0, type: 'warp', owner: e,
+        });
+        e.shotsLeft--;
+        e.t = a.barrageGap;
+        if (e.shotsLeft <= 0) {
+          e.state = 'move';
+          e.cd = pause;
+        }
       }
       return;
     }
@@ -2048,30 +2174,163 @@ export class World {
     if (e.cd > 0 || this.hero.leap) return;
 
     const ang = Math.atan2(ny, nx);
+    const roll = this.rng.range(0, 1);
+    e.atkAt = this.time;
     e.state = 'windup';
-    if (d < a.swingRadius - 10) {
+    if (d < a.swingRadius - 10 && roll < 0.7) {
       e.pending = 'swing';
-      e.t = a.swingWindup;
+      e.t = a.swingWindup * fast;
       this.addTele({
         shape: 'circle', x: e.x, y: e.y, angle: 0,
-        size: a.swingRadius, half: 0, dur: a.swingWindup, dmg: a.swingDmg * e.power, push: 0, owner: e,
+        size: a.swingRadius, half: 0, dur: e.t, dmg: a.swingDmg * e.power, push: 0, owner: e,
       });
-    } else if (d < a.screamRange - 60 && this.rng.chance(0.55)) {
+    } else if (roll < 0.18 || (d < a.swingRadius - 10 && roll >= 0.7)) {
+      e.pending = 'nova';
+      e.t = a.novaWindup * fast;
+      this.addTele({
+        shape: 'circle', x: e.x, y: e.y, angle: 0,
+        size: e.r + 60, half: 0, dur: e.t, dmg: a.novaDmg * e.power, push: 0, type: 'warp', owner: e,
+      });
+    } else if (roll < 0.42) {
+      e.state = 'burst';
+      e.pending = '';
+      e.shotsLeft = a.barrageCount + (e.rage ? 2 : 0);
+      e.t = 0.3;
+    } else if (d < a.screamRange - 60 && roll < 0.72) {
       e.pending = 'scream';
-      e.t = a.screamWindup;
+      e.t = a.screamWindup * fast;
       this.addTele({
         shape: 'cone', x: e.x, y: e.y, angle: ang,
-        size: a.screamRange, half: a.screamHalf, dur: a.screamWindup, dmg: a.screamDmg * e.power, push: a.screamPush, type: 'warp', owner: e,
+        size: a.screamRange, half: a.screamHalf, dur: e.t, dmg: a.screamDmg * e.power, push: a.screamPush, type: 'warp', owner: e,
       });
     } else {
       e.pending = 'dash';
-      e.t = a.dashWindup;
+      e.t = a.dashWindup * fast;
       e.ax = nx;
       e.ay = ny;
       this.addTele({
         shape: 'line', x: e.x, y: e.y, angle: ang,
-        size: a.dashLen + e.r, half: a.dashWidth, dur: a.dashWindup, dmg: 0, push: 0, owner: e,
+        size: a.dashLen + e.r, half: a.dashWidth, dur: e.t, dmg: 0, push: 0, owner: e,
       });
+    }
+  }
+
+  /** Люций отвечает на удар, пока стоит в стойке. */
+  private riposte(e: Enemy): void {
+    const a = ATK.lucius;
+    e.guardUntil = -1;
+    e.state = 'windup';
+    e.pending = 'swing';
+    e.t = a.riposteWindup;
+    e.atkAt = this.time;
+    this.fx({ kind: 'block', x: e.x, y: e.y });
+    this.addTele({
+      shape: 'circle', x: e.x, y: e.y, angle: 0,
+      size: a.riposteRadius, half: 0, dur: a.riposteWindup, dmg: a.riposteDmg * e.power, push: 0, owner: e,
+    });
+  }
+
+  private luciusLunge(e: Enemy, nx: number, ny: number, fast: number): void {
+    const a = ATK.lucius;
+    e.state = 'windup';
+    e.pending = 'dash';
+    e.t = a.lungeWindup * fast;
+    e.ax = nx;
+    e.ay = ny;
+    e.facing = Math.atan2(ny, nx);
+    e.atkAt = this.time;
+    this.addTele({
+      shape: 'line', x: e.x, y: e.y, angle: e.facing,
+      size: a.lungeLen + e.r, half: a.lungeWidth, dur: e.t, dmg: 0, push: 0, owner: e,
+    });
+  }
+
+  private aiLucius(e: Enemy, d: number, nx: number, ny: number, slowed: number, dt: number): void {
+    const a = ATK.lucius;
+    this.captainPhases(e, a.rageAt, () => {
+      for (let i = 0; i < 2; i++) this.spawnNear('kakophoni', e.x, e.y, 160);
+      for (let i = 0; i < 6; i++) this.spawnNear('cultist', e.x, e.y, 190);
+    });
+    const fast = e.rage ? 0.85 : 1;
+    const pause = e.rage ? a.ragePause : a.pause;
+    e.cd2 -= dt;
+
+    if (e.state === 'windup') {
+      e.t -= dt;
+      if (e.t > 0) return;
+      const done = e.pending;
+      e.pending = '';
+      if (done === 'dash') {
+        e.state = 'dash';
+        e.t = a.lungeLen / a.lungeSpeed;
+        e.hitDone = false;
+      } else if (done === 'whip' || done === 'dance') {
+        // После кнута — круговой удар, после него — второй, шире.
+        const second = done === 'dance';
+        e.state = 'windup';
+        e.pending = second ? 'dance2' : 'dance';
+        e.t = (second ? a.dance2Windup : a.danceWindup) * fast;
+        e.atkAt = this.time;
+        this.addTele({
+          shape: 'circle', x: e.x, y: e.y, angle: 0,
+          size: second ? a.dance2Radius : a.danceRadius, half: 0, dur: e.t,
+          dmg: (second ? a.dance2Dmg : a.danceDmg) * e.power, push: 0, owner: e,
+        });
+      } else {
+        e.guardUntil = -1;
+        e.state = 'move';
+        e.cd = pause;
+      }
+      return;
+    }
+    if (e.state === 'dash') {
+      this.moveEnemy(e, e.ax, e.ay, a.lungeSpeed, dt);
+      if (!e.hitDone && this.heroInTouch(e, d, a.lungeWidth - e.r + 10)) {
+        e.hitDone = true;
+        this.damageHero(a.lungeDmg * e.power, 'phys', e.x, e.y);
+      }
+      e.t -= dt;
+      if (e.t <= 0) {
+        e.shotsLeft--;
+        if (e.shotsLeft > 0) this.luciusLunge(e, nx, ny, fast * 0.8);
+        else {
+          e.state = 'move';
+          e.cd = pause;
+        }
+      }
+      return;
+    }
+
+    e.facing = Math.atan2(ny, nx);
+    if (d > this.hero.r + e.r + 30) this.moveEnemy(e, nx, ny, e.speed * slowed, dt);
+    e.cd -= dt;
+    if (e.cd > 0 || this.hero.leap) return;
+
+    const roll = this.rng.range(0, 1);
+    e.atkAt = this.time;
+    if (e.cd2 <= 0 && d < 320 && roll < 0.45) {
+      // Стойка: стоит на месте и ждёт удара.
+      e.cd2 = a.guardEvery;
+      e.guardUntil = this.time + a.guardTime;
+      e.state = 'windup';
+      e.pending = 'guard';
+      e.t = a.guardTime;
+      this.fx({ kind: 'guard', x: e.x, y: e.y, r: 110 });
+    } else if (d < a.danceRadius - 30) {
+      e.state = 'windup';
+      e.pending = 'whip';
+      e.t = 0.01;
+    } else if (d < a.whipRange - 40 && roll < 0.6) {
+      e.state = 'windup';
+      e.pending = 'whip';
+      e.t = a.whipWindup * fast;
+      this.addTele({
+        shape: 'cone', x: e.x, y: e.y, angle: e.facing,
+        size: a.whipRange, half: a.whipHalf, dur: e.t, dmg: a.whipDmg * e.power, push: -a.whipPull, owner: e,
+      });
+    } else {
+      e.shotsLeft = a.lungeCount + (e.rage ? 1 : 0);
+      this.luciusLunge(e, nx, ny, fast);
     }
   }
 
@@ -2175,7 +2434,7 @@ export class World {
       let hitHero = false;
       if (t.dmg > 0 && !this.hero.dead && this.heroInside(t)) {
         hitHero = this.damageHero(t.dmg, t.type ?? 'phys', t.x, t.y);
-        if (hitHero && t.push > 0) {
+        if (hitHero && t.push !== 0) {
           const dx = this.hero.x - t.x;
           const dy = this.hero.y - t.y;
           const d = Math.hypot(dx, dy) || 1;

@@ -73,18 +73,32 @@ export const ROUNDS: RoundDef[] = [
   },
 ];
 
-/** После капитана идут штурмы: каждый сильнее прошлого, между ними лагерь. */
+/** После капитана идут штурмы: каждый сильнее прошлого, между ними лагерь. Каждый четвёртый — новый капитан. */
 export function roundDef(index: number): RoundDef {
   if (index < ROUNDS.length) return ROUNDS[index];
   const k = index - ROUNDS.length;
+  const power = 1.9 + k * 0.3;
+  if ((k + 1) % 4 === 0) {
+    const lucius = ((k + 1) / 4) % 2 === 1;
+    return {
+      name: 'Капитан',
+      hint: lucius ? 'Люций, мечник Детей Императора' : 'Эйдолон вернулся',
+      duration: 0,
+      rate: [2.2 + k * 0.2, 3 + k * 0.2],
+      weights: { cultist: 70, bolter: 15, kakophoni: 15 },
+      captain: lucius ? 'lucius' : 'eidolon',
+      power,
+      reward: 300 + k * 25,
+    };
+  }
   return {
-    name: `Штурм ${k + 1}`,
+    name: `Штурм ${k + 1 - Math.floor((k + 1) / 4)}`,
     hint: 'Враг давит всё сильнее',
     duration: 75,
     rate: [4.6 + k * 0.8, 6 + k * 0.9],
     weights: { cultist: 50, bolter: 13, berserker: 14, kakophoni: 12, terminator: 11 },
     squads: [{ at: 35, units: { terminator: 1 + Math.floor(k / 2), berserker: 2 + k }, label: 'Элита!' }],
-    power: 1.9 + k * 0.3,
+    power,
     reward: 150 + k * 25,
   };
 }

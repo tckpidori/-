@@ -118,4 +118,37 @@ describe('симуляция боя', () => {
     w.leaveCamp();
     expect(w.phase).toBe('break');
   });
+
+  it('стрелок бьёт залпом по нескольким врагам', () => {
+    const w = new World(3, 'ahriman');
+    w.choosePassive(w.passiveOffer[0]);
+    w.hero.passives.length = 0;
+    w.recalc();
+    for (let i = 0; i < 4; i++) w.spawnEnemy('terminator', w.hero.x + 260, w.hero.y - 150 + i * 100);
+    let shots = 0;
+    w.events.on('heroShot', () => shots++);
+    let volleys = 0;
+    w.events.on('heroAttack', () => volleys++);
+    for (let i = 0; i < 4 * 60 && volleys === 0; i++) w.step(DT, { mx: 0, my: 0 });
+    expect(volleys).toBe(1);
+    expect(shots).toBe(3);
+  });
+
+  it('Люций: стойка режет урон и отвечает ударом, бой не ломается', () => {
+    const w = new World(4, 'kharn');
+    w.choosePassive(w.passiveOffer[0]);
+    const e = w.spawnEnemy('lucius', w.hero.x + 200, w.hero.y);
+    e.hp = e.maxHp = 1e6;
+    const open = w.damageEnemy(e, 100, 'pure', 'attack');
+    e.guardUntil = w.time + 1;
+    const guarded = w.damageEnemy(e, 100, 'pure', 'attack');
+    expect(guarded).toBeLessThan(open * 0.5);
+    expect(e.guardUntil).toBeLessThan(w.time);
+    expect(e.state).toBe('windup');
+    for (let i = 0; i < 40 * 60 && w.phase !== 'over'; i++) {
+      w.hero.hp = w.hero.maxHp;
+      w.step(DT, botStep(w, 4));
+    }
+    expect(Number.isFinite(e.x + e.y + w.hero.x + w.hero.y)).toBe(true);
+  });
 });

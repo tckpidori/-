@@ -34,6 +34,8 @@ interface UnitView {
   body: Phaser.GameObjects.Image;
   shadow: Phaser.GameObjects.Image;
   key: string;
+  /** Какая картинка сейчас показана: стойка или удар. */
+  frame: string;
   tinted: number;
   /** Под юнитом ободок, а не тень. */
   ring?: boolean;
@@ -112,6 +114,7 @@ export class GameScene extends Phaser.Scene {
   private heroRing!: Phaser.GameObjects.Image;
   private heroGlow!: Phaser.GameObjects.Image;
   private heroKey = '';
+  private heroFrame = '';
   private heroRot = 0;
   /** Время с последнего удара — для доводки взмаха. */
   private sinceAttack = 9;
@@ -266,9 +269,8 @@ export class GameScene extends Phaser.Scene {
     this.camX = h.x;
     this.camY = h.y;
     this.heroRot = h.facing;
-    this.heroKey = `u_${h.def.id}`;
-    const hu = UNITS[h.def.id];
-    this.heroBody.setTexture(this.heroKey).setOrigin(hu.ox, hu.oy);
+    this.heroFrame = '';
+    this.setHeroFrame(false);
     this.heroRing.setScale((h.r * 1.55) / 40 / SS);
 
     const audio = this.bridge.audio;
@@ -476,18 +478,19 @@ export class GameScene extends Phaser.Scene {
     const u = UNITS[name];
     const key = `u_${name}`;
     const body = this.take(key, depth);
-    body.setOrigin(u.ox, u.oy).setScale((radius * vis) / BODY);
+    body.setTexture(key).setOrigin(u.ox, u.oy).setScale((radius * vis) / BODY);
     return { body, key };
   }
 
   private addEnemy(e: Enemy): void {
     if (this.enemyViews.has(e.id)) return;
-    const { body, key } = this.unit(e.kind, e.def.boss ? D.unit + 1 : D.unit, e.r, UNIT_VIS);
+    // Люций худой, круг тела на картинке мал — рисуем его крупнее, чтобы не терялся рядом с героем.
+    const { body, key } = this.unit(e.kind, e.def.boss ? D.unit + 1 : D.unit, e.r, e.kind === 'lucius' ? UNIT_VIS * 1.3 : UNIT_VIS);
     // Вместо тени — красный ободок: врага видно на тёмном камне и в толпе.
     const shadow = this.take('heroRing', D.shadow).setScale((e.r * 1.5) / 40 / SS).setTint(e.def.elite ? 0xff7ad9 : 0xff4a3a).setAlpha(0.6);
     body.setPosition(e.x, e.y).setRotation(e.facing).setAlpha(0);
     shadow.setPosition(e.x, e.y);
-    this.enemyViews.set(e.id, { e, body, shadow, key, tinted: 0, ring: true });
+    this.enemyViews.set(e.id, { e, body, shadow, key, frame: e.kind, tinted: 0, ring: true });
   }
 
   private addAlly(a: Ally): void {
@@ -496,7 +499,26 @@ export class GameScene extends Phaser.Scene {
     const shadow = this.take('shadow', D.shadow).setScale((a.r * 2.8) / 64 / SS);
     body.setPosition(a.x, a.y).setRotation(a.facing);
     shadow.setPosition(a.x + 4, a.y + 6);
-    this.allyViews.set(a.id, { a, body, shadow, key, tinted: 0 });
+    this.allyViews.set(a.id, { a, body, shadow, key, frame: a.kind, tinted: 0 });
+  }
+
+  /** Стойка или удар: у кого есть вторая картинка, тот вытягивает руку только в момент атаки. */
+  private setFrame(v: UnitView, name: string): void {
+    if (v.frame === name) return;
+    const u = UNITS[name];
+    if (!u) return;
+    v.frame = name;
+    v.body.setTexture(`u_${name}`).setOrigin(u.ox, u.oy);
+  }
+
+  private setHeroFrame(strike: boolean): void {
+    const id = this.world.hero.def.id;
+    const name = strike && UNITS[`${id}_atk`] ? `${id}_atk` : id;
+    if (name === this.heroFrame) return;
+    const u = UNITS[name];
+    this.heroFrame = name;
+    this.heroKey = `u_${name}`;
+    this.heroBody.setTexture(this.heroKey).setOrigin(u.ox, u.oy);
   }
 
   private releaseUnit(v: UnitView): void {
@@ -773,6 +795,11 @@ export class GameScene extends Phaser.Scene {
         this.waveFx(fx.x, fx.y, r, 0xff7a1a, 260);
         this.embers.explode(8, fx.x, fx.y);
         break;
+      case 'guard':
+        this.waveFx(fx.x, fx.y, r, 0xfff2c0, 360);
+        this.floatText(fx.x, fx.y - 60, 'Стойка!', '#fff2c0', 22);
+        audio.play('block');
+        break;
       case 'summon':
         this.waveFx(fx.x, fx.y, r + 30, 0xbfe0ff, 420);
         this.sparks.explode(10, fx.x, fx.y);
@@ -863,14 +890,18 @@ export class GameScene extends Phaser.Scene {
     let target = h.facing;
     let offset = 0;
     let lunge = 0;
+    let strike = this.spinLeft > 0 || (!!h.leap && h.leap.kind === 'dash');
     const melee = !h.def.shotSpeed;
     if (h.swing >= 0) {
       const p = 1 - h.swing / Math.max(0.001, h.swingDur);
       target = h.swingAngle;
       if (melee) offset = -0.8 * (1 - (1 - p) * (1 - p));
+      // Рука с оружием идёт вперёд в самом конце замаха.
+      if (p > (melee ? 0.72 : 0.5)) strike = true;
     } else if (this.sinceAttack < 0.24) {
       const k = this.sinceAttack / 0.24;
       target = h.swingAngle;
+      strike = true;
       if (this.lastRanged) {
         lunge = -7 * (1 - k);
       } else {
@@ -878,6 +909,7 @@ export class GameScene extends Phaser.Scene {
         lunge = 9 * Math.sin(k * Math.PI);
       }
     }
+    this.setHeroFrame(strike);
     this.heroRot = h.leap ? target : turn(this.heroRot, target, 22 * dt);
     let rot = this.heroRot + offset;
     if (this.spinLeft > 0) rot += (1 - this.spinLeft / 0.3) * Math.PI * 2;
@@ -899,9 +931,10 @@ export class GameScene extends Phaser.Scene {
       this.trailT -= dt;
       if (this.trailT <= 0) {
         this.trailT = 0.035;
-        const hu = UNITS[h.def.id];
-        const ghost = this.take(this.heroKey, D.unit).setOrigin(hu.ox, hu.oy).setScale(base).setPosition(hx, hy).setRotation(rot).setAlpha(0.45);
-        this.tweens.add({ targets: ghost, alpha: 0, duration: 220, onComplete: () => this.release(this.heroKey, ghost) });
+        const hu = UNITS[this.heroFrame];
+        const key = this.heroKey;
+        const ghost = this.take(key, D.unit).setOrigin(hu.ox, hu.oy).setScale(base).setPosition(hx, hy).setRotation(rot).setAlpha(0.45);
+        this.tweens.add({ targets: ghost, alpha: 0, duration: 220, onComplete: () => this.release(key, ghost) });
       }
     }
 
@@ -935,11 +968,22 @@ export class GameScene extends Phaser.Scene {
       const e = v.e;
       if (e.dead) continue;
       const age = world.time - e.bornAt;
-      v.body.setPosition(e.x, e.y).setRotation(e.facing).setAlpha(age < 0.35 ? age / 0.35 : 1);
+      // «Танец клинков»: капитан крутится, пока готовит круговой удар.
+      const whirl = e.pending === 'dance' || e.pending === 'dance2' ? this.clock * 16 : 0;
+      v.body.setPosition(e.x, e.y).setRotation(e.facing + whirl).setAlpha(age < 0.35 ? age / 0.35 : 1);
       v.shadow.setPosition(e.x, e.y);
 
-      // Вспышка от удара и состояния: оглушение, страх, огонь, уязвимость, замедление, замах.
       const t = world.time;
+      const guard = t < e.guardUntil;
+      const striking = !guard && (e.state === 'windup' || e.state === 'dash' || e.state === 'burst' || t - e.atkAt < 0.22);
+      this.setFrame(v, striking ? `${e.kind}_atk` : e.kind);
+      if (guard) {
+        // Стойка Люция: светлый круг — «не бей».
+        g.lineStyle(3, 0xfff2c0, 0.55 + Math.sin(this.clock * 16) * 0.3);
+        g.strokeCircle(e.x, e.y, e.r + 16);
+      }
+
+      // Вспышка от удара и состояния: оглушение, страх, огонь, уязвимость, замедление, замах.
       let tint = 0;
       if (t - e.hitAt < 0.07) tint = 1;
       else if (t < e.stunUntil) tint = 5;
@@ -947,7 +991,9 @@ export class GameScene extends Phaser.Scene {
       else if (t < e.burnUntil) tint = 6;
       else if (t < e.vulnUntil || t < e.markUntil || t < e.dazeUntil) tint = 7;
       else if (t < e.slowUntil) tint = 3;
+      else if (guard) tint = 8;
       else if (e.state === 'windup') tint = 4;
+      else if (e.rage) tint = 9;
       if (tint !== v.tinted) {
         v.tinted = tint;
         if (tint === 1) v.body.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
@@ -957,6 +1003,8 @@ export class GameScene extends Phaser.Scene {
         else if (tint === 5) v.body.setTint(0x8f96b8).setTintMode(Phaser.TintModes.MULTIPLY);
         else if (tint === 6) v.body.setTint(0xffa860).setTintMode(Phaser.TintModes.MULTIPLY);
         else if (tint === 7) v.body.setTint(0xd0a0ff).setTintMode(Phaser.TintModes.MULTIPLY);
+        else if (tint === 8) v.body.setTint(0xfff6d0).setTintMode(Phaser.TintModes.MULTIPLY);
+        else if (tint === 9) v.body.setTint(0xff9a9a).setTintMode(Phaser.TintModes.MULTIPLY);
         else v.body.clearTint().setTintMode(Phaser.TintModes.MULTIPLY);
       }
       if (t < e.burnUntil && embers < 10 && Math.random() < 0.12) {

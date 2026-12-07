@@ -71,6 +71,8 @@ export interface HeroDef {
   shotSpeed?: number;
   /** Сколько врагов снаряд пробивает насквозь. */
   shotPierce?: number;
+  /** Залп: по скольким врагам сразу летит атака. Каждые 7 уровней героя — ещё одна цель. */
+  shotCount?: number;
   attackName: string;
   speed: number;
   regen: number;
@@ -122,13 +124,13 @@ export const HEROES: Record<HeroId, HeroDef> = {
     innate: { name: 'Гвозди Мясника', text: 'Чем меньше здоровья, тем быстрее атака: до +100% при 10% ОЗ. Любое лечение слабее на 25%.' },
     abilities: {
       q: { name: 'Кровавый взмах', cooldown: 7, maxLevel: 4, type: 'phys', icon: 4,
-        text: 'Круговой удар на {v} атаки. Лечит на 40% нанесённого урона.', values: ['180%', '220%', '260%', '300%'] },
+        text: 'Круговой удар на {v} атаки. Лечит на 15% нанесённого урона.', values: ['180%', '220%', '260%', '300%'] },
       w: { name: 'Прыжок в резню', cooldown: 12, maxLevel: 4, type: 'phys', aim: 'point', range: 500, area: 155, icon: 5,
         text: 'Прыжок до 500. При приземлении {v} атаки и замедление 40% на 2 с.', values: ['120%', '160%', '200%', '240%'] },
       e: { name: 'Рёв Нуцерии', cooldown: 20, maxLevel: 4, type: 'none', icon: 6,
         text: 'Враги в радиусе 400 бегут в страхе. По бегущим урон выше. {v}.', values: ['1,5 с, +40%', '1,8 с, +50%', '2,1 с, +60%', '2,4 с, +70%'] },
       r: { name: 'Красное безумие', cooldown: 70, maxLevel: 3, type: 'none', icon: 7,
-        text: 'ОЗ не падают ниже 1. Каждые потерянные 10% ОЗ дают урон. В конце лечит от нанесённого. {v}.', values: ['10 с, +10%, 25%', '12 с, +12%, 30%', '14 с, +14%, 35%'] },
+        text: 'ОЗ не падают ниже 1. Каждые потерянные 10% ОЗ дают урон. В конце лечит от нанесённого. {v}.', values: ['10 с, +10%, 8%', '12 с, +12%, 10%', '14 с, +14%, 12%'] },
     },
     ultLevels: ULT,
     talents: [{ level: 10, options: [
@@ -139,7 +141,7 @@ export const HEROES: Record<HeroId, HeroDef> = {
   tarvitz: {
     id: 'tarvitz', name: 'Саул Тарвиц', title: 'Мечник Детей Императора', legion: 'Дети Императора',
     role: 'Фехтовальщик. Криты, парирование, не стоит под ударами', difficulty: 'Средний', portrait: 2,
-    hp: 800, hpPerLevel: 40, armor: 4, armorPerLevel: 0.3, warpRes: 0.15,
+    hp: 880, hpPerLevel: 42, armor: 5, armorPerLevel: 0.3, warpRes: 0.15,
     damage: 42, damagePerLevel: 2.7, attackInterval: 0.75, attackRange: 135, attackArc: Math.PI / 3,
     attackType: 'phys', attackName: 'Силовой меч', speed: 330, regen: 2, critChance: 0.08, critMult: 2, radius: 23,
     innate: { name: 'Совершенство', text: 'Каждая атака, пока по нему не попали, даёт +2% шанса крита, до +40%. Пропущенный удар отнимает половину.' },
@@ -156,15 +158,15 @@ export const HEROES: Record<HeroId, HeroDef> = {
     ultLevels: ULT,
     talents: [{ level: 10, options: [
       { id: 'tarvitz_keep', name: 'Выдержка', text: 'Пропущенный удар отнимает четверть Совершенства, а не половину.' },
-      { id: 'tarvitz_lunge', name: 'Двойной выпад', text: 'Выпад лечит на 4% ОЗ за каждого задетого врага.' },
+      { id: 'tarvitz_lunge', name: 'Двойной выпад', text: 'Выпад лечит на 2% ОЗ за каждого задетого врага.' },
     ] }],
   },
   ahriman: {
     id: 'ahriman', name: 'Ариман', title: 'Главный библиарий Тысячи Сынов', legion: 'Тысяча Сынов',
-    role: 'Псайкер. Бьёт издалека варпом, слаб вблизи', difficulty: 'Средний', portrait: 3,
+    role: 'Псайкер. Каждая атака — залп по нескольким врагам. Слаб вблизи', difficulty: 'Средний', portrait: 3,
     hp: 650, hpPerLevel: 34, armor: 2, armorPerLevel: 0.2, warpRes: 0.35,
-    damage: 56, damagePerLevel: 3.2, attackInterval: 1.05, attackRange: 500, attackArc: 0,
-    attackType: 'warp', shotSpeed: 900, shotPierce: 2, attackName: 'Пси-снаряд, пробивает трёх врагов', speed: 300, regen: 2, critChance: 0.05, critMult: 2, radius: 23,
+    damage: 48, damagePerLevel: 2.8, attackInterval: 1.05, attackRange: 500, attackArc: 0,
+    attackType: 'warp', shotSpeed: 900, shotPierce: 1, shotCount: 3, attackName: 'Пси-залп по трём врагам', speed: 300, regen: 2, critChance: 0.05, critMult: 2, radius: 23,
     innate: { name: 'Пять культов', text: 'Каждая способность даёт заряд. На 3 зарядах следующая способность срабатывает дважды, второй раз с 60% силы.' },
     abilities: {
       q: { name: 'Огонь Пирридов', cooldown: 8, maxLevel: 4, type: 'warp', aim: 'dir', range: 700, area: 46, full: true, icon: 12,
@@ -202,7 +204,7 @@ export const HEROES: Record<HeroId, HeroDef> = {
     role: 'Строитель. Турели, мины и боевой автомат', difficulty: 'Сложный', portrait: 5, locked: true,
     hp: 700, hpPerLevel: 36, armor: 4, armorPerLevel: 0.3, warpRes: 0.15,
     damage: 44, damagePerLevel: 2.6, attackInterval: 1.0, attackRange: 550, attackArc: 0,
-    attackType: 'phys', shotSpeed: 1000, attackName: 'Радиевый карабин', speed: 290, regen: 2, critChance: 0.05, critMult: 2, radius: 23,
+    attackType: 'phys', shotSpeed: 1000, shotCount: 2, attackName: 'Радиевый карабин, залп по двум врагам', speed: 290, regen: 2, critChance: 0.05, critMult: 2, radius: 23,
     innate: { name: 'Ноосфера', text: 'Каждая постройка даёт +4% урона, до +40%.' },
     abilities: {
       q: lockedAbility('Турель «Тарантул»', 10, 'phys', 'Ставит турель на 15 с, до 3 сразу.'),
