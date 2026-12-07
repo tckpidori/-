@@ -2,9 +2,12 @@
 
 type Sfx =
   | 'swing' | 'hit' | 'crit' | 'kill' | 'hurt' | 'q' | 'leap' | 'land' | 'roar'
-  | 'rage' | 'level' | 'pickup' | 'shot' | 'warn' | 'boss' | 'tap' | 'deny' | 'round' | 'death';
+  | 'rage' | 'level' | 'pickup' | 'shot' | 'warn' | 'boss' | 'tap' | 'deny' | 'round' | 'death'
+  | 'block' | 'zap' | 'fire' | 'coin' | 'psi';
 
-const MIN_GAP: Partial<Record<Sfx, number>> = { hit: 0.05, kill: 0.06, pickup: 0.07, shot: 0.06, warn: 0.2, hurt: 0.12 };
+const MIN_GAP: Partial<Record<Sfx, number>> = {
+  hit: 0.05, kill: 0.06, pickup: 0.07, shot: 0.06, warn: 0.2, hurt: 0.12, block: 0.08, zap: 0.08, fire: 0.15, psi: 0.06, swing: 0.05,
+};
 
 export class AudioKit {
   private ctx: AudioContext | null = null;
@@ -133,6 +136,14 @@ export class AudioKit {
       case 'round':
         this.tone('triangle', 392, 392, 0.2, 0.28);
         this.tone('triangle', 587, 587, 0.34, 0.28, 0.16);
+        break;
+      case 'block': this.tone('square', 1500, 900, 0.08, 0.14); this.burst(3200, 1400, 3, 0.1, 0.35); break;
+      case 'zap': this.burst(2600, 700, 1.2, 0.16, 0.4); this.tone('sawtooth', 900, 180, 0.12, 0.1); break;
+      case 'fire': this.burst(500, 1600, 0.7, 0.45, 0.45); break;
+      case 'psi': this.tone('sine', 700, 1500, 0.1, 0.12); this.burst(1800, 2600, 2, 0.08, 0.12); break;
+      case 'coin':
+        this.tone('triangle', 1175, 1175, 0.08, 0.2);
+        this.tone('triangle', 1568, 1568, 0.16, 0.2, 0.07);
         break;
       case 'death':
         this.tone('sawtooth', 220, 40, 1.2, 0.5);

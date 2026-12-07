@@ -20,9 +20,14 @@ export interface RoundDef {
   captain?: EnemyKind;
   /** Множитель ОЗ и урона врагов. */
   power: number;
+  /** Реквизиции за раунд. */
+  reward: number;
 }
 
-/** Раунды прототипа повторяют структуру карты: 75 / 75 / 90 секунд и капитан. */
+/**
+ * Раунды прототипа повторяют структуру карты: 75 / 75 / 90 секунд и капитан.
+ * Карта пока одна, поэтому наград втрое больше, чем будет в полном забеге.
+ */
 export const ROUNDS: RoundDef[] = [
   {
     name: 'Раунд 1',
@@ -31,6 +36,7 @@ export const ROUNDS: RoundDef[] = [
     rate: [1.6, 3.0],
     weights: { cultist: 80, bolter: 14, berserker: 6 },
     power: 1,
+    reward: 150,
   },
   {
     name: 'Раунд 2',
@@ -40,6 +46,7 @@ export const ROUNDS: RoundDef[] = [
     weights: { cultist: 62, bolter: 14, berserker: 12, kakophoni: 12 },
     squads: [{ at: 40, units: { berserker: 3 }, label: 'Берсерки!' }],
     power: 1.25,
+    reward: 175,
   },
   {
     name: 'Раунд 3',
@@ -52,6 +59,7 @@ export const ROUNDS: RoundDef[] = [
       { at: 60, units: { terminator: 2, berserker: 3 }, label: 'Юстаэрин!' },
     ],
     power: 1.5,
+    reward: 200,
   },
   {
     name: 'Капитан',
@@ -61,19 +69,25 @@ export const ROUNDS: RoundDef[] = [
     weights: { cultist: 75, bolter: 15, kakophoni: 10 },
     captain: 'eidolon',
     power: 1.7,
-  },
-  {
-    name: 'Бесконечный штурм',
-    hint: 'Сколько продержишься?',
-    duration: Infinity,
-    rate: [5, 5],
-    weights: { cultist: 50, bolter: 13, berserker: 14, kakophoni: 12, terminator: 11 },
-    power: 1.9,
+    reward: 300,
   },
 ];
 
-/** В бесконечном раунде каждые 30 с угроза и сила врагов растут. */
-export const ENDLESS = { rateGrowth: 0.8, powerGrowth: 0.2, step: 30 } as const;
+/** После капитана идут штурмы: каждый сильнее прошлого, между ними лагерь. */
+export function roundDef(index: number): RoundDef {
+  if (index < ROUNDS.length) return ROUNDS[index];
+  const k = index - ROUNDS.length;
+  return {
+    name: `Штурм ${k + 1}`,
+    hint: 'Враг давит всё сильнее',
+    duration: 75,
+    rate: [4.6 + k * 0.8, 6 + k * 0.9],
+    weights: { cultist: 50, bolter: 13, berserker: 14, kakophoni: 12, terminator: 11 },
+    squads: [{ at: 35, units: { terminator: 1 + Math.floor(k / 2), berserker: 2 + k }, label: 'Элита!' }],
+    power: 1.9 + k * 0.3,
+    reward: 150 + k * 25,
+  };
+}
 
 export const ARENA = { width: 3400, height: 2200, wall: 60 } as const;
 

@@ -1,0 +1,374 @@
+import { TAU, angleDiff, clamp } from '../core/math';
+import type { HeroId } from '../data/heroes';
+import type { Aim, Enemy, Kit, World } from './World';
+
+/**
+ * Способности героев. Каждый набор — отдельный объект с числами рядом,
+ * чтобы баланс героя читался в одном месте.
+ * power < 1 — это повтор способности («Эхо варпа», заряды Аримана): урон слабее,
+ * а перемещения героя заменяются ударом на месте.
+ */
+
+const lv = <T>(arr: readonly T[], lvl: number): T => arr[clamp(lvl, 1, arr.length) - 1];
+
+// ───────────────────────── Кхарн ─────────────────────────
+
+const K = {
+  q: { mult: [1.8, 2.2, 2.6, 3.0], radius: 165, heal: 0.4 },
+  w: { mult: [1.2, 1.6, 2.0, 2.4], range: 500, radius: 155, slow: 0.4, slowTime: 2, airTime: 0.42 },
+  e: { fear: [1.5, 1.8, 2.1, 2.4], bonus: [0.4, 0.5, 0.6, 0.7], radius: 400 },
+  r: { time: [10, 12, 14], perStep: [0.1, 0.12, 0.14], heal: [0.25, 0.3, 0.35] },
+  nails: { maxBonus: 1, fullAt: 0.1, healPenalty: 0.25 },
+  pool: { radius: 170, time: 5, slow: 0.5, dps: 18 },
+} as const;
+
+function nails(w: World): number {
+  const h = w.hero;
+  return clamp((1 - h.hp / h.maxHp) / (1 - K.nails.fullAt), 0, 1) * K.nails.maxBonus;
+}
+
+function kharnLand(w: World, lvl: number, power: number): void {
+  const h = w.hero;
+  for (const e of w.enemiesIn(h.x, h.y, K.w.radius)) {
+    w.damageEnemy(e, h.damage * lv(K.w.mult, lvl) * power, 'phys');
+    w.slow(e, K.w.slow, K.w.slowTime);
+    w.push(e, h.x, h.y, 160);
+  }
+  if (h.talents.has('w_pool')) w.addZone('pool', h.x, h.y, K.pool.radius, K.pool.time, K.pool.dps, K.pool.slow);
+  w.fx({ kind: 'land', x: h.x, y: h.y, r: K.w.radius });
+}
+
+const kharn: Kit = {
+  label: (w) => `Гвозди +${Math.round(nails(w) * 100)}%`,
+  stats(w, m) {
+    m.haste += nails(w);
+    m.heal *= 1 - K.nails.healPenalty;
+  },
+  canCast: (w, slot) => !(slot === 'r' && w.raging),
+  cast(w, slot, lvl, aim, power) {
+    const h = w.hero;
+    if (slot === 'q') {
+      const crit = w.rng.chance(h.critChance);
+      let dealt = 0;
+      for (const e of w.enemiesIn(h.x, h.y, K.q.radius)) {
+        dealt += w.damageEnemy(e, h.damage * lv(K.q.mult, lvl) * power, 'phys', 'ability', crit);
+        w.push(e, h.x, h.y, 120);
+      }
+      const heal = w.healHero(dealt * K.q.heal * (h.talents.has('q_heal') ? 2 : 1));
+      if (heal > 0) w.events.emit('heal', { amount: heal });
+      w.fx({ kind: 'spin', x: h.x, y: h.y, r: K.q.radius });
+    } else if (slot === 'w') {
+      if (power < 1) {
+        kharnLand(w, lvl, power);
+        return;
+      }
+      const a = w.aimDir(aim, K.w.range);
+      w.launch('leap', slot, h.x + a.dx * a.d, h.y + a.dy * a.d, K.w.airTime, lvl, power);
+    } else if (slot === 'e') {
+      for (const e of w.enemiesIn(h.x, h.y, K.e.radius)) w.fear(e, lv(K.e.fear, lvl) * power);
+      w.fx({ kind: 'roar', x: h.x, y: h.y, r: K.e.radius });
+    } else if (power >= 1) {
+      h.v.rageLvl = lvl;
+      h.v.rageUntil = w.time + lv(K.r.time, lvl);
+      h.v.rageStart = h.v.dealtAcc ?? 0;
+    }
+  },
+  leapEnd: (w, leap) => kharnLand(w, leap.level, leap.power),
+  dmgMult(w, e) {
+    const h = w.hero;
+    let mult = 1;
+    if (w.raging) {
+      const steps = Math.floor((1 - h.hp / h.maxHp) * 10 + 1e-6);
+      mult += steps * lv(K.r.perStep, h.v.rageLvl ?? 1);
+    }
+    if (w.time < e.fearUntil && h.abilities.e.level > 0) mult += lv(K.e.bonus, h.abilities.e.level);
+    return mult;
+  },
+  lethal: (w) => w.raging,
+  step(w) {
+    const h = w.hero;
+    if ((h.v.rageUntil ?? -1) > 0 && w.time >= h.v.rageUntil) {
+      const dealt = (h.v.dealtAcc ?? 0) - (h.v.rageStart ?? 0);
+      const healed = w.healHero(dealt * lv(K.r.heal, h.v.rageLvl ?? 1));
+      h.v.rageUntil = -1;
+      w.events.emit('rageEnd', { healed });
+    }
+  },
+};
+
+// ───────────────────────── Локен ─────────────────────────
+
+const L = {
+  wolf: { radius: 300, max: 15, dmg: 0.02, armor: 1 },
+  q: { mult: [1.5, 1.9, 2.3, 2.7], range: 400, time: 0.2 },
+  w: { shred: [6, 8, 10, 12], haste: [0.3, 0.4, 0.5, 0.6], radius: 350, time: 6 },
+  e: { mult: [1.0, 1.3, 1.6, 1.9], time: 3, armor: 0.5 },
+  r: { scale: [0.5, 0.65, 0.8], time: 15 },
+} as const;
+
+const loken: Kit = {
+  label: (w) => `Волк ×${w.hero.v.pack ?? 0}`,
+  stats(w, m) {
+    const h = w.hero;
+    const n = Math.min(L.wolf.max, w.enemiesIn(h.x, h.y, L.wolf.radius).length);
+    h.v.pack = n;
+    m.dmgMult *= 1 + n * L.wolf.dmg;
+    m.armor += n * L.wolf.armor;
+    if (w.on('howlUntil')) m.haste += h.v.howlAmt ?? 0;
+    if (w.on('stanceUntil')) m.armorMult *= 1 + L.e.armor;
+  },
+  cast(w, slot, lvl, aim, power) {
+    const h = w.hero;
+    if (slot === 'q') {
+      if (power < 1) {
+        for (const e of w.enemiesIn(h.x, h.y, 150)) w.damageEnemy(e, h.damage * lv(L.q.mult, lvl) * power, 'phys');
+        w.fx({ kind: 'spin', x: h.x, y: h.y, r: 150 });
+        return;
+      }
+      const a = w.aimDir(aim, L.q.range);
+      const d = aim ? L.q.range : Math.max(a.d + 90, 240);
+      const sx = h.x;
+      const sy = h.y;
+      w.launch('dash', slot, h.x + a.dx * Math.min(d, L.q.range), h.y + a.dy * Math.min(d, L.q.range), L.q.time, lvl, power);
+      w.fx({ kind: 'dash', x: sx, y: sy, x2: h.leap!.tx, y2: h.leap!.ty });
+    } else if (slot === 'w') {
+      for (const e of w.enemiesIn(h.x, h.y, L.w.radius)) {
+        e.shredAmt = lv(L.w.shred, lvl) * power;
+        e.shredUntil = w.time + L.w.time;
+        if (h.talents.has('loken_howl')) w.fear(e, 1);
+      }
+      h.v.howlAmt = lv(L.w.haste, lvl) * power;
+      h.v.howlUntil = w.time + L.w.time;
+      w.fx({ kind: 'howl', x: h.x, y: h.y, r: L.w.radius });
+    } else if (slot === 'e') {
+      h.v.stanceUntil = w.time + L.e.time * power;
+      h.v.stanceMult = lv(L.e.mult, lvl);
+    } else {
+      const n = power < 1 ? 1 : 2;
+      for (let i = 0; i < n; i++) {
+        const ang = h.facing + (i === 0 ? 1.6 : -1.6);
+        const g = w.addAlly('ghost', h.x + Math.cos(ang) * 70, h.y + Math.sin(ang) * 70, L.r.time * power, lv(L.r.scale, lvl));
+        w.fx({ kind: 'summon', x: g.x, y: g.y, r: 60 });
+      }
+    }
+  },
+  leapHit(w, e, leap) {
+    w.damageEnemy(e, w.hero.damage * lv(L.q.mult, leap.level), 'phys');
+    w.push(e, w.hero.x, w.hero.y, 110);
+  },
+  leapEnd(w) {
+    w.hero.v.nextCrit = 1;
+  },
+  hurt(w, fromX, fromY) {
+    const h = w.hero;
+    if (!w.on('stanceUntil')) return;
+    const e = w.attackerAt(fromX, fromY);
+    if (!e) return;
+    w.fx({ kind: 'counter', x: h.x, y: h.y, x2: e.x, y2: e.y });
+    w.damageEnemy(e, h.damage * (h.v.stanceMult ?? 1), 'phys');
+    w.push(e, h.x, h.y, 140);
+  },
+};
+
+// ───────────────────────── Тарвиц ─────────────────────────
+
+const T = {
+  perf: { max: 20, crit: 0.02 },
+  q: { mult: [1.3, 1.6, 1.9, 2.2], range: 300, time: 0.16 },
+  w: { mult: [3.0, 3.6, 4.2, 4.8], time: 1.2 },
+  e: { dmg: [0.3, 0.4, 0.5, 0.6], evasion: 0.25, radius: 260, time: 8 },
+  r: { strikes: [8, 10, 12], mult: 1.5, radius: 600, gap: 0.11 },
+} as const;
+
+const tarvitz: Kit = {
+  label: (w) => `Совершенство ${w.hero.v.perf ?? 0}`,
+  stats(w, m) {
+    const h = w.hero;
+    m.crit += (h.v.perf ?? 0) * T.perf.crit;
+    if (w.on('bannerUntil')) {
+      const dx = h.x - (h.v.bannerX ?? 0);
+      const dy = h.y - (h.v.bannerY ?? 0);
+      if (dx * dx + dy * dy <= T.e.radius * T.e.radius) {
+        m.dmgMult *= 1 + (h.v.bannerAmt ?? 0);
+        m.evasion += T.e.evasion;
+      }
+    }
+  },
+  canCast: (w, slot) => !(slot === 'r' && (w.hero.v.phoenixLeft ?? 0) > 0),
+  cast(w, slot, lvl, aim, power) {
+    const h = w.hero;
+    if (slot === 'q') {
+      if (power < 1) {
+        for (const e of w.enemiesIn(h.x, h.y, 140)) w.damageEnemy(e, h.damage * lv(T.q.mult, lvl) * power, 'phys', 'ability', true);
+        w.fx({ kind: 'spin', x: h.x, y: h.y, r: 140 });
+        return;
+      }
+      const a = w.aimDir(aim, T.q.range);
+      const d = aim ? T.q.range : clamp(a.d + 80, 200, T.q.range);
+      const sx = h.x;
+      const sy = h.y;
+      w.launch('dash', slot, h.x + a.dx * d, h.y + a.dy * d, T.q.time, lvl, power);
+      w.fx({ kind: 'dash', x: sx, y: sy, x2: h.leap!.tx, y2: h.leap!.ty });
+    } else if (slot === 'w') {
+      h.v.parryUntil = w.time + T.w.time * (power < 1 ? 0.6 : 1);
+      h.v.parryMult = lv(T.w.mult, lvl) * power;
+      h.v.parryDone = 0;
+    } else if (slot === 'e') {
+      h.v.bannerUntil = w.time + T.e.time * power;
+      h.v.bannerX = h.x;
+      h.v.bannerY = h.y;
+      h.v.bannerAmt = lv(T.e.dmg, lvl);
+      w.addZone('banner', h.x, h.y, T.e.radius, T.e.time * power, 0, 0);
+      w.fx({ kind: 'banner', x: h.x, y: h.y, r: T.e.radius });
+    } else {
+      const n = Math.max(2, Math.round(lv(T.r.strikes, lvl) * power));
+      h.v.phoenixLeft = n;
+      h.v.phoenixT = 0;
+      h.v.phoenixX = h.x;
+      h.v.phoenixY = h.y;
+      h.v.lockUntil = w.time + n * T.r.gap + 0.1;
+      h.invulnUntil = Math.max(h.invulnUntil, w.time + n * T.r.gap + 0.35);
+      h.swing = -1;
+    }
+  },
+  leapHit(w, e, leap) {
+    const h = w.hero;
+    w.damageEnemy(e, h.damage * lv(T.q.mult, leap.level), 'phys', 'ability', true);
+    if (h.talents.has('tarvitz_lunge')) w.healHero(h.maxHp * 0.04);
+  },
+  leapEnd(w, leap) {
+    const h = w.hero;
+    if (leap.hit.size > 0) h.v.perf = Math.min(T.perf.max, (h.v.perf ?? 0) + 1);
+  },
+  block(w, fromX, fromY) {
+    const h = w.hero;
+    if (!w.on('parryUntil')) return false;
+    if (h.v.parryDone) return true;
+    h.v.parryDone = 1;
+    h.abilities.q.cd = 0;
+    const e = w.attackerAt(fromX, fromY);
+    if (e) {
+      w.fx({ kind: 'counter', x: h.x, y: h.y, x2: e.x, y2: e.y });
+      w.damageEnemy(e, h.damage * (h.v.parryMult ?? 3), 'phys');
+      w.stun(e, 0.6);
+    }
+    return true;
+  },
+  hurt(w) {
+    const h = w.hero;
+    h.v.perf = Math.floor((h.v.perf ?? 0) * (h.talents.has('tarvitz_keep') ? 0.75 : 0.5));
+  },
+  attackDone(w, hits) {
+    const h = w.hero;
+    if (hits > 0) h.v.perf = Math.min(T.perf.max, (h.v.perf ?? 0) + 1);
+  },
+  step(w, dt) {
+    const h = w.hero;
+    if (!((h.v.phoenixLeft ?? 0) > 0)) return;
+    h.v.phoenixT -= dt;
+    if (h.v.phoenixT > 0) return;
+    h.v.phoenixT = T.r.gap;
+    h.v.phoenixLeft--;
+    // Каждый удар — по новому врагу, пока они есть.
+    const pool = w.enemiesIn(h.v.phoenixX, h.v.phoenixY, T.r.radius);
+    if (pool.length === 0) {
+      h.v.phoenixLeft = 0;
+      h.v.lockUntil = -1;
+      return;
+    }
+    let target: Enemy = pool[0];
+    let bestAt = Infinity;
+    for (const e of pool) {
+      const at = e.hitAt + w.rng.range(0, 0.05);
+      if (at < bestAt) {
+        bestAt = at;
+        target = e;
+      }
+    }
+    const ang = w.rng.range(0, TAU);
+    const sx = h.x;
+    const sy = h.y;
+    const p = w.clampToArena(target.x + Math.cos(ang) * (target.r + h.r), target.y + Math.sin(ang) * (target.r + h.r), h.r);
+    h.x = p.x;
+    h.y = p.y;
+    h.facing = Math.atan2(target.y - h.y, target.x - h.x);
+    w.fx({ kind: 'blink', x: sx, y: sy, x2: target.x, y2: target.y });
+    w.damageEnemy(target, h.damage * T.r.mult, 'phys', 'ability', true);
+  },
+};
+
+// ───────────────────────── Ариман ─────────────────────────
+
+const A = {
+  q: { dmg: [150, 210, 270, 330], len: 700, half: 46, burn: [20, 26, 32, 38], burnTime: 3 },
+  w: { dmg: [60, 90, 120, 150], stun: [1, 1.2, 1.4, 1.6], range: 320, half: 0.7, push: 620 },
+  e: { time: [4, 4.5, 5, 5.5], vuln: [0.15, 0.2, 0.25, 0.3], radius: 450 },
+  r: { dmg: [400, 550, 700], radius: 500, time: 20, max: 6, scale: 0.45 },
+} as const;
+
+function aimAngle(w: World, aim: Aim | undefined, reach: number): number {
+  const a = w.aimDir(aim, reach);
+  return Math.atan2(a.dy, a.dx);
+}
+
+const ahriman: Kit = {
+  label: (w) => `Заряды ${w.hero.v.cults ?? 0}/${w.hero.talents.has('ahriman_cult') ? 2 : 3}`,
+  afterCast(w, slot, lvl, aim) {
+    const h = w.hero;
+    const need = h.talents.has('ahriman_cult') ? 2 : 3;
+    if ((h.v.cults ?? 0) >= need) {
+      h.v.cults = 0;
+      w.queueCast(0.35, slot, lvl, aim, 0.6);
+    } else {
+      h.v.cults = (h.v.cults ?? 0) + 1;
+    }
+  },
+  cast(w, slot, lvl, aim, power) {
+    const h = w.hero;
+    if (slot === 'q') {
+      const ang = aimAngle(w, aim, A.q.len);
+      const cos = Math.cos(ang);
+      const sin = Math.sin(ang);
+      h.facing = ang;
+      const time = A.q.burnTime * (h.talents.has('ahriman_fire') ? 2 : 1);
+      for (const e of w.enemies) {
+        if (e.dead) continue;
+        const dx = e.x - h.x;
+        const dy = e.y - h.y;
+        const along = dx * cos + dy * sin;
+        if (along < -e.r || along > A.q.len + e.r || Math.abs(-dx * sin + dy * cos) > A.q.half + e.r) continue;
+        w.damageEnemy(e, lv(A.q.dmg, lvl) * power, 'warp');
+        w.burn(e, lv(A.q.burn, lvl) * power, time);
+      }
+      w.fx({ kind: 'lane', x: h.x, y: h.y, angle: ang, r: A.q.len });
+    } else if (slot === 'w') {
+      const ang = aimAngle(w, aim, A.w.range);
+      h.facing = ang;
+      for (const e of w.enemiesIn(h.x, h.y, A.w.range)) {
+        const close = Math.hypot(e.x - h.x, e.y - h.y) < h.r + e.r + 20;
+        if (!close && Math.abs(angleDiff(Math.atan2(e.y - h.y, e.x - h.x), ang)) > A.w.half) continue;
+        w.damageEnemy(e, lv(A.w.dmg, lvl) * power, 'warp');
+        w.push(e, h.x, h.y, A.w.push);
+        w.stun(e, lv(A.w.stun, lvl) * power);
+      }
+      w.fx({ kind: 'cone', x: h.x, y: h.y, angle: ang, r: A.w.range });
+    } else if (slot === 'e') {
+      for (const e of w.enemiesIn(h.x, h.y, A.e.radius)) {
+        e.dazeUntil = w.time + lv(A.e.time, lvl) * power;
+        e.vulnUntil = e.dazeUntil;
+        e.vulnAmt = lv(A.e.vuln, lvl);
+      }
+      w.fx({ kind: 'gaze', x: h.x, y: h.y, r: A.e.radius });
+    } else {
+      const pool = w.enemiesIn(h.x, h.y, A.r.radius);
+      w.fx({ kind: 'rubric', x: h.x, y: h.y, r: A.r.radius });
+      for (const e of pool) w.damageEnemy(e, lv(A.r.dmg, lvl) * power, 'pure');
+      for (const e of pool) {
+        if (!e.dead || e.def.boss || w.alliesOf('rubric') >= A.r.max) continue;
+        w.addAlly('rubric', e.x, e.y, A.r.time, A.r.scale);
+      }
+    }
+  },
+};
+
+export const KITS: Partial<Record<HeroId, Kit>> = { kharn, loken, tarvitz, ahriman };

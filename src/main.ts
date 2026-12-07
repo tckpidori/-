@@ -1,32 +1,38 @@
 import * as Phaser from 'phaser';
-import type { AbilitySlot } from './data/hero';
+import type { AbilitySlot, HeroId } from './data/heroes';
+import type { PassiveId } from './data/passives';
+import { PASSIVES } from './data/passives';
 import { AudioKit } from './platform/audio';
 import { haptic, loadTelegram, safeInsets } from './platform/telegram';
 import { World, type Aim } from './sim/World';
 import { Hud } from './ui/hud';
 import './ui/hud.css';
+import { loadArt } from './view/art';
 import { GameScene, type SceneBridge } from './view/GameScene';
 
 /**
- * «Клятва Терры», Этап 0: прототип боя.
+ * «Клятва Терры», Этап 1: выбор героя, первая пассивка, бой, лагерь с лавками.
  * Здесь только сборка частей: мир (правила), сцена (картинка), интерфейс (HTML), Telegram.
  */
+
+type Screen = 'heroes' | 'passive' | 'fight' | 'camp' | 'over';
 
 const stage = document.getElementById('stage') as HTMLElement;
 const audio = new AudioKit();
 
-let world = new World(newSeed());
-let started = false;
+let heroId: HeroId = 'loken';
+let world = new World(newSeed(), heroId);
+let screen: Screen = 'heroes';
 let pausedByUser = false;
 let rotated = false;
-let over = false;
+let campTimer = 0;
 
 function newSeed(): number {
   return (Date.now() ^ (Math.random() * 0x7fffffff)) >>> 0;
 }
 
 function isPaused(): boolean {
-  return !started || pausedByUser || over || world.pendingTalent !== null || document.hidden;
+  return screen !== 'fight' || pausedByUser || world.pendingTalent !== null || document.hidden;
 }
 
 // ───────────────────────── поворот и размеры ─────────────────────────
@@ -71,6 +77,49 @@ function layout(): void {
 
 // ───────────────────────── интерфейс ─────────────────────────
 
+function scene(): GameScene | undefined {
+  return game?.scene.getScene('game') as GameScene | undefined;
+}
+
+function hideAll(): void {
+  window.clearTimeout(campTimer);
+  pausedByUser = false;
+  hud.showHeroes(false);
+  hud.showPassivePick(null);
+  hud.showCamp(null);
+  hud.showPause(false);
+  hud.showOver(null, 0, false);
+  hud.showTalent(null);
+}
+
+/** Герой выбран: создаём забег и показываем три пассивки на выбор. */
+function pickHero(id: HeroId): void {
+  heroId = id;
+  world = new World(newSeed(), id);
+  wireWorld(world);
+  scene()?.bind(world);
+  hideAll();
+  hud.resetForRun(world);
+  hud.showPassivePick(world);
+  screen = 'passive';
+  audio.play('tap');
+}
+
+function pickPassive(id: PassiveId): void {
+  if (!world.choosePassive(id)) return;
+  hud.showPassivePick(null);
+  screen = 'fight';
+  hud.banner(PASSIVES[id].name, 'Первая пассивка выбрана', 2200, 'gold');
+  audio.play('round');
+  haptic('medium');
+}
+
+function toHeroes(): void {
+  hideAll();
+  screen = 'heroes';
+  hud.showHeroes(true);
+}
+
 const hud = new Hud({
   cast(slot: AbilitySlot, aim?: Aim) {
     if (isPaused()) return;
@@ -84,22 +133,26 @@ const hud = new Hud({
     if (!world.cast(slot, aim)) audio.play('deny');
   },
   level(slot: AbilitySlot) {
-    if (!started || over) return;
+    if (screen !== 'fight') return;
     if (world.levelAbility(slot)) {
       audio.play('tap');
       haptic('light');
     }
   },
-  start() {
-    started = true;
-    hud.showStart(false);
+  pickHero,
+  pickPassive,
+  toHeroes,
+  restart() {
+    pickHero(heroId);
+  },
+  leaveCamp() {
+    world.leaveCamp();
+    hud.showCamp(null);
+    screen = 'fight';
     audio.play('round');
   },
-  restart() {
-    newRun();
-  },
   pause(on: boolean) {
-    if (!started || over || world.pendingTalent) return;
+    if (screen !== 'fight' || world.pendingTalent) return;
     pausedByUser = on;
     hud.showPause(on, world);
   },
@@ -110,6 +163,9 @@ const hud = new Hud({
   },
   toggleSound() {
     return audio.toggleMute();
+  },
+  sfx(name) {
+    audio.play(name);
   },
   toLocal,
   unlockAudio() {
@@ -127,22 +183,30 @@ function bestTime(): number {
 }
 
 function wireWorld(w: World): void {
-  w.events.on('round', ({ index, def }) => {
+  w.events.on('round', ({ def }) => {
     hud.banner(def.name, def.hint, 2600, def.captain ? 'danger' : 'normal');
-    if (index === 0) return;
   });
-  w.events.on('roundEnd', ({ index }) => {
-    if (w.stats.captainKilled && index === 3) hud.banner('Капитан повержен', 'Прототип пройден. Дальше — бесконечный штурм', 3600, 'gold');
-    else hud.toast('Раунд пройден · +30% здоровья', 2200);
+  w.events.on('roundEnd', ({ index, reward }) => {
+    if (w.stats.captainKilled && index === 3) hud.banner('Капитан повержен', `+${reward} реквизиций. Дальше — штурмы`, 2400, 'gold');
+    else hud.toast(`Раунд пройден · +${reward} реквизиций`, 1800);
+  });
+  w.events.on('camp', () => {
+    // Даём секунду посмотреть, как падают последние враги, потом открываем лагерь.
+    campTimer = window.setTimeout(() => {
+      if (w !== world || screen !== 'fight') return;
+      pausedByUser = false;
+      hud.showPause(false);
+      screen = 'camp';
+      hud.showCamp(w);
+    }, 1100);
   });
   w.events.on('squad', ({ label }) => hud.toast(label, 1800));
   w.events.on('levelUp', ({ level }) => {
     hud.toast(`Уровень ${level}`, 1400);
-    if (level === w.hero.def.ultLevels[0]) hud.banner('Ульта открыта', 'Красное безумие: нажми «+» на большой кнопке', 2800, 'gold');
+    if (level === w.hero.def.ultLevels[0]) hud.banner('Ульта открыта', `${w.hero.def.abilities.r.name}: нажми «+» на большой кнопке`, 2800, 'gold');
   });
   w.events.on('talent', ({ options }) => hud.showTalent(options));
   w.events.on('gameOver', ({ time }) => {
-    over = true;
     const prev = bestTime();
     const record = time > prev;
     if (record) {
@@ -153,23 +217,13 @@ function wireWorld(w: World): void {
       }
     }
     // Даём секунду посмотреть на гибель, потом показываем итог.
-    window.setTimeout(() => hud.showOver(w, Math.max(prev, time), record), 1100);
+    window.setTimeout(() => {
+      if (w !== world) return;
+      screen = 'over';
+      hud.showPause(false);
+      hud.showOver(w, Math.max(prev, time), record);
+    }, 1100);
   });
-}
-
-function newRun(): void {
-  world = new World(newSeed());
-  over = false;
-  pausedByUser = false;
-  started = true;
-  wireWorld(world);
-  hud.resetForRun();
-  hud.showPause(false);
-  hud.showOver(null, 0, false);
-  hud.showTalent(null);
-  hud.showStart(false);
-  const scene = game?.scene.getScene('game') as GameScene | undefined;
-  scene?.bind(world);
 }
 
 // ───────────────────────── запуск ─────────────────────────
@@ -184,28 +238,31 @@ const bridge: SceneBridge = {
 };
 
 wireWorld(world);
+hud.resetForRun(world);
 layout();
 
-game = new Phaser.Game({
-  type: Phaser.WEBGL,
-  parent: 'game',
-  backgroundColor: '#0d0b0a',
-  width: 1280,
-  height: 640,
-  scale: { mode: Phaser.Scale.NONE, autoCenter: Phaser.Scale.NO_CENTER },
-  render: { antialias: true, powerPreference: 'high-performance' },
-  input: { keyboard: false, mouse: false, touch: false },
-  audio: { noAudio: true },
-  banner: false,
+void loadArt().then((art) => {
+  game = new Phaser.Game({
+    type: Phaser.WEBGL,
+    parent: 'game',
+    backgroundColor: '#0d0b0a',
+    width: 1280,
+    height: 640,
+    scale: { mode: Phaser.Scale.NONE, autoCenter: Phaser.Scale.NO_CENTER },
+    render: { antialias: true, powerPreference: 'high-performance' },
+    input: { keyboard: false, mouse: false, touch: false },
+    audio: { noAudio: true },
+    banner: false,
+  });
+  game.scene.add('game', GameScene, true, { bridge, art });
+  layout();
 });
-game.scene.add('game', GameScene, true, { bridge });
-layout();
 
 window.addEventListener('resize', layout);
 window.addEventListener('orientationchange', () => window.setTimeout(layout, 150));
 document.addEventListener('visibilitychange', () => {
   // Свернули Telegram — ставим паузу, чтобы герой не погиб без игрока.
-  if (document.hidden && started && !over && !world.pendingTalent) {
+  if (document.hidden && screen === 'fight' && !world.pendingTalent && world.phase !== 'camp') {
     pausedByUser = true;
     hud.showPause(true, world);
   }
@@ -218,8 +275,12 @@ void loadTelegram(layout).then(layout);
   get world() {
     return world;
   },
+  get screen() {
+    return screen;
+  },
   hud,
-  newRun,
+  pickHero,
+  pickPassive,
   get game() {
     return game;
   },

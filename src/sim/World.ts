@@ -4,23 +4,29 @@ import { Rng, TAU, angleDiff, clamp, dist2 } from '../core/math';
 import { ATK, ENEMIES, type EnemyDef, type EnemyKind } from '../data/enemies';
 import {
   ABILITY_SLOTS,
-  KHARN,
-  KHARN_NUM,
+  HEROES,
   MAX_LEVEL,
   cooldownAt,
   xpForLevel,
   type AbilitySlot,
+  type DamageType,
   type HeroDef,
+  type HeroId,
   type TalentDef,
-} from '../data/hero';
-import { ARENA, ENDLESS, MAX_ALIVE, PILLARS, ROUNDS, type RoundDef } from '../data/rounds';
+} from '../data/heroes';
+import { ITEMS, ITEM_IDS, ITEM_SLOTS, REROLL_PRICE, STIM_PRICE, type ItemId } from '../data/items';
+import { PASSIVES, PASSIVE_IDS, PASSIVE_PRICE, PASSIVE_SLOTS, type PassiveId } from '../data/passives';
+import { ARENA, MAX_ALIVE, PILLARS, roundDef, type RoundDef } from '../data/rounds';
+import { KITS } from './kits';
 
 /**
  * Симуляция боя без графики. Экран только читает это состояние и слушает события,
- * поэтому тот же код потом пойдёт в балансный симулятор.
+ * поэтому тот же код играет бот в тестах баланса.
  */
 
-export type DamageType = 'phys' | 'warp' | 'pure';
+export type { DamageType };
+/** Откуда урон: от этого зависит, какие усиления на него действуют. */
+export type DamageSrc = 'attack' | 'ability' | 'item' | 'ally' | 'dot' | 'fire';
 export type EnemyState = 'move' | 'windup' | 'burst' | 'dash' | 'rest';
 
 export interface Enemy {
@@ -33,6 +39,7 @@ export interface Enemy {
   hp: number;
   maxHp: number;
   armor: number;
+  warpRes: number;
   speed: number;
   /** Множитель урона (сила раунда). */
   power: number;
@@ -54,6 +61,23 @@ export interface Enemy {
   slowUntil: number;
   slowAmt: number;
   fearUntil: number;
+  stunUntil: number;
+  /** Действует вдвое медленнее. */
+  dazeUntil: number;
+  /** Получает больше урона от всего. */
+  vulnUntil: number;
+  vulnAmt: number;
+  markUntil: number;
+  shredUntil: number;
+  shredAmt: number;
+  burnUntil: number;
+  burnDps: number;
+  bleedUntil: number;
+  bleedDps: number;
+  dotT: number;
+  /** Скорость отбрасывания. */
+  kx: number;
+  ky: number;
   /** Момент последнего попадания — для вспышки на экране. */
   hitAt: number;
   bornAt: number;
@@ -74,6 +98,7 @@ export interface Telegraph {
   dur: number;
   dmg: number;
   push: number;
+  type?: DamageType;
   owner: Enemy | null;
   cancelled: boolean;
 }
@@ -89,23 +114,74 @@ export interface Shot {
   dead: boolean;
 }
 
+/** Снаряд героя или его союзника. */
+export interface HeroShot {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  dmg: number;
+  type: DamageType;
+  /** attack — это атака героя, на неё действуют предметы и пассивки. */
+  src: DamageSrc;
+  crit: boolean;
+  strike: number;
+  /** Сколько ещё врагов пробьёт. */
+  pierce: number;
+  hit: number[];
+  life: number;
+  dead: boolean;
+}
+
+export type AllyKind = 'ghost' | 'rubric' | 'wolf' | 'turret';
+
+/** Союзник. Враги его не трогают: это призраки, пустые доспехи и постройки. */
+export interface Ally {
+  id: number;
+  kind: AllyKind;
+  x: number;
+  y: number;
+  r: number;
+  facing: number;
+  until: number;
+  /** Доля урона атаки героя. */
+  scale: number;
+  type: DamageType;
+  range: number;
+  interval: number;
+  cd: number;
+  speed: number;
+  shotSpeed: number;
+  attackAt: number;
+  bornAt: number;
+  dead: boolean;
+}
+
 export interface Orb {
   id: number;
   x: number;
   y: number;
   xp: number;
+  /** Аптечка: лечит долю ОЗ вместо опыта. */
+  heal: number;
   /** Скорость полёта к герою; 0 — лежит. */
   pull: number;
   dead: boolean;
 }
 
+export type ZoneKind = 'pool' | 'fire' | 'banner';
+
 export interface Zone {
   id: number;
+  kind: ZoneKind;
   x: number;
   y: number;
   r: number;
   until: number;
   tick: number;
+  dps: number;
+  slow: number;
 }
 
 export interface AbilityState {
@@ -122,6 +198,48 @@ export interface Aim {
   power: number;
 }
 
+export interface Leap {
+  kind: 'leap' | 'dash';
+  slot: AbilitySlot;
+  t: number;
+  dur: number;
+  sx: number;
+  sy: number;
+  tx: number;
+  ty: number;
+  level: number;
+  power: number;
+  hit: Set<number>;
+}
+
+/** Слагаемые характеристик: предметы, пассивки и способности правят их каждый шаг. */
+export interface Mods {
+  hp: number;
+  hpMult: number;
+  armor: number;
+  armorMult: number;
+  /** Урон атаки. От него считаются и способности. */
+  dmg: number;
+  atkMult: number;
+  /** Множитель только обычных ударов. */
+  strike: number;
+  /** Множитель интервала между ударами. */
+  interval: number;
+  haste: number;
+  speed: number;
+  crit: number;
+  /** Сила способностей, доля. */
+  power: number;
+  cdr: number;
+  /** Множитель всего урона. */
+  dmgMult: number;
+  heal: number;
+  pickup: number;
+  regen: number;
+  evasion: number;
+  warpRes: number;
+}
+
 export interface Hero {
   def: HeroDef;
   x: number;
@@ -129,8 +247,6 @@ export interface Hero {
   r: number;
   hp: number;
   maxHp: number;
-  armor: number;
-  damage: number;
   facing: number;
   moving: boolean;
   level: number;
@@ -139,44 +255,101 @@ export interface Hero {
   points: number;
   abilities: Record<AbilitySlot, AbilityState>;
   talents: Set<string>;
+  // Растут с уровнем.
+  baseHp: number;
+  baseArmor: number;
+  baseDamage: number;
+  // Пересчитываются каждый шаг из базы, предметов и пассивок.
+  armor: number;
+  damage: number;
+  strike: number;
+  interval: number;
+  haste: number;
+  speed: number;
+  critChance: number;
+  power: number;
+  cdr: number;
+  dmgMult: number;
+  healMult: number;
+  pickup: number;
+  regen: number;
+  evasion: number;
+  warpRes: number;
   /** Время до следующей атаки. */
   atkCd: number;
   /** Остаток замаха; меньше 0 — замаха нет. */
   swing: number;
   swingDur: number;
   swingAngle: number;
-  leap: { t: number; dur: number; sx: number; sy: number; tx: number; ty: number; level: number } | null;
-  rageUntil: number;
-  rageLevel: number;
-  rageDealt: number;
+  /** Прыжок или рывок: в это время героя нельзя задеть. */
+  leap: Leap | null;
   /** Скорость отбрасывания. */
   kx: number;
   ky: number;
   hurtAt: number;
+  shield: number;
+  invulnUntil: number;
+  /** Секунд стоит на месте и секунд бежит без остановки. */
+  stillT: number;
+  runT: number;
+  passives: { id: PassiveId; level: number }[];
+  items: ItemId[];
+  gold: number;
+  /** Счётчики и таймеры способностей, пассивок и предметов. */
+  v: Record<string, number>;
   dead: boolean;
 }
 
-export type RoundPhase = 'fight' | 'cleanup' | 'break' | 'over';
+export type RoundPhase = 'setup' | 'fight' | 'cleanup' | 'break' | 'camp' | 'over';
+
+/** Лагерь между раундами: лавки без таймера. */
+export interface CampState {
+  /** Товары Арсенала; null — уже куплено. */
+  arsenal: (ItemId | null)[];
+  rerollPrice: number;
+  /** Апотекарион; null — в этом лагере его нет. */
+  apothecary: { healed: boolean; stim: '' | 'haste' | 'armor' } | null;
+  /** Лавка улучшений; null — в этом лагере её нет. */
+  upgrades: { id: PassiveId; taken: boolean }[] | null;
+  reward: number;
+  next: RoundDef;
+}
+
+export interface Fx {
+  kind:
+    | 'spin' | 'land' | 'roar' | 'dash' | 'howl' | 'counter' | 'parry' | 'banner' | 'blink' | 'lane' | 'cone'
+    | 'gaze' | 'rubric' | 'bolt' | 'nova' | 'grenade' | 'laser' | 'ignite' | 'block' | 'summon';
+  x: number;
+  y: number;
+  x2?: number;
+  y2?: number;
+  r?: number;
+  angle?: number;
+}
 
 export interface WorldEvents extends Record<string, unknown> {
   spawn: { enemy: Enemy };
   /** Враг убран с поля. silent — без эффектов смерти. */
   kill: { enemy: Enemy; silent: boolean };
-  hit: { enemy: Enemy; amount: number; crit: boolean; lethal: boolean };
+  hit: { enemy: Enemy; amount: number; crit: boolean; lethal: boolean; type: DamageType; src: DamageSrc };
   swingStart: { angle: number; dur: number };
-  heroAttack: { angle: number; crit: boolean; hits: number };
-  heroHurt: { amount: number; x: number; y: number };
+  heroAttack: { angle: number; crit: boolean; hits: number; ranged: boolean };
+  heroHurt: { amount: number; x: number; y: number; type: DamageType };
   heal: { amount: number };
-  cast: { slot: AbilitySlot; x: number; y: number; hits: number };
-  leapLand: { x: number; y: number; radius: number; hits: number };
+  cast: { slot: AbilitySlot; x: number; y: number };
+  fx: Fx;
   rageEnd: { healed: number };
   levelUp: { level: number };
   pickup: { xp: number };
   shot: { shot: Shot };
+  heroShot: { shot: HeroShot };
+  ally: { ally: Ally };
+  allyGone: { ally: Ally };
   teleStart: { tele: Telegraph };
   teleFire: { tele: Telegraph; hitHero: boolean };
   round: { index: number; def: RoundDef };
-  roundEnd: { index: number };
+  roundEnd: { index: number; reward: number };
+  camp: { camp: CampState };
   squad: { label: string };
   captainSpawn: { enemy: Enemy };
   captainRoar: { enemy: Enemy };
@@ -191,15 +364,38 @@ export interface MoveInput {
   my: number;
 }
 
+/** Набор способностей героя. Живёт в kits.ts. */
+export interface Kit {
+  cast(w: World, slot: AbilitySlot, lvl: number, aim: Aim | undefined, power: number): void;
+  /** Короткая подпись врождённой способности для шапки. */
+  label(w: World): string;
+  stats?(w: World, m: Mods): void;
+  canCast?(w: World, slot: AbilitySlot): boolean;
+  afterCast?(w: World, slot: AbilitySlot, lvl: number, aim: Aim | undefined): void;
+  leapHit?(w: World, e: Enemy, leap: Leap): void;
+  leapEnd?(w: World, leap: Leap): void;
+  dmgMult?(w: World, e: Enemy, src: DamageSrc): number;
+  /** Перед ударом по герою. true — удар отбит. */
+  block?(w: World, fromX: number, fromY: number): boolean;
+  hurt?(w: World, fromX: number, fromY: number): void;
+  /** Смертельный удар. true — герой остаётся с 1 ОЗ. */
+  lethal?(w: World): boolean;
+  attackDone?(w: World, hits: number): void;
+  step?(w: World, dt: number): void;
+}
+
 const HERO_TOUCH = 10;
 
 export class World {
   readonly events = new Emitter<WorldEvents>();
   readonly rng: Rng;
   readonly hero: Hero;
+  readonly kit: Kit;
   readonly enemies: Enemy[] = [];
   readonly teles: Telegraph[] = [];
   readonly shots: Shot[] = [];
+  readonly heroShots: HeroShot[] = [];
+  readonly allies: Ally[] = [];
   readonly orbs: Orb[] = [];
   readonly zones: Zone[] = [];
   readonly pillars = PILLARS;
@@ -207,12 +403,22 @@ export class World {
   time = 0;
   roundIndex = -1;
   roundTime = 0;
-  phase: RoundPhase = 'break';
+  phase: RoundPhase = 'setup';
   breakLeft = 2.5;
   captain: Enemy | null = null;
   pendingTalent: [TalentDef, TalentDef] | null = null;
+  /** Три пассивки на выбор перед первым боем. */
+  passiveOffer: PassiveId[] = [];
+  camp: CampState | null = null;
 
-  stats = { kills: 0, dealt: 0, taken: 0, healed: 0, captainKilled: false };
+  stats = {
+    kills: 0,
+    dealt: 0,
+    taken: 0,
+    healed: 0,
+    captainKilled: false,
+    byType: { phys: 0, warp: 0, pure: 0 } as Record<DamageType, number>,
+  };
 
   private nextId = 1;
   private budget = 0;
@@ -221,10 +427,13 @@ export class World {
   private squadsDone = 0;
   private cleanupT = 0;
   private grid = new Grid<Enemy>(72);
+  private queued: { at: number; slot: AbilitySlot; lvl: number; aim: Aim | undefined; power: number }[] = [];
+  private delayed: { at: number; x: number; y: number; r: number; dmg: number }[] = [];
 
-  constructor(seed = 1) {
+  constructor(seed = 1, heroId: HeroId = 'kharn') {
     this.rng = new Rng(seed);
-    const def = KHARN;
+    const def = HEROES[heroId];
+    this.kit = KITS[heroId] ?? KITS.kharn!;
     const mk = (): AbilityState => ({ level: 0, cd: 0, cdMax: 1 });
     this.hero = {
       def,
@@ -233,8 +442,6 @@ export class World {
       r: def.radius,
       hp: def.hp,
       maxHp: def.hp,
-      armor: def.armor,
-      damage: def.damage,
       facing: -Math.PI / 2,
       moving: false,
       level: 1,
@@ -243,49 +450,88 @@ export class World {
       points: 1,
       abilities: { q: mk(), w: mk(), e: mk(), r: mk() },
       talents: new Set(),
+      baseHp: def.hp,
+      baseArmor: def.armor,
+      baseDamage: def.damage,
+      armor: def.armor,
+      damage: def.damage,
+      strike: 1,
+      interval: 1,
+      haste: 1,
+      speed: def.speed,
+      critChance: def.critChance,
+      power: 0,
+      cdr: 1,
+      dmgMult: 1,
+      healMult: 1,
+      pickup: 150,
+      regen: def.regen,
+      evasion: 0,
+      warpRes: def.warpRes,
       atkCd: 0.3,
       swing: -1,
       swingDur: 0,
       swingAngle: 0,
       leap: null,
-      rageUntil: -1,
-      rageLevel: 0,
-      rageDealt: 0,
       kx: 0,
       ky: 0,
       hurtAt: -9,
+      shield: 0,
+      invulnUntil: -1,
+      stillT: 0,
+      runT: 0,
+      passives: [],
+      items: [],
+      gold: 0,
+      v: {},
       dead: false,
     };
+    this.passiveOffer = this.rollPassives(3);
   }
 
-  // ───────────────────────── герой: производные числа ─────────────────────────
+  // ───────────────────────── мелкие помощники ─────────────────────────
+
+  /** Действует ли таймер из hero.v. */
+  on(key: string): boolean {
+    return this.time < (this.hero.v[key] ?? -1);
+  }
+
+  /** Уровень пассивки; 0 — её нет. */
+  passive(id: PassiveId): number {
+    for (const p of this.hero.passives) if (p.id === id) return p.level;
+    return 0;
+  }
+
+  /** Число пассивки на её текущем уровне. */
+  private pv(id: PassiveId, key: 'a' | 'b' = 'a'): number {
+    const lvl = this.passive(id);
+    const def = PASSIVES[id];
+    return (def[key] ?? def.a)[lvl >= 2 ? 1 : 0];
+  }
+
+  has(id: ItemId): boolean {
+    return this.hero.items.includes(id);
+  }
+
+  fx(fx: Fx): void {
+    this.events.emit('fx', fx);
+  }
 
   get raging(): boolean {
-    return this.time < this.hero.rageUntil;
+    return this.on('rageUntil');
   }
 
   get currentRound(): RoundDef | null {
-    return this.roundIndex >= 0 ? ROUNDS[Math.min(this.roundIndex, ROUNDS.length - 1)] : null;
+    return this.roundIndex >= 0 ? roundDef(this.roundIndex) : null;
   }
 
-  /** Бонус скорости атаки от «Гвоздей Мясника»: 0 при полном здоровье, 1 при 10% ОЗ. */
-  nailsBonus(): number {
-    const h = this.hero;
-    const frac = h.hp / h.maxHp;
-    const n = KHARN_NUM.nails;
-    return clamp((1 - frac) / (1 - n.fullAt), 0, 1) * n.maxBonus;
+  innateLabel(): string {
+    return this.kit.label(this);
   }
 
   attackInterval(): number {
-    return this.hero.def.attackInterval / (1 + this.nailsBonus());
-  }
-
-  /** Множитель урона от «Красного безумия». */
-  rageBonus(): number {
-    if (!this.raging) return 0;
     const h = this.hero;
-    const steps = Math.floor((1 - h.hp / h.maxHp) * 10 + 1e-6);
-    return steps * KHARN_NUM.r.perStep[h.rageLevel - 1];
+    return (h.def.attackInterval * h.interval) / h.haste;
   }
 
   /** Секунды до конца раунда; -1, если таймера нет. */
@@ -293,6 +539,94 @@ export class World {
     const def = this.currentRound;
     if (!def || this.phase !== 'fight' || def.duration <= 0 || !isFinite(def.duration)) return -1;
     return Math.max(0, def.duration - this.roundTime);
+  }
+
+  // ───────────────────────── характеристики ─────────────────────────
+
+  /** Собирает характеристики героя из базы, предметов, пассивок и способностей. */
+  recalc(): void {
+    const h = this.hero;
+    const v = h.v;
+    const d = h.def;
+    const m: Mods = {
+      hp: h.baseHp, hpMult: 1, armor: h.baseArmor, armorMult: 1, dmg: h.baseDamage, atkMult: 1, strike: 1, interval: 1,
+      haste: 1, speed: d.speed, crit: d.critChance, power: 0, cdr: 1, dmgMult: 1, heal: 1, pickup: d.shotSpeed ? 320 : 150,
+      regen: d.regen, evasion: 0, warpRes: d.warpRes,
+    };
+    for (const id of h.items) {
+      switch (id) {
+        case 'chainblade': m.dmg += 8; break;
+        case 'bolts': m.haste += 0.1; break;
+        case 'plate': m.armor += 4; break;
+        case 'heart': m.hp += 150; if (this.on('heartUntil')) m.regen += 10; break;
+        case 'larraman': m.regen += 2; break;
+        case 'servos': m.speed *= 1.1; break;
+        case 'auspex': m.pickup *= 1.25; break;
+        case 'scope': m.crit += 0.08; break;
+        case 'seal': m.armor += 3; break;
+        case 'vox': m.cdr *= 0.92; if (this.on('voxUntil')) m.speed *= 1.15; break;
+        case 'psi_hood': m.power += 0.1; break;
+        case 'refractor': if (this.on('refrUntil')) m.haste += 0.1; break;
+        case 'skull': m.pickup *= 1.1; break;
+        case 'rosary': m.hp += 100; break;
+        default: break;
+      }
+    }
+    if (this.has('larraman') && this.time - h.hurtAt > 3) m.regen *= 3;
+
+    if (this.passive('run_gun')) m.haste += this.pv('run_gun') / 100;
+    if (this.passive('trench') && h.stillT >= 1) {
+      m.armorMult *= 1 + this.pv('trench') / 100;
+      m.atkMult *= 1 + this.pv('trench', 'b') / 100;
+    }
+    if (this.passive('black_rage')) {
+      m.heal *= 0.5;
+      if (h.hp < h.maxHp * 0.5) m.dmgMult *= 1 + this.pv('black_rage') / 100;
+    }
+    if (this.passive('echo')) m.cdr *= 1.25;
+    if (this.passive('executioner')) {
+      m.interval *= 2;
+      m.strike *= this.pv('executioner') / 100;
+    }
+    if (this.passive('wolves')) m.atkMult *= 0.8;
+    if (this.passive('ascetic')) {
+      const empty = ITEM_SLOTS - h.items.length;
+      m.dmgMult *= 1 + (empty * this.pv('ascetic')) / 100;
+      m.speed *= 1 + (empty * this.pv('ascetic', 'b')) / 100;
+    }
+    if (this.passive('bloodletting')) m.cdr *= 1 - this.pv('bloodletting') / 100;
+    if (this.passive('armor_weapon')) m.hpMult *= 0.75;
+    if (v.stimRound === this.roundIndex) {
+      if (v.stimKind === 1) m.haste += 0.2;
+      else m.armorMult *= 1.2;
+    }
+
+    this.kit.stats?.(this, m);
+
+    const armor = m.armor * m.armorMult;
+    if (this.passive('armor_weapon')) m.atkMult *= 1 + (armor * this.pv('armor_weapon')) / 100;
+
+    h.armor = armor;
+    h.damage = m.dmg * m.atkMult;
+    h.strike = m.strike;
+    h.interval = m.interval;
+    h.haste = m.haste;
+    h.speed = m.speed;
+    h.critChance = m.crit;
+    h.power = m.power;
+    h.cdr = m.cdr;
+    h.dmgMult = m.dmgMult;
+    h.healMult = m.heal;
+    h.pickup = m.pickup;
+    h.regen = m.regen;
+    h.evasion = m.evasion;
+    h.warpRes = m.warpRes;
+    const maxHp = Math.round(m.hp * m.hpMult);
+    if (maxHp !== h.maxHp) {
+      if (maxHp > h.maxHp && !h.dead) h.hp += maxHp - h.maxHp;
+      h.maxHp = maxHp;
+      if (h.hp > maxHp) h.hp = maxHp;
+    }
   }
 
   canLevel(slot: AbilitySlot): boolean {
@@ -320,6 +654,41 @@ export class World {
     this.pendingTalent = null;
   }
 
+  // ───────────────────────── пассивки ─────────────────────────
+
+  /** Случайные пассивки: без уже взятых (кроме повышения) и без запрещённых герою. */
+  private rollPassives(count: number, allowOwned = false): PassiveId[] {
+    const h = this.hero;
+    const pool = PASSIVE_IDS.filter((id) => {
+      if (PASSIVES[id].skip?.includes(h.def.id)) return false;
+      const lvl = this.passive(id);
+      return lvl === 0 || (allowOwned && lvl < 2);
+    });
+    const out: PassiveId[] = [];
+    while (out.length < count && pool.length > 0) {
+      out.push(pool.splice(this.rng.int(0, pool.length - 1), 1)[0]);
+    }
+    return out;
+  }
+
+  /** Выбор первой пассивки. После него начинается бой. */
+  choosePassive(id: PassiveId): boolean {
+    if (this.phase !== 'setup' || !this.passiveOffer.includes(id)) return false;
+    this.addPassive(id);
+    this.passiveOffer = [];
+    this.phase = 'break';
+    this.breakLeft = 2.5;
+    return true;
+  }
+
+  private addPassive(id: PassiveId): void {
+    const h = this.hero;
+    const own = h.passives.find((p) => p.id === id);
+    if (own) own.level = 2;
+    else h.passives.push({ id, level: 1 });
+    this.recalc();
+  }
+
   // ───────────────────────── урон и лечение ─────────────────────────
 
   private armorCut(armor: number): number {
@@ -327,22 +696,35 @@ export class World {
     return (0.06 * a) / (1 + 0.06 * a);
   }
 
-  damageEnemy(e: Enemy, base: number, type: DamageType, crit = false): number {
-    if (e.dead) return 0;
+  damageEnemy(e: Enemy, base: number, type: DamageType, src: DamageSrc = 'ability', crit = false): number {
+    if (e.dead || base <= 0) return 0;
     const h = this.hero;
-    let mult = 1 + this.rageBonus();
-    if (this.time < e.fearUntil && h.abilities.e.level > 0) {
-      mult += KHARN_NUM.e.bonus[h.abilities.e.level - 1];
-    }
+    let mult = 1;
+    if (src === 'attack' || src === 'ability' || src === 'item') mult *= h.dmgMult;
+    if (src === 'ability') mult *= 1 + h.power;
+    if (src === 'fire' && this.has('promethium')) mult *= 1.15;
     if (crit) mult *= h.def.critMult;
-    const cut = type === 'phys' ? this.armorCut(e.armor) : 0;
+    if (this.time < e.markUntil) mult *= 1.1;
+    if (this.time < e.vulnUntil) mult *= 1 + e.vulnAmt;
+    if (e.def.elite && this.has('auspex')) mult *= 1.15;
+    mult *= this.kit.dmgMult?.(this, e, src) ?? 1;
+
+    let cut = 0;
+    if (type === 'phys') {
+      const armor = e.armor - (this.time < e.shredUntil ? e.shredAmt : 0);
+      // Огонь пробивает половину брони.
+      cut = this.armorCut(src === 'fire' ? armor * 0.5 : armor);
+    } else if (type === 'warp') {
+      cut = e.warpRes;
+    }
     const amount = Math.max(1, base * mult * (1 - cut));
     e.hp -= amount;
     e.hitAt = this.time;
     this.stats.dealt += amount;
-    if (this.raging) h.rageDealt += amount;
+    this.stats.byType[type] += amount;
+    h.v.dealtAcc = (h.v.dealtAcc ?? 0) + amount;
     const lethal = e.hp <= 0;
-    this.events.emit('hit', { enemy: e, amount, crit, lethal });
+    this.events.emit('hit', { enemy: e, amount, crit, lethal, type, src });
     if (lethal) this.killEnemy(e, false);
     return amount;
   }
@@ -354,6 +736,19 @@ export class World {
     if (!silent) {
       this.stats.kills++;
       this.dropOrb(e.x, e.y, e.def.xp);
+      // Аптечки: редко с обычных врагов, всегда с элиты.
+      if (e.def.elite || this.rng.chance(0.04)) {
+        this.orbs.push({ id: this.nextId++, x: e.x, y: e.y + 14, xp: 0, heal: e.def.elite ? 0.12 : 0.07, pull: 0, dead: false });
+      }
+      if (this.has('seal')) this.healHero(this.hero.maxHp * 0.015);
+      if (this.passive('blood_feast')) {
+        const healed = this.healHero((this.hero.maxHp * this.pv('blood_feast')) / 100);
+        if (healed > 8) this.events.emit('heal', { amount: healed });
+      }
+      if (this.time < e.burnUntil && this.has('promethium')) {
+        this.fx({ kind: 'ignite', x: e.x, y: e.y, r: 110 });
+        for (const o of this.enemiesIn(e.x, e.y, 110)) this.burn(o, e.burnDps, 3);
+      }
     }
     this.events.emit('kill', { enemy: e, silent });
     if (e === this.captain) {
@@ -368,7 +763,7 @@ export class World {
   healHero(amount: number): number {
     const h = this.hero;
     if (h.dead || amount <= 0) return 0;
-    const real = Math.min(h.maxHp - h.hp, amount * (1 - KHARN_NUM.nails.healPenalty));
+    const real = Math.min(h.maxHp - h.hp, amount * h.healMult);
     if (real <= 0) return 0;
     h.hp += real;
     this.stats.healed += real;
@@ -377,14 +772,50 @@ export class World {
 
   damageHero(amount: number, type: DamageType, fromX: number, fromY: number): boolean {
     const h = this.hero;
-    if (h.dead || h.leap) return false;
-    const cut = type === 'phys' ? this.armorCut(h.armor) : 0;
-    const real = Math.max(1, amount * (1 - cut));
+    if (h.dead || h.leap || this.time < h.invulnUntil) return false;
+    if (this.kit.block?.(this, fromX, fromY)) {
+      this.fx({ kind: 'parry', x: h.x, y: h.y });
+      return false;
+    }
+    if (h.evasion > 0 && this.rng.chance(h.evasion)) {
+      this.fx({ kind: 'block', x: h.x, y: h.y });
+      return false;
+    }
+    if (type === 'warp' && this.has('psi_hood') && !this.on('hoodAt')) {
+      h.v.hoodAt = this.time + 20;
+      this.fx({ kind: 'block', x: h.x, y: h.y });
+      return false;
+    }
+    const cut = type === 'phys' ? this.armorCut(h.armor) : type === 'warp' ? h.warpRes : 0;
+    let real = Math.max(1, amount * (1 - cut));
+    if (this.has('plate') && !this.on('plateAt')) {
+      h.v.plateAt = this.time + 6;
+      real *= 0.5;
+    }
+    if (this.has('refractor') && this.rng.chance(0.15)) {
+      real = Math.max(0, real - 40);
+      h.v.refrUntil = this.time + 2;
+      this.fx({ kind: 'block', x: h.x, y: h.y });
+      if (real <= 0) return false;
+    }
+    if (h.shield > 0) {
+      const soak = Math.min(h.shield, real);
+      h.shield -= soak;
+      real -= soak;
+      if (real <= 0) return false;
+    }
     h.hp -= real;
     h.hurtAt = this.time;
     this.stats.taken += real;
-    if (this.raging && h.hp < 1) h.hp = 1;
-    this.events.emit('heroHurt', { amount: real, x: fromX, y: fromY });
+    if (h.hp <= 0 && this.kit.lethal?.(this)) h.hp = 1;
+    if (h.hp <= 0 && this.has('rosary') && h.v.rosaryRound !== this.roundIndex) {
+      h.v.rosaryRound = this.roundIndex;
+      h.hp = 1;
+      h.shield = 200;
+      this.fx({ kind: 'block', x: h.x, y: h.y });
+    }
+    this.events.emit('heroHurt', { amount: real, x: fromX, y: fromY, type });
+    this.kit.hurt?.(this, fromX, fromY);
     if (h.hp <= 0) {
       h.hp = 0;
       h.dead = true;
@@ -395,10 +826,17 @@ export class World {
     return true;
   }
 
+  /** Кто ударил героя: ближайший враг к точке удара. */
+  attackerAt(x: number, y: number): Enemy | null {
+    return this.nearestEnemy(x, y, 90) ?? this.nearestEnemy(this.hero.x, this.hero.y, 220);
+  }
+
   private dropOrb(x: number, y: number, xp: number): void {
     if (this.orbs.length > 260) {
       // Слишком много сфер: сливаем опыт в случайную, чтобы ничего не потерять.
-      this.rng.pick(this.orbs).xp += xp;
+      const o = this.rng.pick(this.orbs);
+      if (o.heal > 0) this.gainXp(xp);
+      else o.xp += xp;
       return;
     }
     this.orbs.push({
@@ -406,6 +844,7 @@ export class World {
       x: x + this.rng.range(-10, 10),
       y: y + this.rng.range(-10, 10),
       xp,
+      heal: 0,
       pull: 0,
       dead: false,
     });
@@ -420,10 +859,10 @@ export class World {
       h.level++;
       h.points++;
       h.xpNext = xpForLevel(h.level);
-      h.maxHp += h.def.hpPerLevel;
-      h.hp += h.def.hpPerLevel;
-      h.damage += h.def.damagePerLevel;
-      h.armor += h.def.armorPerLevel;
+      h.baseHp += h.def.hpPerLevel;
+      h.baseDamage += h.def.damagePerLevel;
+      h.baseArmor += h.def.armorPerLevel;
+      this.recalc();
       this.events.emit('levelUp', { level: h.level });
       const tier = h.def.talents.find((t) => t.level === h.level);
       if (tier) {
@@ -433,14 +872,139 @@ export class World {
     }
   }
 
+  // ───────────────────────── эффекты на врагах ─────────────────────────
+
+  enemiesIn(x: number, y: number, radius: number): Enemy[] {
+    const out: Enemy[] = [];
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      const reach = radius + e.r;
+      if (dist2(e.x, e.y, x, y) <= reach * reach) out.push(e);
+    }
+    return out;
+  }
+
+  slow(e: Enemy, amount: number, time: number): void {
+    const real = e.def.boss ? amount * 0.5 : amount;
+    if (this.time >= e.slowUntil || real >= e.slowAmt) {
+      e.slowAmt = real;
+      e.slowUntil = Math.max(e.slowUntil, this.time + time);
+    }
+  }
+
+  /** Сбивает замах и текущую атаку врага. */
+  private interrupt(e: Enemy): void {
+    e.state = 'move';
+    e.cd = Math.max(e.cd, 0.6);
+    for (const t of this.teles) if (t.owner === e) t.cancelled = true;
+  }
+
+  fear(e: Enemy, time: number): boolean {
+    if (e.def.boss) return false;
+    e.fearUntil = Math.max(e.fearUntil, this.time + time);
+    this.interrupt(e);
+    return true;
+  }
+
+  stun(e: Enemy, time: number): void {
+    if (e.def.boss) time *= 0.4;
+    e.stunUntil = Math.max(e.stunUntil, this.time + time);
+    this.interrupt(e);
+  }
+
+  /** Толчок от точки. Тяжёлые летят хуже, капитаны не летят совсем. */
+  push(e: Enemy, fromX: number, fromY: number, force: number): void {
+    if (e.def.boss) return;
+    const dx = e.x - fromX;
+    const dy = e.y - fromY;
+    const d = Math.hypot(dx, dy) || 1;
+    const k = force * (20 / Math.max(14, e.r));
+    e.kx += (dx / d) * k;
+    e.ky += (dy / d) * k;
+  }
+
+  burn(e: Enemy, dps: number, time: number): void {
+    if (e.dead) return;
+    e.burnDps = Math.max(this.time < e.burnUntil ? e.burnDps : 0, dps);
+    e.burnUntil = Math.max(e.burnUntil, this.time + time);
+  }
+
+  bleed(e: Enemy, total: number, time: number): void {
+    if (e.dead) return;
+    e.bleedDps = Math.max(this.time < e.bleedUntil ? e.bleedDps : 0, total / time);
+    e.bleedUntil = this.time + time;
+  }
+
+  addZone(kind: ZoneKind, x: number, y: number, r: number, time: number, dps: number, slow: number): Zone {
+    const z: Zone = { id: this.nextId++, kind, x, y, r, until: this.time + time, tick: 0, dps, slow };
+    this.zones.push(z);
+    return z;
+  }
+
+  addAlly(kind: AllyKind, x: number, y: number, time: number, scale: number): Ally {
+    const base = {
+      ghost: { r: 22, type: 'phys' as DamageType, range: 70, interval: 0.9, speed: 340, shotSpeed: 0 },
+      wolf: { r: 18, type: 'phys' as DamageType, range: 60, interval: 0.8, speed: 380, shotSpeed: 0 },
+      rubric: { r: 22, type: 'warp' as DamageType, range: 420, interval: 1.2, speed: 170, shotSpeed: 760 },
+      turret: { r: 20, type: 'phys' as DamageType, range: 440, interval: 0.55, speed: 0, shotSpeed: 900 },
+    }[kind];
+    const p = this.clampToArena(x, y, base.r);
+    const ally: Ally = {
+      id: this.nextId++, kind, x: p.x, y: p.y, facing: this.hero.facing, until: this.time + time, scale,
+      cd: 0.3, attackAt: -9, bornAt: this.time, dead: false, ...base,
+    };
+    this.allies.push(ally);
+    this.events.emit('ally', { ally });
+    return ally;
+  }
+
+  alliesOf(kind: AllyKind): number {
+    let n = 0;
+    for (const a of this.allies) if (!a.dead && a.kind === kind) n++;
+    return n;
+  }
+
+  fireShot(x: number, y: number, angle: number, speed: number, dmg: number, type: DamageType, src: DamageSrc, crit = false, strike = 1, pierce = 0): void {
+    const shot: HeroShot = {
+      id: this.nextId++, x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+      dmg, type, src, crit, strike, pierce, hit: [], life: 0.9, dead: false,
+    };
+    this.heroShots.push(shot);
+    this.events.emit('heroShot', { shot });
+  }
+
   // ───────────────────────── способности ─────────────────────────
 
   abilityReady(slot: AbilitySlot): boolean {
     const h = this.hero;
     const a = h.abilities[slot];
-    if (h.dead || a.level <= 0 || a.cd > 0 || h.leap) return false;
-    if (slot === 'r' && this.raging) return false;
-    return true;
+    if (h.dead || a.level <= 0 || a.cd > 0 || h.leap || this.on('lockUntil')) return false;
+    if (this.phase === 'setup' || this.phase === 'camp') return false;
+    return this.kit.canCast?.(this, slot) ?? true;
+  }
+
+  /** Куда целиться: по жесту игрока, иначе в ближайшего врага, иначе куда смотрит герой. */
+  aimDir(aim: Aim | undefined, reach: number): { dx: number; dy: number; d: number } {
+    const h = this.hero;
+    if (aim) return { dx: aim.dx, dy: aim.dy, d: reach * clamp(aim.power, 0.25, 1) };
+    const target = this.nearestEnemy(h.x, h.y, reach + 140);
+    if (target) {
+      const dx = target.x - h.x;
+      const dy = target.y - h.y;
+      const d = Math.hypot(dx, dy) || 1;
+      return { dx: dx / d, dy: dy / d, d: Math.min(d, reach) };
+    }
+    return { dx: Math.cos(h.facing), dy: Math.sin(h.facing), d: reach * 0.8 };
+  }
+
+  /** Отправляет героя в прыжок или рывок. */
+  launch(kind: Leap['kind'], slot: AbilitySlot, tx: number, ty: number, dur: number, level: number, power: number): void {
+    const h = this.hero;
+    const p = this.clampToArena(tx, ty, h.r);
+    h.leap = { kind, slot, t: 0, dur, sx: h.x, sy: h.y, tx: p.x, ty: p.y, level, power, hit: new Set() };
+    h.swing = -1;
+    h.kx = h.ky = 0;
+    if (p.x !== h.x || p.y !== h.y) h.facing = Math.atan2(p.y - h.y, p.x - h.x);
   }
 
   cast(slot: AbilitySlot, aim?: Aim): boolean {
@@ -448,108 +1012,58 @@ export class World {
     const h = this.hero;
     const a = h.abilities[slot];
     const lvl = a.level;
-    a.cdMax = cooldownAt(h.def.abilities[slot], lvl);
+    a.cdMax = cooldownAt(h.def.abilities[slot], lvl) * h.cdr;
+    if (slot === 'q' && h.talents.has('loken_dash')) a.cdMax -= 3;
     a.cd = a.cdMax;
+    if (this.passive('bloodletting')) h.hp = Math.max(1, h.hp - h.maxHp * 0.05);
+    if (this.has('vox')) h.v.voxUntil = this.time + 2;
 
-    if (slot === 'q') {
-      const n = KHARN_NUM.q;
-      let dealt = 0;
-      let hits = 0;
-      const crit = this.rng.chance(h.def.critChance);
-      for (const e of this.enemies) {
-        if (e.dead) continue;
-        const reach = n.radius + e.r;
-        if (dist2(e.x, e.y, h.x, h.y) <= reach * reach) {
-          dealt += this.damageEnemy(e, h.damage * n.mult[lvl - 1], 'phys', crit);
-          hits++;
-        }
-      }
-      const heal = this.healHero(dealt * n.heal * (h.talents.has('q_heal') ? 2 : 1));
-      if (heal > 0) this.events.emit('heal', { amount: heal });
-      this.events.emit('cast', { slot, x: h.x, y: h.y, hits });
-    } else if (slot === 'w') {
-      const n = KHARN_NUM.w;
-      let tx: number;
-      let ty: number;
-      if (aim) {
-        const d = n.range * clamp(aim.power, 0.25, 1);
-        tx = h.x + aim.dx * d;
-        ty = h.y + aim.dy * d;
-      } else {
-        const target = this.nearestEnemy(h.x, h.y, n.range + 120);
-        if (target) {
-          const dx = target.x - h.x;
-          const dy = target.y - h.y;
-          const d = Math.hypot(dx, dy) || 1;
-          const use = Math.min(d, n.range);
-          tx = h.x + (dx / d) * use;
-          ty = h.y + (dy / d) * use;
-        } else {
-          tx = h.x + Math.cos(h.facing) * n.range * 0.8;
-          ty = h.y + Math.sin(h.facing) * n.range * 0.8;
-        }
-      }
-      const p = this.clampToArena(tx, ty, h.r);
-      h.leap = { t: 0, dur: n.airTime, sx: h.x, sy: h.y, tx: p.x, ty: p.y, level: lvl };
-      h.swing = -1;
-      h.kx = h.ky = 0;
-      if (p.x !== h.x || p.y !== h.y) h.facing = Math.atan2(p.y - h.y, p.x - h.x);
-      this.events.emit('cast', { slot, x: p.x, y: p.y, hits: 0 });
-    } else if (slot === 'e') {
-      const n = KHARN_NUM.e;
-      let hits = 0;
-      for (const e of this.enemies) {
-        if (e.dead || e.def.boss) continue;
-        const reach = n.radius + e.r;
-        if (dist2(e.x, e.y, h.x, h.y) <= reach * reach) {
-          e.fearUntil = this.time + n.fear[lvl - 1];
-          e.state = 'move';
-          e.cd = Math.max(e.cd, 0.6);
-          for (const t of this.teles) if (t.owner === e) t.cancelled = true;
-          hits++;
-        }
-      }
-      this.events.emit('cast', { slot, x: h.x, y: h.y, hits });
-    } else {
-      const n = KHARN_NUM.r;
-      h.rageLevel = lvl;
-      h.rageUntil = this.time + n.time[lvl - 1];
-      h.rageDealt = 0;
-      this.events.emit('cast', { slot, x: h.x, y: h.y, hits: 0 });
+    this.events.emit('cast', { slot, x: h.x, y: h.y });
+    this.runAbility(slot, lvl, aim, 1);
+    if (this.passive('builder')) {
+      const a2 = this.rng.range(0, TAU);
+      this.addAlly('turret', h.x + Math.cos(a2) * 60, h.y + Math.sin(a2) * 60, this.pv('builder'), 0.4);
     }
+    if (this.passive('echo')) {
+      this.queued.push({ at: this.time + 1.5, slot, lvl, aim, power: this.pv('echo') / 100 });
+    }
+    this.kit.afterCast?.(this, slot, lvl, aim);
     return true;
   }
 
-  private landLeap(): void {
-    const h = this.hero;
-    const leap = h.leap!;
-    const n = KHARN_NUM.w;
-    h.x = leap.tx;
-    h.y = leap.ty;
-    h.leap = null;
-    h.atkCd = Math.min(h.atkCd, 0.1);
-    let hits = 0;
-    for (const e of this.enemies) {
-      if (e.dead) continue;
-      const reach = n.radius + e.r;
-      if (dist2(e.x, e.y, h.x, h.y) <= reach * reach) {
-        this.damageEnemy(e, h.damage * n.mult[leap.level - 1], 'phys');
-        this.slow(e, n.slow, n.slowTime);
-        hits++;
-      }
-    }
-    if (h.talents.has('w_pool')) {
-      const pool = KHARN_NUM.pool;
-      this.zones.push({ id: this.nextId++, x: h.x, y: h.y, r: pool.radius, until: this.time + pool.time, tick: 0 });
-    }
-    this.events.emit('leapLand', { x: h.x, y: h.y, radius: n.radius, hits });
+  /** Повтор способности без перезарядки: эхо, заряды Аримана. */
+  queueCast(delay: number, slot: AbilitySlot, lvl: number, aim: Aim | undefined, power: number): void {
+    this.queued.push({ at: this.time + delay, slot, lvl, aim, power });
   }
 
-  private slow(e: Enemy, amount: number, time: number): void {
-    const real = e.def.boss ? amount * 0.5 : amount;
-    if (this.time >= e.slowUntil || real >= e.slowAmt) {
-      e.slowAmt = real;
-      e.slowUntil = Math.max(e.slowUntil, this.time + time);
+  private runAbility(slot: AbilitySlot, lvl: number, aim: Aim | undefined, power: number): void {
+    this.kit.cast(this, slot, lvl, aim, power);
+    if (this.passive('chain')) this.chainLightning(power);
+  }
+
+  private chainLightning(power: number): void {
+    const h = this.hero;
+    const dmg = (this.pv('chain') + 10 * h.level) * power;
+    let x = h.x;
+    let y = h.y;
+    const used = new Set<number>();
+    for (let i = 0; i < 5; i++) {
+      let best: Enemy | null = null;
+      let bestD = (i === 0 ? 520 : 300) ** 2;
+      for (const e of this.enemies) {
+        if (e.dead || used.has(e.id)) continue;
+        const d = dist2(e.x, e.y, x, y);
+        if (d < bestD) {
+          bestD = d;
+          best = e;
+        }
+      }
+      if (!best) break;
+      used.add(best.id);
+      this.fx({ kind: 'bolt', x, y, x2: best.x, y2: best.y });
+      x = best.x;
+      y = best.y;
+      this.damageEnemy(best, dmg, 'warp', 'ability');
     }
   }
 
@@ -570,13 +1084,17 @@ export class World {
   // ───────────────────────── шаг симуляции ─────────────────────────
 
   step(dt: number, input: MoveInput): void {
-    if (this.phase === 'over' || this.pendingTalent) return;
+    if (this.phase === 'over' || this.phase === 'setup' || this.phase === 'camp' || this.pendingTalent) return;
     this.time += dt;
+    this.recalc();
     this.stepHero(dt, input);
+    this.stepGear(dt);
     this.stepRound(dt);
     this.stepEnemies(dt);
+    this.stepAllies(dt);
     this.stepTelegraphs(dt);
     this.stepShots(dt);
+    this.stepHeroShots(dt);
     this.stepZones(dt);
     this.stepOrbs(dt);
     this.sweep();
@@ -590,14 +1108,16 @@ export class World {
       const a = h.abilities[slot];
       if (a.cd > 0) a.cd = Math.max(0, a.cd - dt);
     }
+    if (h.hp < h.maxHp) this.healHero(h.regen * dt);
+    if (this.passive('blood_feast') && this.phase === 'fight') h.hp = Math.max(1, h.hp - h.maxHp * 0.01 * dt);
 
-    if (h.hp < h.maxHp) this.healHero(h.def.regen * dt);
-
-    if (h.rageUntil > 0 && this.time >= h.rageUntil) {
-      const healed = this.healHero(h.rageDealt * KHARN_NUM.r.heal[h.rageLevel - 1]);
-      h.rageUntil = -1;
-      this.events.emit('rageEnd', { healed });
+    for (let i = this.queued.length - 1; i >= 0; i--) {
+      const q = this.queued[i];
+      if (this.time < q.at) continue;
+      this.queued.splice(i, 1);
+      if (!h.leap) this.runAbility(q.slot, q.lvl, q.aim, q.power);
     }
+    this.kit.step?.(this, dt);
 
     if (h.leap) {
       const leap = h.leap;
@@ -606,9 +1126,21 @@ export class World {
       h.x = leap.sx + (leap.tx - leap.sx) * k;
       h.y = leap.sy + (leap.ty - leap.sy) * k;
       h.moving = true;
-      if (k >= 1) this.landLeap();
+      if (leap.kind === 'dash') {
+        for (const e of this.enemiesIn(h.x, h.y, h.r + 34)) {
+          if (leap.hit.has(e.id)) continue;
+          leap.hit.add(e.id);
+          this.kit.leapHit?.(this, e, leap);
+        }
+      }
+      if (k >= 1) {
+        h.leap = null;
+        h.atkCd = Math.min(h.atkCd, 0.1);
+        this.kit.leapEnd?.(this, leap);
+      }
       return;
     }
+    if (this.on('lockUntil')) return;
 
     let mx = input.mx;
     let my = input.my;
@@ -619,9 +1151,22 @@ export class World {
     }
     h.moving = len > 0.18;
     if (h.moving) {
-      h.x += mx * h.def.speed * dt;
-      h.y += my * h.def.speed * dt;
+      h.x += mx * h.speed * dt;
+      h.y += my * h.speed * dt;
       h.facing = Math.atan2(my, mx);
+      h.stillT = 0;
+      h.runT += dt;
+      if (this.has('servos') && h.runT >= 2) h.v.servoReady = 1;
+      if (this.passive('fire_trail')) {
+        h.v.trailT = (h.v.trailT ?? 0) - dt;
+        if (h.v.trailT <= 0) {
+          h.v.trailT = 0.11;
+          this.addZone('fire', h.x, h.y, 36, 2.2, (h.speed * this.pv('fire_trail')) / 100, 0);
+        }
+      }
+    } else {
+      h.stillT += dt;
+      h.runT = 0;
     }
     if (h.kx !== 0 || h.ky !== 0) {
       h.x += h.kx * dt;
@@ -635,11 +1180,13 @@ export class World {
     h.x = p.x;
     h.y = p.y;
 
-    // Атака: только стоя на месте. Движение сбивает замах.
+    // Атака: обычно только стоя на месте, с «Огнём с хода» — только на бегу.
+    const runGun = this.passive('run_gun') > 0;
+    const canAttack = runGun ? h.moving : !h.moving;
     if (h.swing >= 0) {
-      if (h.moving) {
+      if (!runGun && h.moving) {
         h.swing = -1;
-        h.atkCd = 0.12;
+        h.atkCd = 0.05;
       } else {
         h.swing -= dt;
         if (h.swing <= 0) {
@@ -649,15 +1196,15 @@ export class World {
       }
     } else {
       h.atkCd -= dt;
-      if (!h.moving && h.atkCd <= 0) {
+      if (canAttack && h.atkCd <= 0) {
         const target = this.nearestEnemy(h.x, h.y, h.def.attackRange);
         if (target) {
           const interval = this.attackInterval();
-          h.swingDur = interval * 0.28;
+          h.swingDur = Math.min(0.2, interval * 0.24);
           h.swing = h.swingDur;
           h.atkCd = interval - h.swingDur;
           h.swingAngle = Math.atan2(target.y - h.y, target.x - h.x);
-          h.facing = h.swingAngle;
+          if (!runGun) h.facing = h.swingAngle;
           this.events.emit('swingStart', { angle: h.swingAngle, dur: h.swingDur });
         }
       }
@@ -667,8 +1214,26 @@ export class World {
   private resolveAttack(): void {
     const h = this.hero;
     const range = h.def.attackRange;
-    const crit = this.rng.chance(h.def.critChance);
-    let hits = 0;
+    let crit = this.rng.chance(h.critChance);
+    if (h.v.nextCrit) {
+      crit = true;
+      h.v.nextCrit = 0;
+    }
+    let strike = h.strike;
+    if (h.v.servoReady) {
+      strike *= 1.5;
+      h.v.servoReady = 0;
+      h.runT = 0;
+    }
+    if (h.def.shotSpeed) {
+      // Стрелок: целимся заново, цель могла сместиться за время замаха.
+      const target = this.nearestEnemy(h.x, h.y, range + 60);
+      if (target) h.swingAngle = Math.atan2(target.y - h.y, target.x - h.x);
+      this.fireShot(h.x + Math.cos(h.swingAngle) * 30, h.y + Math.sin(h.swingAngle) * 30, h.swingAngle, h.def.shotSpeed, h.damage, h.def.attackType, 'attack', crit, strike, h.def.shotPierce ?? 0);
+      this.events.emit('heroAttack', { angle: h.swingAngle, crit, hits: 0, ranged: true });
+      return;
+    }
+    const hit: Enemy[] = [];
     for (const e of this.enemies) {
       if (e.dead) continue;
       const dx = e.x - h.x;
@@ -678,10 +1243,290 @@ export class World {
       if (d2 > reach * reach) continue;
       const close = d2 < (h.r + e.r + 6) ** 2;
       if (!close && Math.abs(angleDiff(Math.atan2(dy, dx), h.swingAngle)) > h.def.attackArc) continue;
-      this.damageEnemy(e, h.damage, 'phys', crit);
-      hits++;
+      hit.push(e);
     }
-    this.events.emit('heroAttack', { angle: h.swingAngle, crit, hits });
+    for (const e of hit) {
+      this.damageEnemy(e, h.damage * strike, h.def.attackType, 'attack', crit);
+      this.push(e, h.x, h.y, crit ? 150 : 90);
+    }
+    this.afterAttack(hit, strike, crit);
+    this.events.emit('heroAttack', { angle: h.swingAngle, crit, hits: hit.length, ranged: false });
+  }
+
+  /** Всё, что предметы и пассивки добавляют к обычной атаке. */
+  private afterAttack(hit: Enemy[], strike: number, crit: boolean): void {
+    const h = this.hero;
+    this.kit.attackDone?.(this, hit.length);
+    if (hit.length === 0) return;
+    const first = hit[0];
+    const n = (h.v.attacks = (h.v.attacks ?? 0) + 1);
+    if (this.has('chainblade') && n % 4 === 0) for (const e of hit) this.bleed(e, 60, 3);
+    if (this.has('promethium') && n % 5 === 0) for (const e of hit) this.burn(e, 22, 3);
+    if (this.has('bolts')) this.delayed.push({ at: this.time + 0.5, x: first.x, y: first.y, r: 75, dmg: h.damage * strike * 0.4 });
+    if (this.has('scope') && crit) for (const e of hit) e.markUntil = this.time + 3;
+    if (this.passive('executioner')) for (const e of hit) this.stun(e, 0.4);
+    if (this.passive('ricochet')) {
+      const dmg = (h.damage * strike * this.pv('ricochet')) / 100;
+      const used = new Set(hit.map((e) => e.id));
+      let x = first.x;
+      let y = first.y;
+      for (let i = 0; i < 2; i++) {
+        let best: Enemy | null = null;
+        let bestD = 280 * 280;
+        for (const e of this.enemies) {
+          if (e.dead || used.has(e.id)) continue;
+          const d = dist2(e.x, e.y, x, y);
+          if (d < bestD) {
+            bestD = d;
+            best = e;
+          }
+        }
+        if (!best) break;
+        used.add(best.id);
+        this.fx({ kind: 'bolt', x, y, x2: best.x, y2: best.y });
+        x = best.x;
+        y = best.y;
+        this.damageEnemy(best, dmg, h.def.attackType, 'attack', crit);
+      }
+    }
+  }
+
+  /** Предметы и пассивки, которые работают сами по себе. */
+  private stepGear(dt: number): void {
+    const h = this.hero;
+    const v = h.v;
+    if (h.dead) return;
+    if (this.has('heart') && h.hp < h.maxHp * 0.3 && !this.on('heartAt')) {
+      v.heartAt = this.time + 30;
+      v.heartUntil = this.time + 5;
+    }
+    for (let i = this.delayed.length - 1; i >= 0; i--) {
+      const d = this.delayed[i];
+      if (this.time < d.at) continue;
+      this.delayed.splice(i, 1);
+      this.fx({ kind: 'nova', x: d.x, y: d.y, r: d.r });
+      for (const e of this.enemiesIn(d.x, d.y, d.r)) this.damageEnemy(e, d.dmg, 'phys', 'item');
+    }
+    if (this.phase !== 'fight') return;
+    if (this.has('frag')) {
+      v.fragT = (v.fragT ?? 6) - dt;
+      if (v.fragT <= 0 && this.enemies.length > 0) {
+        v.fragT = 10;
+        let best: Enemy | null = null;
+        let bestN = -1;
+        for (let i = 0; i < 10; i++) {
+          const e = this.rng.pick(this.enemies);
+          if (e.dead || dist2(e.x, e.y, h.x, h.y) > 620 * 620) continue;
+          const n = this.enemiesIn(e.x, e.y, 120).length;
+          if (n > bestN) {
+            bestN = n;
+            best = e;
+          }
+        }
+        if (best) {
+          this.fx({ kind: 'grenade', x: best.x, y: best.y, r: 125, x2: h.x, y2: h.y });
+          for (const e of this.enemiesIn(best.x, best.y, 125)) this.damageEnemy(e, 80, 'phys', 'item');
+        } else {
+          v.fragT = 1;
+        }
+      }
+    }
+    if (this.has('skull')) {
+      v.skullT = (v.skullT ?? 0) - dt;
+      if (v.skullT <= 0) {
+        v.skullT = 0.5;
+        const e = this.nearestEnemy(h.x, h.y, 380);
+        if (e) {
+          this.fx({ kind: 'laser', x: h.x, y: h.y - 44, x2: e.x, y2: e.y });
+          this.damageEnemy(e, 7.5, 'phys', 'item');
+        }
+      }
+    }
+    if (this.passive('wolves') && this.alliesOf('wolf') < 2) {
+      this.addAlly('wolf', h.x + this.rng.range(-70, 70), h.y + this.rng.range(-70, 70), 1e9, this.pv('wolves') / 100);
+    }
+  }
+
+  private stepAllies(dt: number): void {
+    const h = this.hero;
+    for (const a of this.allies) {
+      if (a.dead) continue;
+      if (this.time >= a.until) {
+        a.dead = true;
+        this.events.emit('allyGone', { ally: a });
+        continue;
+      }
+      if (a.kind === 'wolf') a.scale = this.pv('wolves') / 100;
+      const target = this.nearestEnemy(a.x, a.y, a.speed > 0 ? 560 : a.range);
+      a.cd -= dt;
+      if (target) {
+        const dx = target.x - a.x;
+        const dy = target.y - a.y;
+        const d = Math.hypot(dx, dy) || 1;
+        a.facing = Math.atan2(dy, dx);
+        const reach = a.range + target.r;
+        if (d > reach * 0.92 && a.speed > 0) {
+          a.x += (dx / d) * a.speed * dt;
+          a.y += (dy / d) * a.speed * dt;
+        }
+        if (d <= reach && a.cd <= 0) {
+          a.cd = a.interval;
+          a.attackAt = this.time;
+          const dmg = h.damage * a.scale;
+          if (a.shotSpeed > 0) this.fireShot(a.x + (dx / d) * 28, a.y + (dy / d) * 28, a.facing, a.shotSpeed, dmg, a.type, 'ally');
+          else this.damageEnemy(target, dmg, a.type, 'ally');
+        }
+      } else if (a.speed > 0) {
+        // Нет целей — держимся рядом с героем.
+        const dx = h.x - a.x;
+        const dy = h.y - a.y;
+        const d = Math.hypot(dx, dy) || 1;
+        if (d > 130) {
+          a.x += (dx / d) * a.speed * dt;
+          a.y += (dy / d) * a.speed * dt;
+          a.facing = Math.atan2(dy, dx);
+        }
+      }
+      if (a.speed > 0) {
+        const p = this.clampToArena(a.x, a.y, a.r);
+        a.x = p.x;
+        a.y = p.y;
+      }
+    }
+  }
+
+  private stepHeroShots(dt: number): void {
+    for (const s of this.heroShots) {
+      if (s.dead) continue;
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.life -= dt;
+      if (s.life <= 0 || s.x < ARENA.wall || s.y < ARENA.wall || s.x > ARENA.width - ARENA.wall || s.y > ARENA.height - ARENA.wall) {
+        s.dead = true;
+        continue;
+      }
+      for (const p of this.pillars) {
+        if (dist2(s.x, s.y, p.x, p.y) < p.r * p.r) {
+          s.dead = true;
+          break;
+        }
+      }
+      if (s.dead) continue;
+      for (const e of this.enemies) {
+        if (e.dead) continue;
+        const reach = e.r + 9;
+        if (dist2(e.x, e.y, s.x, s.y) > reach * reach || s.hit.includes(e.id)) continue;
+        const first = s.hit.length === 0;
+        s.hit.push(e.id);
+        this.damageEnemy(e, s.dmg * s.strike, s.type, s.src, s.crit);
+        if (s.src === 'attack' && first) this.afterAttack([e], s.strike, s.crit);
+        if (s.pierce-- <= 0) {
+          s.dead = true;
+          break;
+        }
+      }
+    }
+  }
+
+  // ───────────────────────── лагерь и лавки ─────────────────────────
+
+  private openCamp(reward: number): void {
+    const h = this.hero;
+    const pool = ITEM_IDS.filter((id) => !h.items.includes(id));
+    const arsenal: ItemId[] = [];
+    while (arsenal.length < 5 && pool.length > 0) arsenal.push(pool.splice(this.rng.int(0, pool.length - 1), 1)[0]);
+    // После капитана Лавка улучшений есть всегда; в остальных лагерях — одна случайная из двух.
+    const afterBoss = this.stats.captainKilled && this.roundIndex === 3;
+    const upgradeShop = afterBoss || this.rng.chance(0.5);
+    this.camp = {
+      arsenal,
+      rerollPrice: REROLL_PRICE,
+      apothecary: afterBoss || !upgradeShop ? { healed: false, stim: '' } : null,
+      upgrades: upgradeShop ? this.rollPassives(3, true).map((id) => ({ id, taken: false })) : null,
+      reward,
+      next: roundDef(this.roundIndex + 1),
+    };
+    this.phase = 'camp';
+    this.events.emit('camp', { camp: this.camp });
+  }
+
+  buyItem(index: number): boolean {
+    const camp = this.camp;
+    const h = this.hero;
+    const id = camp?.arsenal[index];
+    if (!camp || !id || h.items.length >= ITEM_SLOTS || h.gold < ITEMS[id].price) return false;
+    h.gold -= ITEMS[id].price;
+    h.items.push(id);
+    camp.arsenal[index] = null;
+    this.recalc();
+    return true;
+  }
+
+  /** Продажа возвращает половину цены. */
+  sellItem(slot: number): boolean {
+    const h = this.hero;
+    const id = h.items[slot];
+    if (!this.camp || !id) return false;
+    h.items.splice(slot, 1);
+    h.gold += Math.floor(ITEMS[id].price / 2);
+    this.recalc();
+    return true;
+  }
+
+  rerollArsenal(): boolean {
+    const camp = this.camp;
+    const h = this.hero;
+    if (!camp || h.gold < camp.rerollPrice) return false;
+    h.gold -= camp.rerollPrice;
+    camp.rerollPrice += REROLL_PRICE;
+    const pool = ITEM_IDS.filter((id) => !h.items.includes(id));
+    camp.arsenal = [];
+    while (camp.arsenal.length < 5 && pool.length > 0) camp.arsenal.push(pool.splice(this.rng.int(0, pool.length - 1), 1)[0]);
+    return true;
+  }
+
+  campHeal(): boolean {
+    const ap = this.camp?.apothecary;
+    if (!ap || ap.healed) return false;
+    ap.healed = true;
+    this.healHero(this.hero.maxHp * 0.5);
+    return true;
+  }
+
+  buyStim(kind: 'haste' | 'armor'): boolean {
+    const ap = this.camp?.apothecary;
+    const h = this.hero;
+    if (!ap || ap.stim || h.gold < STIM_PRICE) return false;
+    h.gold -= STIM_PRICE;
+    ap.stim = kind;
+    h.v.stimRound = this.roundIndex + 1;
+    h.v.stimKind = kind === 'haste' ? 1 : 2;
+    return true;
+  }
+
+  passivePrice(id: PassiveId): number {
+    return this.passive(id) > 0 ? PASSIVE_PRICE.upgrade : PASSIVE_PRICE.fresh;
+  }
+
+  buyPassive(index: number): boolean {
+    const offer = this.camp?.upgrades?.[index];
+    const h = this.hero;
+    if (!offer || offer.taken) return false;
+    const owned = this.passive(offer.id);
+    if (owned >= 2 || (owned === 0 && h.passives.length >= PASSIVE_SLOTS)) return false;
+    const price = this.passivePrice(offer.id);
+    if (h.gold < price) return false;
+    h.gold -= price;
+    offer.taken = true;
+    this.addPassive(offer.id);
+    return true;
+  }
+
+  leaveCamp(): void {
+    if (this.phase !== 'camp') return;
+    this.camp = null;
+    this.phase = 'break';
+    this.breakLeft = 1.6;
   }
 
   // ───────────────────────── раунды и волны ─────────────────────────
@@ -697,18 +1542,18 @@ export class World {
 
     if (this.phase === 'cleanup') {
       this.cleanupT += dt;
-      if (this.aliveCount() === 0 || this.cleanupT > 14) this.endRound();
+      if (this.aliveCount() === 0 || this.cleanupT > 12) this.endRound();
       return;
     }
 
     this.roundTime += dt;
 
     if (def.captain) {
-      if (!this.captain && this.stats.captainKilled) {
+      if (!this.captain) {
         this.endRound();
         return;
       }
-    } else if (isFinite(def.duration) && this.roundTime >= def.duration) {
+    } else if (this.roundTime >= def.duration) {
       this.phase = 'cleanup';
       this.cleanupT = 0;
       return;
@@ -730,12 +1575,11 @@ export class World {
     let guard = 0;
     while (this.budget >= this.nextCost && this.aliveCount() < MAX_ALIVE && guard++ < 8) {
       this.budget -= this.nextCost;
+      const at = this.spawnPoint(880);
       if (this.nextKind === 'cultist') {
-        const at = this.spawnPoint(880);
         const n = Math.round(this.nextCost);
         for (let i = 0; i < n; i++) this.spawnNear('cultist', at.x, at.y, 90);
       } else {
-        const at = this.spawnPoint(880);
         this.spawnEnemy(this.nextKind, at.x, at.y);
       }
       this.rollNext(def);
@@ -744,18 +1588,12 @@ export class World {
   }
 
   private spawnRate(def: RoundDef): number {
-    if (!isFinite(def.duration)) {
-      return def.rate[0] + Math.floor(this.roundTime / ENDLESS.step) * ENDLESS.rateGrowth;
-    }
     const span = def.duration > 0 ? def.duration : 60;
     const k = clamp(this.roundTime / span, 0, 1);
     return def.rate[0] + (def.rate[1] - def.rate[0]) * k;
   }
 
   private roundPower(def: RoundDef): number {
-    if (!isFinite(def.duration)) {
-      return def.power + Math.floor(this.roundTime / ENDLESS.step) * ENDLESS.powerGrowth;
-    }
     return def.power;
   }
 
@@ -777,14 +1615,14 @@ export class World {
   }
 
   private startRound(index: number): void {
-    this.roundIndex = Math.min(index, ROUNDS.length - 1);
-    const def = ROUNDS[this.roundIndex];
+    this.roundIndex = index;
+    const def = roundDef(index);
     this.roundTime = 0;
     this.phase = 'fight';
     this.squadsDone = 0;
     this.budget = def.captain ? 0 : 5;
     this.rollNext(def);
-    this.events.emit('round', { index: this.roundIndex, def });
+    this.events.emit('round', { index, def });
     if (def.captain) {
       const at = this.spawnPoint(760);
       const boss = this.spawnEnemy(def.captain, at.x, at.y);
@@ -795,14 +1633,31 @@ export class World {
   }
 
   private endRound(): void {
+    const h = this.hero;
     for (const e of this.enemies) if (!e.dead) this.killEnemy(e, false);
     for (const s of this.shots) s.dead = true;
     for (const t of this.teles) t.cancelled = true;
-    this.phase = 'break';
-    this.breakLeft = 4.5;
-    const healed = this.healHero(this.hero.maxHp * 0.3);
+    // Опыт с поля забираем сразу, чтобы в лагерь прийти с полными очками.
+    for (const o of this.orbs) {
+      if (o.dead) continue;
+      o.dead = true;
+      if (o.heal > 0) this.healHero(h.maxHp * o.heal);
+      else this.gainXp(o.xp);
+    }
+    for (const a of this.allies) {
+      if (a.dead || a.kind === 'wolf') continue;
+      a.dead = true;
+      this.events.emit('allyGone', { ally: a });
+    }
+    this.zones.length = 0;
+    this.queued.length = 0;
+    const reward = this.currentRound?.reward ?? 0;
+    h.gold += reward;
+    const healed = this.healHero(h.maxHp * 0.2);
     if (healed > 0) this.events.emit('heal', { amount: healed });
-    this.events.emit('roundEnd', { index: this.roundIndex });
+    this.events.emit('roundEnd', { index: this.roundIndex, reward });
+    this.sweep();
+    this.openCamp(reward);
   }
 
   aliveCount(): number {
@@ -851,6 +1706,7 @@ export class World {
       hp,
       maxHp: hp,
       armor: def.armor,
+      warpRes: def.warpRes,
       speed: def.speed * this.rng.range(0.92, 1.08),
       power,
       facing: Math.atan2(this.hero.y - p.y, this.hero.x - p.x),
@@ -866,6 +1722,20 @@ export class World {
       slowUntil: -1,
       slowAmt: 0,
       fearUntil: -1,
+      stunUntil: -1,
+      dazeUntil: -1,
+      vulnUntil: -1,
+      vulnAmt: 0,
+      markUntil: -1,
+      shredUntil: -1,
+      shredAmt: 0,
+      burnUntil: -1,
+      burnDps: 0,
+      bleedUntil: -1,
+      bleedDps: 0,
+      dotT: 0,
+      kx: 0,
+      ky: 0,
       hitAt: -9,
       bornAt: this.time,
       dead: false,
@@ -891,28 +1761,51 @@ export class World {
       const ny = dy / d;
       const slowed = this.time < e.slowUntil ? 1 - e.slowAmt : 1;
 
-      if (this.time < e.fearUntil) {
-        this.moveEnemy(e, -nx, -ny, e.speed * 1.15 * slowed, dt);
+      // Горение и кровотечение.
+      if (this.time < e.burnUntil || this.time < e.bleedUntil) {
+        e.dotT -= dt;
+        if (e.dotT <= 0) {
+          e.dotT = 0.5;
+          if (this.time < e.burnUntil) this.damageEnemy(e, e.burnDps * 0.5, 'phys', 'fire');
+          if (!e.dead && this.time < e.bleedUntil) this.damageEnemy(e, e.bleedDps * 0.5, 'phys', 'dot');
+          if (e.dead) continue;
+        }
+      }
+      if (e.kx !== 0 || e.ky !== 0) {
+        e.x += e.kx * dt;
+        e.y += e.ky * dt;
+        const decay = Math.exp(-9 * dt);
+        e.kx *= decay;
+        e.ky *= decay;
+        if (Math.abs(e.kx) + Math.abs(e.ky) < 6) e.kx = e.ky = 0;
+      }
+      // Под «Взглядом Корвидов» враг живёт вдвое медленнее.
+      const edt = this.time < e.dazeUntil ? dt * 0.5 : dt;
+
+      if (this.time < e.stunUntil) {
+        // Оглушён: стоит.
+      } else if (this.time < e.fearUntil) {
+        this.moveEnemy(e, -nx, -ny, e.speed * 1.15 * slowed, edt);
         e.facing = Math.atan2(-ny, -nx);
       } else {
         switch (e.kind) {
           case 'cultist':
-            this.aiCultist(e, d, nx, ny, slowed, dt);
+            this.aiCultist(e, d, nx, ny, slowed, edt);
             break;
           case 'bolter':
-            this.aiBolter(e, d, nx, ny, slowed, dt);
+            this.aiBolter(e, d, nx, ny, slowed, edt);
             break;
           case 'berserker':
-            this.aiBerserker(e, d, nx, ny, slowed, dt);
+            this.aiBerserker(e, d, nx, ny, slowed, edt);
             break;
           case 'kakophoni':
-            this.aiKakophoni(e, d, nx, ny, slowed, dt);
+            this.aiKakophoni(e, d, nx, ny, slowed, edt);
             break;
           case 'terminator':
-            this.aiTerminator(e, d, nx, ny, slowed, dt);
+            this.aiTerminator(e, d, nx, ny, slowed, edt);
             break;
           case 'eidolon':
-            this.aiEidolon(e, d, nx, ny, slowed, dt);
+            this.aiEidolon(e, d, nx, ny, slowed, edt);
             break;
         }
       }
@@ -1072,7 +1965,7 @@ export class World {
       e.t = a.windup;
       this.addTele({
         shape: 'cone', x: e.x, y: e.y, angle: Math.atan2(ny, nx),
-        size: a.range, half: a.half, dur: a.windup, dmg: a.dmg * e.power, push: 0, owner: e,
+        size: a.range, half: a.half, dur: a.windup, dmg: a.dmg * e.power, push: 0, type: 'warp', owner: e,
       });
     }
   }
@@ -1168,7 +2061,7 @@ export class World {
       e.t = a.screamWindup;
       this.addTele({
         shape: 'cone', x: e.x, y: e.y, angle: ang,
-        size: a.screamRange, half: a.screamHalf, dur: a.screamWindup, dmg: a.screamDmg * e.power, push: a.screamPush, owner: e,
+        size: a.screamRange, half: a.screamHalf, dur: a.screamWindup, dmg: a.screamDmg * e.power, push: a.screamPush, type: 'warp', owner: e,
       });
     } else {
       e.pending = 'dash';
@@ -1281,7 +2174,7 @@ export class World {
       t.cancelled = true;
       let hitHero = false;
       if (t.dmg > 0 && !this.hero.dead && this.heroInside(t)) {
-        hitHero = this.damageHero(t.dmg, 'phys', t.x, t.y);
+        hitHero = this.damageHero(t.dmg, t.type ?? 'phys', t.x, t.y);
         if (hitHero && t.push > 0) {
           const dx = this.hero.x - t.x;
           const dy = this.hero.y - t.y;
@@ -1320,18 +2213,21 @@ export class World {
   }
 
   private stepZones(dt: number): void {
-    const pool = KHARN_NUM.pool;
     for (const z of this.zones) {
-      if (this.time >= z.until) continue;
+      if (this.time >= z.until || z.kind === 'banner') continue;
       z.tick -= dt;
       const tick = z.tick <= 0;
       if (tick) z.tick = 0.5;
+      if (!tick && z.slow <= 0) continue;
       for (const e of this.enemies) {
         if (e.dead) continue;
         const reach = z.r + e.r;
         if (dist2(e.x, e.y, z.x, z.y) > reach * reach) continue;
-        this.slow(e, pool.slow, 0.3);
-        if (tick) this.damageEnemy(e, pool.dps * 0.5, 'pure');
+        if (z.slow > 0) this.slow(e, z.slow, 0.3);
+        if (tick && z.dps > 0) {
+          if (z.kind === 'fire') this.damageEnemy(e, z.dps * 0.5, 'phys', 'fire');
+          else this.damageEnemy(e, z.dps * 0.5, 'pure', 'dot');
+        }
       }
     }
   }
@@ -1339,7 +2235,7 @@ export class World {
   private stepOrbs(dt: number): void {
     const h = this.hero;
     if (h.dead) return;
-    const magnet = 150;
+    const magnet = h.pickup;
     for (const o of this.orbs) {
       if (o.dead) continue;
       const dx = h.x - o.x;
@@ -1354,8 +2250,18 @@ export class World {
         o.y += (dy / d) * stepLen;
         if (d - stepLen < h.r) {
           o.dead = true;
+          if (o.heal > 0) {
+            const healed = this.healHero(h.maxHp * o.heal);
+            if (healed > 0) this.events.emit('heal', { amount: healed });
+            continue;
+          }
           this.events.emit('pickup', { xp: o.xp });
           this.gainXp(o.xp);
+          if (this.passive('harvest')) {
+            const dmg = this.pv('harvest') + 3 * h.level;
+            this.fx({ kind: 'nova', x: h.x, y: h.y, r: 95 });
+            for (const e of this.enemiesIn(h.x, h.y, 95)) this.damageEnemy(e, dmg, 'phys', 'item');
+          }
         }
       }
     }
@@ -1364,6 +2270,8 @@ export class World {
   private sweep(): void {
     compact(this.enemies);
     compact(this.shots);
+    compact(this.heroShots);
+    compact(this.allies);
     compact(this.orbs);
     for (let i = this.teles.length - 1; i >= 0; i--) if (this.teles[i].cancelled) this.teles.splice(i, 1);
     for (let i = this.zones.length - 1; i >= 0; i--) if (this.time >= this.zones[i].until) this.zones.splice(i, 1);
