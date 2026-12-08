@@ -4,6 +4,7 @@ import type { HeroId } from '../src/data/heroes';
 import { PASSIVE_IDS } from '../src/data/passives';
 import { ITEMS, ITEM_IDS } from '../src/data/items';
 import { PASSIVES } from '../src/data/passives';
+import { PACT_IDS } from '../src/data/pacts';
 import { botStep } from './bot';
 
 const DT = 1 / 60;
@@ -22,7 +23,7 @@ function run(seed: number, seconds: number, hero: HeroId = 'kharn') {
 
 describe('симуляция боя', () => {
   it('каждый герой играет 10 минут без поломок', () => {
-    for (const hero of ['kharn', 'loken', 'tarvitz', 'ahriman'] as HeroId[]) {
+    for (const hero of ['kharn', 'loken', 'tarvitz', 'ahriman', 'abaddon', 'regulus'] as HeroId[]) {
       for (const seed of [1, 2]) {
         const { w, marks, maxAlive } = run(seed, 600, hero);
         const h = w.hero;
@@ -38,7 +39,7 @@ describe('симуляция боя', () => {
         expect(h.passives.length).toBeGreaterThanOrEqual(1);
       }
     }
-  });
+  }, 60000);
 
   it('все пассивки и предметы сразу не ломают бой', () => {
     for (const hero of ['kharn', 'ahriman'] as HeroId[]) {
@@ -225,5 +226,110 @@ describe('симуляция боя', () => {
     expect(t.hero.abilities.q.cd).toBeGreaterThan(0);
     expect(t.cast('r')).toBe(true);
     expect(t.hero.abilities.q.cd).toBe(0);
+  });
+});
+
+describe('по мотивам «Балагана безумия»', () => {
+  /** Ставим мир в бой без ожидания: пассивка выбрана, первый раунд идёт. */
+  function fight(hero: HeroId, seed = 5): World {
+    const w = new World(seed, hero);
+    w.choosePassive(w.passiveOffer[0]);
+    while (w.phase !== 'fight') w.step(DT, { mx: 0, my: 0 });
+    return w;
+  }
+
+  it('отродье варпа делится: большое → два средних → по два малых', () => {
+    const w = fight('loken');
+    const h = w.hero;
+    const big = w.spawnEnemy('horror', h.x + 400, h.y);
+    w.damageEnemy(big, 99999, 'pure');
+    const mids = w.enemies.filter((e) => !e.dead && e.kind === 'horror_mid');
+    expect(mids.length).toBe(2);
+    for (const m of mids) w.damageEnemy(m, 99999, 'pure');
+    expect(w.countKind('horror_small')).toBe(4);
+  });
+
+  it('смертник взрывается рядом с героем и ранит своих', () => {
+    const w = fight('loken');
+    const h = w.hero;
+    for (const e of w.enemies) e.dead = true;
+    const bomber = w.spawnEnemy('bomber', h.x + 70, h.y);
+    const buddy = w.spawnEnemy('terminator', h.x + 130, h.y);
+    const hp0 = h.hp;
+    const buddyHp = buddy.hp;
+    for (let i = 0; i < 90; i++) w.step(DT, { mx: 0, my: 0 });
+    expect(bomber.dead).toBe(true);
+    expect(buddy.hp).toBeLessThan(buddyHp);
+    expect(h.hp).toBeLessThan(hp0);
+  });
+
+  it('апостол ускоряет соседей', () => {
+    const w = fight('loken');
+    const h = w.hero;
+    const ap = w.spawnEnemy('apostle', h.x + 900, h.y);
+    const c = w.spawnEnemy('cultist', h.x + 950, h.y + 40);
+    for (let i = 0; i < 40; i++) w.step(DT, { mx: 0, my: 0 });
+    expect(ap.dead).toBe(false);
+    expect(c.hasteUntil).toBeGreaterThan(w.time);
+  });
+
+  it('капитан Альфа-Легиона зовёт двойников, а пока они живы — почти неуязвим', () => {
+    const w = fight('tarvitz');
+    const cap = w.spawnEnemy('alpharius', w.hero.x + 300, w.hero.y);
+    w.captain = cap;
+    w.damageEnemy(cap, cap.maxHp * 0.4, 'pure');
+    w.step(DT, { mx: 0, my: 0 });
+    expect(w.countKind('decoy')).toBe(2);
+    const before = cap.hp;
+    w.damageEnemy(cap, 100, 'pure');
+    expect(before - cap.hp).toBeCloseTo(40, 0);
+    for (const e of w.enemies) if (e.kind === 'decoy') w.damageEnemy(e, 99999, 'pure');
+    const mid = cap.hp;
+    w.damageEnemy(cap, 100, 'pure');
+    expect(mid - cap.hp).toBeCloseTo(100, 0);
+  });
+
+  it('сделки торговца: выгода и цена действуют, взять можно одну', () => {
+    const w = fight('kharn');
+    const base = { hp: w.hero.maxHp };
+    for (const id of PACT_IDS) {
+      if (id === 'glass') {
+        w.hero.pacts.push(id);
+        w.recalc();
+        expect(w.hero.maxHp).toBeLessThan(base.hp);
+        expect(w.hero.dmgMult).toBeGreaterThan(1.2);
+      }
+    }
+    // В лагере: одна сделка, вторая не проходит.
+    (w as unknown as { phase: string }).phase = 'camp';
+    w.camp = { arsenal: [], rerollPrice: 0, apothecary: null, upgrades: null, reward: 0, next: w.currentRound!, rewards: [],
+      trader: { offers: ['writ', 'stims', 'dice'], taken: false } };
+    const lives = w.hero.lives;
+    expect(w.takePact(0)).toBe(true);
+    expect(w.hero.lives).toBe(lives + 1);
+    expect(w.takePact(1)).toBe(false);
+  });
+
+  it('Абаддон и Регул играются: способности бьют, постройки и терминаторы появляются', () => {
+    for (const hero of ['abaddon', 'regulus'] as HeroId[]) {
+      const w = fight(hero);
+      const h = w.hero;
+      h.points = 20;
+      h.level = 12;
+      for (const s of ['q', 'w', 'e', 'r'] as const) while (w.canLevel(s)) w.levelAbility(s);
+      for (let i = 0; i < 6; i++) w.spawnEnemy('cultist', h.x + 90 + i * 12, h.y + (i % 2) * 30);
+      const dealt = w.stats.dealt;
+      for (const s of ['q', 'w', 'e', 'r'] as const) {
+        expect(w.cast(s)).toBe(true);
+        for (let i = 0; i < 40; i++) w.step(DT, { mx: 0, my: 0 });
+      }
+      expect(w.stats.dealt).toBeGreaterThan(dealt);
+      const kinds = new Set(w.allies.filter((a) => !a.dead).map((a) => a.kind));
+      if (hero === 'abaddon') expect(kinds.has('justaerin')).toBe(true);
+      else {
+        expect(kinds.has('tarantul')).toBe(true);
+        expect(kinds.has('castellax')).toBe(true);
+      }
+    }
   });
 });

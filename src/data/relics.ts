@@ -9,7 +9,9 @@ export type RelicId =
   | 'kharn_gorechild' | 'kharn_skull' | 'kharn_frenzy'
   | 'loken_fang' | 'loken_howl' | 'loken_oath'
   | 'tarvitz_sabre' | 'tarvitz_crescent' | 'tarvitz_phoenix'
-  | 'ahriman_flame' | 'ahriman_hand' | 'ahriman_eye';
+  | 'ahriman_flame' | 'ahriman_hand' | 'ahriman_eye'
+  | 'abaddon_crusher' | 'abaddon_tread' | 'abaddon_oath'
+  | 'regulus_twin' | 'regulus_plasma' | 'regulus_core';
 
 export interface RelicDef {
   id: RelicId;
@@ -48,6 +50,20 @@ export const RELICS: Record<RelicId, RelicDef> = {
     text: 'Телекинез не отбрасывает, а стягивает врагов в кучу перед Ариманом и оглушает на 0,5 с дольше.' },
   ahriman_eye: { id: 'ahriman_eye', hero: 'ahriman', slot: 'e', name: 'Око Корвидов',
     text: 'Взгляд Корвидов шире на 40%. Отмеченные враги при смерти взрываются: 80 варп-урона вокруг.' },
+
+  abaddon_crusher: { id: 'abaddon_crusher', hero: 'abaddon', slot: 'q', name: 'Сокрушитель',
+    text: 'Удар кулака добивает врагов, у которых осталось меньше четверти здоровья. На капитанов не действует.' },
+  abaddon_tread: { id: 'abaddon_tread', hero: 'abaddon', slot: 'w', name: 'Тяжёлая поступь',
+    text: 'Натиск в конце оглушает в полтора раза шире и на 1 с дольше, а за собой оставляет горящую землю.' },
+  abaddon_oath: { id: 'abaddon_oath', hero: 'abaddon', slot: 'e', name: 'Клятва Юстаэрина',
+    text: 'Терминаторы дерутся на 6 с дольше. Пока они рядом, Абаддон восстанавливает 1,5% здоровья в секунду.' },
+
+  regulus_twin: { id: 'regulus_twin', hero: 'regulus', slot: 'q', name: 'Спаренный лафет',
+    text: 'Турели «Тарантул» стреляют на 40% чаще и живут на 5 с дольше.' },
+  regulus_plasma: { id: 'regulus_plasma', hero: 'regulus', slot: 'w', name: 'Плазменные заряды',
+    text: 'Мины взрываются на 40% шире и оглушают на 1 с.' },
+  regulus_core: { id: 'regulus_core', hero: 'regulus', slot: 'r', name: 'Ядро Кастелакса',
+    text: 'Кастелакс живёт на 15 с дольше, а в конце взрывается: 500% атаки Регула вокруг.' },
 };
 
 export const RELIC_IDS = Object.keys(RELICS) as RelicId[];

@@ -1641,3 +1641,10 @@ i.for-caster {
 .cd-name i.for {
   margin-left: calc(var(--u) * 0.8);
 }
+
+/* Вольный торговец: сделки с выгодой и ценой */
+.tile.pact { border-color: rgba(102, 224, 208, 0.45); }
+.tile.pact.sel { box-shadow: 0 0 0 2px #66e0d0 inset; }
+.tile.pact em.free { color: #66e0d0; }
+.cd-text b.good { color: #8fe39a; font-weight: 600; }
+.bi.pact { outline: 1px solid #66e0d0; }

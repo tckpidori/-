@@ -207,6 +207,18 @@ function wireWorld(w: World): void {
     if (level === w.hero.def.ultLevels[0]) hud.banner('Ульта открыта', `${w.hero.def.abilities.r.name}: нажми «+» на большой кнопке`, 2800, 'gold');
   });
   w.events.on('talent', ({ options }) => hud.showTalent(options));
+  w.events.on('revive', ({ lives }) => {
+    hud.banner('Апотекарий поднял героя', lives > 1 ? `Жизней осталось: ${lives}` : 'Это последняя жизнь', 2200, 'gold');
+    haptic('heavy');
+  });
+  w.events.on('prisonerSpawn', () => hud.toast('Пленник! Постой рядом, чтобы освободить', 2200));
+  w.events.on('prisonerFreed', () => hud.toast('Пленник освобождён · награда в лагере', 1800));
+  w.events.on('prisonerLost', () => hud.toast('Пленника не спасли', 1500));
+  w.events.on('captainEncore', ({ enemy }) => hud.banner('Победа?..', `${enemy.def.name} встаёт снова`, 2400, 'danger'));
+  w.events.on('pact', ({ id, won }) => {
+    if (id === 'dice') hud.toast(won ? 'Кости легли удачно: +300' : 'Кости подвели: −150', 1800);
+    else hud.toast('Сделка заключена', 1400);
+  });
   w.events.on('gameOver', ({ time }) => {
     const prev = bestTime();
     const record = time > prev;

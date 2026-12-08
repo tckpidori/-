@@ -3,6 +3,7 @@ import {
   type AbilityDef, type AbilitySlot, type DamageType, type HeroDef, type HeroId, type TalentDef,
 } from '../data/heroes';
 import { ITEMS, ITEM_SLOTS, STIM_PRICE, type ItemId } from '../data/items';
+import { PACTS, type PactId } from '../data/pacts';
 import { PASSIVES, PASSIVE_SLOTS, passiveText, type PassiveId } from '../data/passives';
 import { roundDef } from '../data/rounds';
 import type { Aim, MoveInput, World } from '../sim/World';
@@ -54,6 +55,7 @@ function typeTag(type: DamageType | 'none', short = false): string {
 const abilIcon = (def: AbilityDef): string => `<i class="ic" style="${sheetIcon(def.sheet ?? 'abil', def.icon)}"></i>`;
 const passiveIcon = (id: PassiveId): string => `<i class="ic" style="${sheetIcon(PASSIVES[id].sheet ?? 'passives', PASSIVES[id].icon)}"></i>`;
 const itemIcon = (id: ItemId): string => `<i class="ic" style="${sheetIcon(ITEMS[id].sheet ?? 'items', ITEMS[id].icon)}"></i>`;
+const pactIcon = (id: PactId): string => `<i class="ic" style="${sheetIcon('icons4', PACTS[id].icon)}"></i>`;
 /** Для кого вещь: показываем в Арсенале. */
 const itemFor = (id: ItemId): string => {
   const f = ITEMS[id].for;
@@ -83,6 +85,7 @@ type CampSel =
   | { kind: 'upg'; i: number }
   | { kind: 'pas'; i: number }
   | { kind: 'heal' }
+  | { kind: 'pact'; i: number }
   | { kind: 'stim'; stim: 'haste' | 'armor' }
   | null;
 
@@ -716,6 +719,7 @@ export class Hud {
       case 'own': this.campSel = { kind: 'own', i }; break;
       case 'upg': this.campSel = { kind: 'upg', i }; break;
       case 'pas': this.campSel = { kind: 'pas', i }; break;
+      case 'pact': this.campSel = { kind: 'pact', i }; break;
       case 'heal': this.campSel = { kind: 'heal' }; break;
       case 'stim': this.campSel = { kind: 'stim', stim: t.dataset.stim as 'haste' | 'armor' }; break;
       case 'reroll':
@@ -729,6 +733,7 @@ export class Hud {
         else if (s?.kind === 'heal') ok = world.campHeal();
         else if (s?.kind === 'stim') ok = world.buyStim(s.stim);
         else if (s?.kind === 'own') ok = world.sellItem(s.i);
+        else if (s?.kind === 'pact') ok = world.takePact(s.i);
         if (ok) this.campSel = null;
         break;
       }
@@ -770,6 +775,16 @@ export class Hud {
         })
         .join('')}</div></div>`;
     }
+    if (camp.trader) {
+      const tr = camp.trader;
+      side += `<div class="camp-box"><div class="camp-title">Вольный торговец <small>одна сделка</small></div><div class="tiles">${
+        tr.taken
+          ? '<div class="tile sold"><span>сделка заключена</span></div>'
+          : tr.offers
+              .map((id, i) => `<button class="tile pact${is('pact', i)}" data-act="pact" data-i="${i}">${pactIcon(id)}<b>${PACTS[id].name}</b><em class="free">сделка</em></button>`)
+              .join('')
+      }</div></div>`;
+    }
     if (camp.apothecary) {
       const ap = camp.apothecary;
       const stimSel = (k: string): string => (sel?.kind === 'stim' && sel.stim === k ? ' sel' : '');
@@ -803,7 +818,7 @@ export class Hud {
           <h2>Лагерь</h2>
         </div>
         <div class="camp-hp"><div class="hp"><i style="width:${((h.hp / h.maxHp) * 100).toFixed(1)}%"></i><b>${Math.ceil(h.hp)} / ${Math.round(h.maxHp)}</b></div>
-          <span>${h.def.name} · уровень ${h.level}</span></div>
+          <span>${h.def.name} · уровень ${h.level} · жизней ${h.lives}</span></div>
         <div class="gold big">${h.gold}</div>
       </div>
       <div class="camp-mid">
@@ -862,6 +877,14 @@ export class Hud {
       const p = PASSIVES[own.id];
       return box(passiveIcon(own.id), p.name, `уровень ${own.level >= 2 ? 'II' : 'I'}`, passiveText(p, own.level) + (p.cost ? ` <em>Цена: ${p.cost.toLowerCase()}.</em>` : ''), '');
     }
+    if (s.kind === 'pact') {
+      const id = camp.trader?.offers[s.i];
+      if (!id || !camp.trader) return '';
+      const p = PACTS[id];
+      const blocked = id === 'blood' && h.lives <= 1;
+      return box(pactIcon(id), p.name, p.instant ? 'сразу' : 'до конца забега', `<b class="good">${p.good}</b> <em>Цена: ${p.bad.toLowerCase()}</em>`,
+        buy('Заключить', !camp.trader.taken && !blocked, blocked ? 'Последнюю жизнь не отдать' : 'Сделка уже заключена'));
+    }
     if (s.kind === 'heal') {
       return box('<i class="glyph heal">+</i>', 'Лечение', 'раз за лагерь', 'Апотекарий возвращает половину здоровья.', buy('Лечиться', true));
     }
@@ -880,7 +903,8 @@ export class Hud {
       .map((p) => `<div class="bl"><span class="bi pas${p.level >= 2 ? ' two' : ''}">${passiveIcon(p.id)}</span>${PASSIVES[p.id].name}${p.level >= 2 ? ' II' : ''}</div>`)
       .join('');
     const items = h.items.map((id) => `<div class="bl"><span class="bi">${itemIcon(id)}</span>${ITEMS[id].name}</div>`).join('');
-    return pas + items;
+    const pacts = h.pacts.map((id) => `<div class="bl"><span class="bi pact">${pactIcon(id)}</span>${PACTS[id].name}</div>`).join('');
+    return pas + items + pacts;
   }
 
   showPause(on: boolean, world?: World): void {

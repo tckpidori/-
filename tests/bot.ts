@@ -15,6 +15,7 @@ export function botStep(w: World, pick = 0): MoveInput {
     for (const o of order.slice(0, 2)) w.buyItem(o.i);
     for (let i = 0; i < (w.camp.upgrades?.length ?? 0); i++) w.buyPassive(i);
     for (const o of order) w.buyItem(o.i);
+    if (w.camp.trader && !w.camp.trader.taken) w.takePact(pick % w.camp.trader.offers.length);
     w.leaveCamp();
     return { mx: 0, my: 0 };
   }
@@ -56,6 +57,18 @@ export function botStep(w: World, pick = 0): MoveInput {
       if (near >= 2) w.cast('e');
       if (near >= 1 && hpFrac < 0.9) w.cast('w');
       if (target && dist < 280) w.cast('q');
+      break;
+    case 'abaddon':
+      if (mid >= 3 || hpFrac < 0.7) w.cast('e');
+      if (near >= 2) w.cast('q');
+      if (target && dist < 480 && (target.def.elite || mid >= 6)) w.cast('r');
+      if (target && dist > 220 && dist < 560) w.cast('w');
+      break;
+    case 'regulus':
+      if (mid >= 5 || hpFrac < 0.6) w.cast('r');
+      if (target && dist < 700) w.cast('q');
+      if (target && dist < 520) w.cast('w');
+      if (near >= 2) w.cast('e');
       break;
     default:
       if (mid >= 7 || hpFrac < 0.4) w.cast('r');

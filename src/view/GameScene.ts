@@ -80,7 +80,13 @@ interface Shape {
 }
 
 /** Какая картинка у какой зоны на земле. */
-const ZONE_ART: Record<string, string> = { fire: 'u_flame', pool: 'u_bloodpool', rift: 'u_rift', banner: 'u_banner' };
+const ZONE_ART: Record<string, string> = { fire: 'u_flame', pool: 'u_bloodpool', rift: 'u_rift', banner: 'u_banner', mine: 'u_grenade' };
+/** Союзники без своей картинки: чью рисовать и каким оттенком. */
+const ALLY_ART: Record<string, { art: string; tint?: number }> = {
+  tarantul: { art: 'turret' },
+  justaerin: { art: 'terminator', tint: 0xb8d4ff },
+  castellax: { art: 'terminator', tint: 0xff9a5a },
+};
 
 const D = { ground: 0, decal: 1, zone: 2, tele: 3, orb: 4, shadow: 5, unit: 10, hero: 11, top: 13, shot: 14, fx: 15, bars: 16, text: 17 } as const;
 
@@ -100,6 +106,8 @@ export class GameScene extends Phaser.Scene {
   private hitStop = 0;
   private lastStop = -9;
   private clock = 0;
+  /** Пленник в клетке: картинка и чей он. */
+  private prisonerView: { id: number; img: Phaser.GameObjects.Image; key: string } | null = null;
 
   private enemyViews = new Map<number, UnitView & { e: Enemy }>();
   private allyViews = new Map<number, UnitView & { a: Ally }>();
@@ -549,18 +557,28 @@ export class GameScene extends Phaser.Scene {
   private addEnemy(e: Enemy): void {
     if (this.enemyViews.has(e.id)) return;
     // Люций худой, круг тела на картинке мал — рисуем его крупнее, чтобы не терялся рядом с героем.
-    const { body, key } = this.unit(e.kind, e.def.boss ? D.unit + 1 : D.unit, e.r, e.kind === 'lucius' ? UNIT_VIS * 1.3 : UNIT_VIS);
+    const art = this.enemyArt(e);
+    const { body, key } = this.unit(art, e.def.boss ? D.unit + 1 : D.unit, e.r, e.kind === 'lucius' ? UNIT_VIS * 1.3 : UNIT_VIS);
     // Вместо тени — красный ободок: врага видно на тёмном камне и в толпе.
     const shadow = this.take('heroRing', D.shadow).setScale((e.r * 1.5) / 40 / SS).setTint(e.def.elite ? 0xff7ad9 : 0xff4a3a).setAlpha(0.6);
     body.setPosition(e.x, e.y).setRotation(e.facing).setAlpha(0);
     shadow.setPosition(e.x, e.y);
     this.dust.explode(e.def.boss ? 18 : 4, e.x, e.y);
-    this.enemyViews.set(e.id, { e, body, shadow, key, frame: e.kind, tinted: 0, ring: true, px: e.x, py: e.y, phase: e.id, spd: 0, rot: e.facing });
+    this.enemyViews.set(e.id, { e, body, shadow, key, frame: art, tinted: -1, ring: true, px: e.x, py: e.y, phase: e.id, spd: 0, rot: e.facing });
+  }
+
+  /** Чья картинка у врага: своя, чужая с оттенком или картинка героя (двойники Альфа-Легиона). */
+  private enemyArt(e: Enemy): string {
+    const art = e.def.art;
+    if (art === 'hero') return this.world.hero.def.id;
+    return art ?? e.kind;
   }
 
   private addAlly(a: Ally): void {
     if (this.allyViews.has(a.id)) return;
-    const { body, key } = this.unit(a.kind, D.unit, a.r, UNIT_VIS);
+    const alt = ALLY_ART[a.kind];
+    const { body, key } = this.unit(alt?.art ?? a.kind, D.unit, a.r, UNIT_VIS);
+    if (alt?.tint) body.setTint(alt.tint);
     const shadow = this.take('shadow', D.shadow).setScale((a.r * 2.8) / 64 / SS);
     body.setPosition(a.x, a.y).setRotation(a.facing);
     shadow.setPosition(a.x + 4, a.y + 6);
@@ -997,6 +1015,48 @@ export class GameScene extends Phaser.Scene {
         this.waveFx(fx.x, fx.y, r, 0xffa030, 200);
         this.sparks.explode(3, fx.x, fx.y);
         break;
+      case 'fist':
+        // «Удар кулака»: красный конус и тяжёлый толчок.
+        this.shapes.push(this.shape('cone', { x: fx.x, y: fx.y, r, angle: fx.angle ?? 0, half: 0.8, color: 0xff5030, dur: 0.28 }));
+        this.dust.explode(14, fx.x + Math.cos(fx.angle ?? 0) * 60, fx.y + Math.sin(fx.angle ?? 0) * 60);
+        cam.shake(180, 0.01);
+        this.stop(0.06);
+        audio.play('land');
+        haptic('heavy');
+        break;
+      case 'boom':
+        this.waveFx(fx.x, fx.y, r, 0xffa030, 280);
+        this.flame(fx.x, fx.y, Math.min(r, 130) * 0.9, 340);
+        this.sparks.explode(8, fx.x, fx.y);
+        this.dust.explode(8, fx.x, fx.y);
+        cam.shake(110, 0.004);
+        audio.play('land');
+        break;
+      case 'pulse':
+        for (let i = 0; i < 2; i++) this.time.delayedCall(i * 100, () => this.waveFx(fx.x, fx.y, r, 0x6ad8ff, 420));
+        this.sparks.explode(10, fx.x, fx.y);
+        audio.play('zap');
+        break;
+      case 'split':
+        this.waveFx(fx.x, fx.y, r, 0xff6ad0, 260);
+        this.sparks.explode(4, fx.x, fx.y);
+        break;
+      case 'mine':
+        this.fly('u_grenade', x2, y2, fx.x, fx.y, 22, 260, 60, Math.PI * 2, () => this.dust.explode(4, fx.x, fx.y));
+        break;
+      case 'revive':
+        this.waveFx(fx.x, fx.y, r, 0xfff2c0, 520);
+        this.waveFx(fx.x, fx.y, r * 0.6, 0x7ad0ff, 420);
+        cam.flash(260, 255, 240, 200);
+        cam.shake(260, 0.008);
+        audio.play('level');
+        haptic('heavy');
+        break;
+      case 'free':
+        this.waveFx(fx.x, fx.y, r, 0xffd66e, 420);
+        this.sparks.explode(12, fx.x, fx.y);
+        audio.play('level');
+        break;
     }
   }
 
@@ -1254,7 +1314,8 @@ export class GameScene extends Phaser.Scene {
 
       const guard = t < e.guardUntil;
       const striking = !guard && (e.state === 'windup' || e.state === 'dash' || e.state === 'burst' || t - e.atkAt < 0.22);
-      this.setFrame(v, striking ? `${e.kind}_atk` : e.kind);
+      const art = this.enemyArt(e);
+      this.setFrame(v, striking && UNITS[`${art}_atk`] ? `${art}_atk` : art);
       if (guard) {
         // Стойка Люция: светлый круг — «не бей».
         g.lineStyle(3, 0xfff2c0, 0.55 + Math.sin(this.clock * 16) * 0.3);
@@ -1284,7 +1345,16 @@ export class GameScene extends Phaser.Scene {
         else if (tint === 7) v.body.setTint(0xd0a0ff).setTintMode(Phaser.TintModes.MULTIPLY);
         else if (tint === 8) v.body.setTint(0xfff6d0).setTintMode(Phaser.TintModes.MULTIPLY);
         else if (tint === 9) v.body.setTint(0xff9a9a).setTintMode(Phaser.TintModes.MULTIPLY);
+        else if (e.def.tint) v.body.setTint(e.def.tint).setTintMode(Phaser.TintModes.MULTIPLY);
         else v.body.clearTint().setTintMode(Phaser.TintModes.MULTIPLY);
+      }
+      if (e.kind === 'apostle') {
+        // Аура апостола: внутри круга враги бегут быстрее.
+        g.lineStyle(2, 0xff5a5a, 0.22 + Math.sin(this.clock * 5 + e.id) * 0.08);
+        g.strokeCircle(e.x, e.y, 260);
+      } else if (e.kind === 'bomber' && e.state === 'windup') {
+        g.fillStyle(0xffc040, 0.5 + Math.sin(this.clock * 40) * 0.4);
+        g.fillCircle(e.x, e.y, e.r * 0.6);
       }
       if (t < e.burnUntil && embers < 10 && Math.random() < 0.12) {
         embers++;
@@ -1377,14 +1447,15 @@ export class GameScene extends Phaser.Scene {
       const left = a.until - world.time;
       // Перед исчезновением союзник мигает.
       const fade = left < 1.5 ? 0.45 + Math.abs(Math.sin(this.clock * 12)) * 0.4 : a.kind === 'ghost' ? 0.9 : 1;
-      const walk = a.kind === 'turret' ? 0 : this.walkAnim(v, a.x, a.y, dt, a.kind === 'wolf' ? 0.16 : 0.11);
+      const still = a.speed === 0;
+      const walk = still ? 0 : this.walkAnim(v, a.x, a.y, dt, a.kind === 'wolf' ? 0.16 : 0.11);
       v.rot = dt > 0 ? turn(v.rot, a.facing, 16 * dt) : v.rot;
       const st = Math.sin(v.phase);
       const lunge = ak < 0.16 ? Math.sin((ak / 0.16) * Math.PI) * 7 : 0;
       const rise = age < 0.3 ? 0.7 + (age / 0.3) * 0.3 : 1;
       v.body
         .setPosition(a.x + Math.cos(v.rot) * lunge, a.y + Math.sin(v.rot) * lunge)
-        .setRotation(a.kind === 'turret' ? a.facing : v.rot + st * 0.13 * walk)
+        .setRotation(still ? a.facing : v.rot + st * 0.13 * walk)
         .setScale(base * punch * rise * (1 + Math.abs(st) * 0.04 * walk))
         .setAlpha(age < 0.3 ? (age / 0.3) * fade : fade);
       v.shadow.setPosition(a.x + 4, a.y + 6);
@@ -1466,6 +1537,15 @@ export class GameScene extends Phaser.Scene {
         z.lineStyle(4, 0xffd66e, (0.5 + Math.sin(this.clock * 4) * 0.2) * a);
         z.strokeCircle(zone.x, zone.y, zone.r);
         img.setPosition(zone.x, zone.y).setScale(96 / 150).setRotation(Math.sin(this.clock * 2.2) * 0.05).setAlpha(Math.min(fadeIn, a));
+      } else if (zone.kind === 'mine') {
+        // Мина: мигает, пока взводится, потом горит ровно.
+        const armed = zone.tick <= 0;
+        const blink = armed ? 0.9 : 0.4 + Math.abs(Math.sin(this.clock * 14)) * 0.5;
+        z.lineStyle(2, 0xffa030, 0.35 * blink);
+        z.strokeCircle(zone.x, zone.y, zone.blast ?? 120);
+        z.fillStyle(0xff5a10, 0.5 * blink);
+        z.fillCircle(zone.x, zone.y, 7);
+        img.setPosition(zone.x, zone.y).setScale(34 / 64).setRotation(zone.id).setAlpha(fadeIn);
       } else if (zone.kind === 'rift') {
         z.fillStyle(0x3a0a5a, 0.35 * a);
         z.fillCircle(zone.x, zone.y, zone.r);
@@ -1483,6 +1563,7 @@ export class GameScene extends Phaser.Scene {
       this.release(v.key, v.img);
       this.zoneViews.delete(id);
     }
+    this.drawPrisoner(z);
 
     const g = this.teleGfx;
     g.clear();
@@ -1518,6 +1599,47 @@ export class GameScene extends Phaser.Scene {
         f.lineBetween(s.x, s.y, s.x2, s.y2);
       }
     }
+  }
+
+  /** Пленник: картинка, кольцо прогресса и стрелка у края экрана, если его не видно. */
+  private drawPrisoner(z: Phaser.GameObjects.Graphics): void {
+    const p = this.world.prisoner;
+    if (this.prisonerView && this.prisonerView.id !== p?.id) {
+      this.release(this.prisonerView.key, this.prisonerView.img);
+      this.prisonerView = null;
+    }
+    if (!p) return;
+    if (!this.prisonerView) {
+      const { body, key } = this.unit('prisoner', D.unit, 26, UNIT_VIS);
+      this.prisonerView = { id: p.id, img: body, key };
+      this.dust.explode(10, p.x, p.y);
+    }
+    const bob = Math.sin(this.clock * 3) * 0.03;
+    const s = (26 * UNIT_VIS) / BODY;
+    this.prisonerView.img.setPosition(p.x, p.y).setScale(s * (1 + bob)).setRotation(0);
+    const pulse = 0.5 + Math.sin(this.clock * 5) * 0.2;
+    z.lineStyle(3, 0xffd66e, pulse);
+    z.strokeCircle(p.x, p.y, 110);
+    if (p.progress > 0) {
+      z.lineStyle(6, 0x8fe39a, 0.95);
+      z.beginPath();
+      z.arc(p.x, p.y, 56, -Math.PI / 2, -Math.PI / 2 + p.progress * Math.PI * 2, false);
+      z.strokePath();
+    }
+    // Стрелка у края экрана, если клетка за кадром.
+    const view = this.cameras.main.worldView;
+    if (view.contains(p.x, p.y)) return;
+    const m = 40;
+    const ax = clamp(p.x, view.x + m, view.right - m);
+    const ay = clamp(p.y, view.y + m, view.bottom - m);
+    const ang = Math.atan2(p.y - ay, p.x - ax);
+    const len = 22;
+    z.fillStyle(0xffd66e, 0.85);
+    z.fillTriangle(
+      ax + Math.cos(ang) * len, ay + Math.sin(ang) * len,
+      ax + Math.cos(ang + 2.5) * len * 0.7, ay + Math.sin(ang + 2.5) * len * 0.7,
+      ax + Math.cos(ang - 2.5) * len * 0.7, ay + Math.sin(ang - 2.5) * len * 0.7,
+    );
   }
 
   private polyline(g: Phaser.GameObjects.Graphics, pts: number[]): void {

@@ -424,4 +424,200 @@ const ahriman: Kit = {
   },
 };
 
-export const KITS: Partial<Record<HeroId, Kit>> = { kharn, loken, tarvitz, ahriman };
+// ───────────────────────── Абаддон ─────────────────────────
+
+const B = {
+  wall: { perHit: 1, max: 8, time: 4 },
+  q: { mult: [2.5, 3.0, 3.5, 4.0], range: 230, half: 0.8, push: 420, stun: 0.5, execute: 0.25 },
+  w: { mult: [1.2, 1.5, 1.8, 2.1], range: 600, time: 0.45, stunRadius: 200, stun: 1.2 },
+  e: { scale: [0.35, 0.45, 0.55, 0.65], time: 12, count: 3 },
+  r: { mult: [6, 8, 10], range: 520, radius: 150, airTime: 0.38, elite: 1.5 },
+  oath: { time: 6, regen: 0.015 },
+} as const;
+
+/** Конец натиска: оглушение вокруг. */
+function abaddonSlam(w: World, power: number): void {
+  const h = w.hero;
+  const tread = w.relic('abaddon_tread');
+  const radius = B.w.stunRadius * (tread ? 1.5 : 1);
+  for (const e of w.enemiesIn(h.x, h.y, radius)) w.stun(e, (B.w.stun + (tread ? 1 : 0)) * power);
+  w.fx({ kind: 'land', x: h.x, y: h.y, r: radius });
+}
+
+function abaddonVerdict(w: World, lvl: number, power: number): void {
+  const h = w.hero;
+  for (const e of w.enemiesIn(h.x, h.y, B.r.radius)) {
+    w.damageEnemy(e, h.damage * lv(B.r.mult, lvl) * power * (e.def.elite ? B.r.elite : 1), 'pure');
+    w.push(e, h.x, h.y, 220);
+  }
+  w.fx({ kind: 'land', x: h.x, y: h.y, r: B.r.radius });
+}
+
+const abaddon: Kit = {
+  label: (w) => `Броня +${w.on('wallUntil') ? w.hero.v.wallN ?? 0 : 0}`,
+  stats(w, m) {
+    if (w.on('wallUntil')) m.armor += (w.hero.v.wallN ?? 0) * B.wall.perHit;
+  },
+  cast(w, slot, lvl, aim, power) {
+    const h = w.hero;
+    if (slot === 'q') {
+      const ang = aimAngle(w, aim, B.q.range);
+      h.facing = ang;
+      h.swingAngle = ang;
+      const crusher = w.relic('abaddon_crusher');
+      for (const e of w.enemiesIn(h.x, h.y, B.q.range)) {
+        const close = Math.hypot(e.x - h.x, e.y - h.y) < h.r + e.r + 20;
+        if (!close && Math.abs(angleDiff(Math.atan2(e.y - h.y, e.x - h.x), ang)) > B.q.half) continue;
+        w.damageEnemy(e, h.damage * lv(B.q.mult, lvl) * power, 'phys');
+        // «Сокрушитель»: добивает тех, кто едва стоит.
+        if (crusher && !e.dead && !e.def.boss && e.hp < e.maxHp * B.q.execute) w.damageEnemy(e, e.maxHp, 'pure', 'item');
+        w.push(e, h.x, h.y, B.q.push);
+        w.stun(e, B.q.stun);
+      }
+      w.fx({ kind: 'fist', x: h.x, y: h.y, angle: ang, r: B.q.range });
+    } else if (slot === 'w') {
+      if (power < 1) {
+        for (const e of w.enemiesIn(h.x, h.y, 170)) w.damageEnemy(e, h.damage * lv(B.w.mult, lvl) * power, 'phys');
+        abaddonSlam(w, power);
+        return;
+      }
+      const a = w.aimDir(aim, B.w.range);
+      const d = aim ? B.w.range : clamp(a.d + 140, 320, B.w.range);
+      const sx = h.x;
+      const sy = h.y;
+      w.launch('dash', slot, h.x + a.dx * d, h.y + a.dy * d, B.w.time, lvl, power);
+      w.fx({ kind: 'dash', x: sx, y: sy, x2: h.leap!.tx, y2: h.leap!.ty });
+    } else if (slot === 'e') {
+      const full = B.e.count + (h.talents.has('abaddon_guard') ? 1 : 0);
+      const n = power < 1 ? 1 : full;
+      const time = (B.e.time + (w.relic('abaddon_oath') ? B.oath.time : 0)) * power;
+      for (let i = 0; i < n; i++) {
+        const ang = h.facing + Math.PI + (i - (n - 1) / 2) * 0.9;
+        const g = w.addAlly('justaerin', h.x + Math.cos(ang) * 90, h.y + Math.sin(ang) * 90, time, lv(B.e.scale, lvl));
+        w.fx({ kind: 'summon', x: g.x, y: g.y, r: 60 });
+      }
+    } else {
+      if (power < 1) {
+        abaddonVerdict(w, lvl, power);
+        return;
+      }
+      const a = w.aimDir(aim, B.r.range);
+      w.launch('leap', slot, h.x + a.dx * a.d, h.y + a.dy * a.d, B.r.airTime, lvl, power);
+    }
+  },
+  leapHit(w, e, leap) {
+    w.damageEnemy(e, w.hero.damage * lv(B.w.mult, leap.level), 'phys');
+    w.push(e, w.hero.x, w.hero.y, 240);
+  },
+  leapEnd(w, leap) {
+    if (leap.slot === 'r') {
+      abaddonVerdict(w, leap.level, leap.power);
+      return;
+    }
+    abaddonSlam(w, leap.power);
+    if (w.relic('abaddon_tread')) {
+      for (const k of [0.2, 0.4, 0.6, 0.8, 1]) {
+        w.addZone('fire', leap.sx + (leap.tx - leap.sx) * k, leap.sy + (leap.ty - leap.sy) * k, 75, 4, w.hero.damage * 0.35, 0);
+      }
+    }
+  },
+  hurt(w) {
+    const h = w.hero;
+    h.v.wallN = Math.min(B.wall.max, (w.on('wallUntil') ? h.v.wallN ?? 0 : 0) + 1);
+    h.v.wallUntil = w.time + B.wall.time;
+  },
+  step(w, dt) {
+    const h = w.hero;
+    // Неостановимый: толчки на него не действуют.
+    h.kx = h.ky = 0;
+    if (w.relic('abaddon_oath') && w.alliesOf('justaerin') > 0) w.healHero(h.maxHp * B.oath.regen * dt);
+  },
+};
+
+// ───────────────────────── Регул ─────────────────────────
+
+const R = {
+  noo: { per: 0.04, max: 10 },
+  q: { scale: [0.45, 0.55, 0.65, 0.75], time: 15, max: 3, range: 300 },
+  w: { mult: [2.5, 3.0, 3.5, 4.0], range: 450, spread: 95, count: 3, trigger: 30, blast: 130, life: 25, arm: 0.5 },
+  e: { stun: [1, 1.2, 1.4, 1.6], haste: [0.4, 0.5, 0.6, 0.7], radius: 380, extend: 4, time: 5 },
+  r: { scale: [1.5, 2.0, 2.5], time: 30 },
+  core: { time: 15, mult: 5, radius: 260 },
+} as const;
+
+const isConstruct = (kind: string): boolean => kind === 'tarantul' || kind === 'turret' || kind === 'castellax';
+
+/** Сколько построек на поле: турели, автомат и мины. */
+function constructs(w: World): number {
+  let n = 0;
+  for (const a of w.allies) if (!a.dead && isConstruct(a.kind)) n++;
+  for (const z of w.zones) if (z.kind === 'mine' && w.time < z.until) n++;
+  return Math.min(R.noo.max, n);
+}
+
+const regulus: Kit = {
+  label: (w) => `Ноосфера +${Math.round(constructs(w) * R.noo.per * 100)}%`,
+  stats(w, m) {
+    m.dmgMult *= 1 + constructs(w) * R.noo.per;
+  },
+  allyHaste: (w, a) => (isConstruct(a.kind) && w.on('pulseUntil') ? 1 + (w.hero.v.pulseAmt ?? 0) : 1),
+  cast(w, slot, lvl, aim, power) {
+    const h = w.hero;
+    if (slot === 'q') {
+      const a = w.aimDir(aim, R.q.range);
+      const max = R.q.max + (h.talents.has('regulus_turret') ? 1 : 0);
+      const mine = w.allies.filter((x) => !x.dead && x.kind === 'tarantul' && x.until > w.time).sort((x, y) => x.bornAt - y.bornAt);
+      // Лишняя турель — самая старая — складывается.
+      while (mine.length >= max) mine.shift()!.until = w.time;
+      const twin = w.relic('regulus_twin');
+      const t = w.addAlly('tarantul', h.x + a.dx * a.d, h.y + a.dy * a.d, (R.q.time + (twin ? 5 : 0)) * power, lv(R.q.scale, lvl));
+      if (twin) t.interval /= 1.4;
+      w.fx({ kind: 'summon', x: t.x, y: t.y, r: 50 });
+    } else if (slot === 'w') {
+      const a = w.aimDir(aim, R.w.range);
+      const cx = h.x + a.dx * a.d;
+      const cy = h.y + a.dy * a.d;
+      const full = h.talents.has('regulus_mines') ? 5 : R.w.count;
+      const n = power < 1 ? Math.max(1, Math.round(full * power)) : full;
+      const plasma = w.relic('regulus_plasma');
+      const dmg = h.damage * lv(R.w.mult, lvl) * power;
+      const turn = w.rng.range(0, TAU);
+      for (let i = 0; i < n; i++) {
+        const ang = turn + (i / n) * TAU;
+        const spread = n === 1 ? 0 : R.w.spread;
+        const p = w.clampToArena(cx + Math.cos(ang) * spread, cy + Math.sin(ang) * spread, 20);
+        const z = w.addZone('mine', p.x, p.y, R.w.trigger, R.w.life, dmg, 0);
+        z.tick = R.w.arm;
+        z.blast = R.w.blast * (plasma ? 1.4 : 1);
+        z.stun = plasma ? 1 : 0;
+        w.fx({ kind: 'mine', x: p.x, y: p.y, x2: h.x, y2: h.y });
+      }
+    } else if (slot === 'e') {
+      for (const e of w.enemiesIn(h.x, h.y, R.e.radius)) w.stun(e, lv(R.e.stun, lvl) * power);
+      if (power >= 1) for (const a of w.allies) if (!a.dead && isConstruct(a.kind)) a.until += R.e.extend;
+      h.v.pulseAmt = lv(R.e.haste, lvl);
+      h.v.pulseUntil = w.time + R.e.time * power;
+      w.fx({ kind: 'pulse', x: h.x, y: h.y, r: R.e.radius });
+    } else {
+      // Автомат один: новый сменяет старого.
+      for (const a of w.allies) if (!a.dead && a.kind === 'castellax') a.until = w.time;
+      const time = (R.r.time + (w.relic('regulus_core') ? R.core.time : 0)) * power;
+      const g = w.addAlly('castellax', h.x + Math.cos(h.facing) * 90, h.y + Math.sin(h.facing) * 90, time, lv(R.r.scale, lvl));
+      h.v.coreDone = 0;
+      w.fx({ kind: 'summon', x: g.x, y: g.y, r: 90 });
+    }
+  },
+  step(w) {
+    // «Ядро Кастелакса»: автомат в конце взрывается.
+    if (!w.relic('regulus_core')) return;
+    const h = w.hero;
+    for (const a of w.allies) {
+      if (a.dead || a.kind !== 'castellax' || a.until - w.time > 0.05 || h.v.coreDone === a.id) continue;
+      h.v.coreDone = a.id;
+      w.fx({ kind: 'boom', x: a.x, y: a.y, r: R.core.radius });
+      for (const e of w.enemiesIn(a.x, a.y, R.core.radius)) w.damageEnemy(e, h.damage * R.core.mult, 'phys');
+    }
+  },
+};
+
+export const KITS: Partial<Record<HeroId, Kit>> = { kharn, loken, tarvitz, ahriman, abaddon, regulus };

@@ -18,6 +18,7 @@ import {
 } from '../data/heroes';
 import { ITEMS, ITEM_SLOTS, REROLL_PRICE, SHOP_IDS, STIM_PRICE, itemFits, itemTier, type ItemId } from '../data/items';
 import { BASE_LIVES, DIFFICULTIES, LIFE_PRICE, NO_META, type MetaBonus } from '../data/meta';
+import { PACT_IDS, PACT_NUM, type PactId } from '../data/pacts';
 import { relicsOf, type RelicId } from '../data/relics';
 import { PASSIVES, PASSIVE_IDS, PASSIVE_PRICE, PASSIVE_SLOTS, type PassiveId } from '../data/passives';
 import { ARENA, MAX_ALIVE, PILLARS, roundDef, type RoundDef } from '../data/rounds';
@@ -95,6 +96,10 @@ export interface Enemy {
   encore?: boolean;
   /** До какого времени отмечен «Оком Корвидов». */
   corvid?: number;
+  /** Под аурой Тёмного апостола бегает быстрее. */
+  hasteUntil: number;
+  /** Смертник уже взорвался. */
+  spent?: boolean;
   /** Момент последней атаки — для картинки удара. */
   atkAt: number;
   /** Момент последнего попадания — для вспышки на экране. */
@@ -155,7 +160,7 @@ export interface HeroShot {
   dead: boolean;
 }
 
-export type AllyKind = 'ghost' | 'rubric' | 'wolf' | 'turret';
+export type AllyKind = 'ghost' | 'rubric' | 'wolf' | 'turret' | 'tarantul' | 'justaerin' | 'castellax';
 
 /** Союзник. Враги его не трогают: это призраки, пустые доспехи и постройки. */
 export interface Ally {
@@ -191,7 +196,7 @@ export interface Orb {
   dead: boolean;
 }
 
-export type ZoneKind = 'pool' | 'fire' | 'banner' | 'rift';
+export type ZoneKind = 'pool' | 'fire' | 'banner' | 'rift' | 'mine';
 
 export interface Zone {
   id: number;
@@ -200,9 +205,14 @@ export interface Zone {
   y: number;
   r: number;
   until: number;
+  /** Для мины — сколько ещё взводится. */
   tick: number;
+  /** Для мины — урон взрыва. */
   dps: number;
   slow: number;
+  /** Мина: радиус взрыва и оглушение. */
+  blast?: number;
+  stun?: number;
 }
 
 export interface AbilityState {
@@ -324,6 +334,8 @@ export interface Hero {
   lives: number;
   /** Реликвии — трофеи капитанов, меняют способности. */
   relics: RelicId[];
+  /** Сделки Вольного торговца: выгода и цена разом. */
+  pacts: PactId[];
   /** Счётчики и таймеры способностей, пассивок и предметов. */
   v: Record<string, number>;
   dead: boolean;
@@ -365,13 +377,16 @@ export interface CampState {
   next: RoundDef;
   /** Награды на выбор, которые ждут в лагере. */
   rewards: RewardOffer[];
+  /** Вольный торговец: три сделки, взять можно одну. null — в этот лагерь он не зашёл. */
+  trader: { offers: PactId[]; taken: boolean } | null;
 }
 
 export interface Fx {
   kind:
     | 'spin' | 'land' | 'roar' | 'dash' | 'howl' | 'counter' | 'parry' | 'banner' | 'blink' | 'lane' | 'cone'
     | 'gaze' | 'rubric' | 'bolt' | 'nova' | 'grenade' | 'laser' | 'ignite' | 'block' | 'summon' | 'guard'
-    | 'crescent' | 'cleave' | 'bash' | 'twin' | 'jump' | 'spear' | 'halo' | 'refresh' | 'rift' | 'whirl' | 'burst' | 'revive' | 'free';
+    | 'crescent' | 'cleave' | 'bash' | 'twin' | 'jump' | 'spear' | 'halo' | 'refresh' | 'rift' | 'whirl' | 'burst' | 'revive' | 'free'
+    | 'fist' | 'boom' | 'pulse' | 'split' | 'mine';
   x: number;
   y: number;
   x2?: number;
@@ -414,6 +429,8 @@ export interface WorldEvents extends Record<string, unknown> {
   prisonerFreed: { prisoner: Prisoner };
   prisonerLost: { prisoner: Prisoner };
   captainEncore: { enemy: Enemy };
+  /** Сделка с торговцем. won — как легли кости. */
+  pact: { id: PactId; won?: boolean };
 }
 
 export interface MoveInput {
@@ -442,6 +459,8 @@ export interface Kit {
   /** Враг убит (с эффектами). */
   kill?(w: World, e: Enemy): void;
   step?(w: World, dt: number): void;
+  /** Во сколько раз быстрее бьёт союзник. */
+  allyHaste?(w: World, a: Ally): number;
 }
 
 const HERO_TOUCH = 10;
@@ -563,6 +582,7 @@ export class World {
       gold: this.meta.gold,
       lives: BASE_LIVES + this.meta.lives,
       relics: [],
+      pacts: [],
       v: {},
       dead: false,
     };
@@ -732,6 +752,18 @@ export class World {
       else m.armorMult *= 1.2;
     }
 
+    for (const id of h.pacts) {
+      switch (id) {
+        case 'glass': m.dmgMult *= 1 + PACT_NUM.glass.dmg; m.hpMult *= 1 - PACT_NUM.glass.hp; break;
+        case 'giant': m.hpMult *= 1 + PACT_NUM.giant.hp; m.range *= 1 + PACT_NUM.giant.range; m.speed *= 1 - PACT_NUM.giant.speed; break;
+        case 'stims': m.speed *= 1 + PACT_NUM.stims.speed; m.haste += PACT_NUM.stims.haste; m.armor -= PACT_NUM.stims.armor; break;
+        case 'whisper': m.power += PACT_NUM.whisper.power; m.warpRes -= PACT_NUM.whisper.warpRes; break;
+        case 'overclock': m.cdr *= 1 - PACT_NUM.overclock.cdr; m.heal *= 1 - PACT_NUM.overclock.heal; break;
+        case 'writ': m.dmgMult *= 1 - PACT_NUM.writ.dmg; break;
+        default: break;
+      }
+    }
+
     this.kit.stats?.(this, m);
 
     const armor = m.armor * m.armorMult;
@@ -858,6 +890,8 @@ export class World {
       amount = Math.max(1, amount * (1 - ATK.lucius.guardCut));
       if (src !== 'dot' && src !== 'fire') this.riposte(e);
     }
+    // Гидра: пока живы двойники, настоящий почти не получает урона.
+    if (e.kind === 'alpharius' && this.countKind('decoy') > 0) amount = Math.max(1, amount * (1 - ATK.alpharius.decoyGuard));
     e.hp -= amount;
     e.hitAt = this.time;
     this.stats.dealt += amount;
@@ -914,6 +948,7 @@ export class World {
       }
     }
     this.events.emit('kill', { enemy: e, silent });
+    if (!silent) this.afterDeath(e);
     if (!silent) this.kit.kill?.(this, e);
     if (e === this.captain) {
       this.captain = null;
@@ -923,6 +958,31 @@ export class World {
       // Свита капитана гибнет вместе с ним.
       for (const other of this.enemies) if (!other.dead) this.killEnemy(other, false);
     }
+  }
+
+  /** Что враг оставляет после себя: отродье делится, заряд смертника рвётся среди своих. */
+  private afterDeath(e: Enemy): void {
+    if (e.kind === 'horror' || e.kind === 'horror_mid') {
+      const child: EnemyKind = e.kind === 'horror' ? 'horror_mid' : 'horror_small';
+      this.fx({ kind: 'split', x: e.x, y: e.y, r: e.r * 2.4 });
+      for (let i = 0; i < 2; i++) {
+        const c = this.spawnNear(child, e.x, e.y, e.r);
+        c.cd = 0.7;
+        this.push(c, e.x, e.y, 160);
+      }
+    } else if (e.kind === 'bomber' && !e.spent) {
+      e.spent = true;
+      const a = ATK.bomber;
+      this.fx({ kind: 'boom', x: e.x, y: e.y, r: a.deathRadius });
+      for (const o of this.enemiesIn(e.x, e.y, a.deathRadius)) this.damageEnemy(o, a.deathDmg * e.power, 'phys', 'dot');
+    }
+  }
+
+  /** Сколько живых врагов такого вида. */
+  countKind(kind: EnemyKind): number {
+    let n = 0;
+    for (const e of this.enemies) if (!e.dead && e.kind === kind) n++;
+    return n;
   }
 
   healHero(amount: number): number {
@@ -1154,6 +1214,9 @@ export class World {
       wolf: { r: 18, type: 'phys' as DamageType, range: 60, interval: 0.8, speed: 380, shotSpeed: 0 },
       rubric: { r: 22, type: 'warp' as DamageType, range: 420, interval: 1.2, speed: 170, shotSpeed: 760 },
       turret: { r: 20, type: 'phys' as DamageType, range: 440, interval: 0.55, speed: 0, shotSpeed: 900 },
+      tarantul: { r: 22, type: 'phys' as DamageType, range: 480, interval: 0.5, speed: 0, shotSpeed: 950 },
+      justaerin: { r: 26, type: 'phys' as DamageType, range: 80, interval: 1.1, speed: 250, shotSpeed: 0 },
+      castellax: { r: 34, type: 'phys' as DamageType, range: 95, interval: 1.3, speed: 270, shotSpeed: 0 },
     }[kind];
     const p = this.clampToArena(x, y, base.r);
     const ally: Ally = {
@@ -1220,7 +1283,7 @@ export class World {
     const a = h.abilities[slot];
     const lvl = a.level;
     a.cdMax = cooldownAt(h.def.abilities[slot], lvl) * h.cdr;
-    if (slot === 'q' && h.talents.has('loken_dash')) a.cdMax -= 3;
+    if (slot === 'q' && (h.talents.has('loken_dash') || h.talents.has('abaddon_fist'))) a.cdMax -= 3;
     a.cd = a.cdMax;
     if (this.passive('bloodletting')) h.hp = Math.max(1, h.hp - h.maxHp * 0.05);
     if (this.has('vox')) h.v.voxUntil = this.time + 2;
@@ -1773,7 +1836,7 @@ export class World {
       }
       if (a.kind === 'wolf') a.scale = this.pv('wolves') / 100;
       const target = this.nearestEnemy(a.x, a.y, a.speed > 0 ? 560 : a.range);
-      a.cd -= dt;
+      a.cd -= dt * (this.kit.allyHaste?.(this, a) ?? 1);
       if (target) {
         const dx = target.x - a.x;
         const dy = target.y - a.y;
@@ -1789,7 +1852,14 @@ export class World {
           a.attackAt = this.time;
           const dmg = h.damage * a.scale * (this.has('standard') ? 1.5 : 1);
           if (a.shotSpeed > 0) this.fireShot(a.x + (dx / d) * 28, a.y + (dy / d) * 28, a.facing, a.shotSpeed, dmg, a.type, 'ally');
-          else this.damageEnemy(target, dmg, a.type, 'ally');
+          else if (a.kind === 'castellax') {
+            // Кастелакс бьёт кулаком по области и поджигает.
+            this.fx({ kind: 'boom', x: target.x, y: target.y, r: 120 });
+            for (const o of this.enemiesIn(target.x, target.y, 120)) {
+              this.damageEnemy(o, dmg, a.type, 'ally');
+              this.burn(o, dmg * 0.15, 3);
+            }
+          } else this.damageEnemy(target, dmg, a.type, 'ally');
         }
       } else if (a.speed > 0) {
         // Нет целей — держимся рядом с героем.
@@ -1859,9 +1929,13 @@ export class World {
     if (afterBoss) rewards.push(this.trophyOffer());
     for (let i = 0; i < this.rescued; i++) rewards.push(this.rescueOffer());
     this.rescued = 0;
+    // Вольный торговец заходит после каждого капитана и примерно в каждый второй лагерь.
+    const traderHere = afterBoss || (this.roundIndex >= 1 && this.rng.chance(0.55));
+    const offers = traderHere ? this.rollPacts() : [];
     this.camp = {
       arsenal,
       rewards,
+      trader: offers.length > 0 ? { offers, taken: false } : null,
       rerollPrice: this.meta.freeReroll ? 0 : REROLL_PRICE,
       apothecary: afterBoss || !upgradeShop ? { healed: false, stim: '' } : null,
       upgrades: upgradeShop ? this.rollPassives(3, true).map((id) => ({ id, taken: false })) : null,
@@ -2041,6 +2115,41 @@ export class World {
     this.camp = null;
     this.phase = 'break';
     this.breakLeft = 1.6;
+  }
+
+  // ───────────────────────── Вольный торговец ─────────────────────────
+
+  private rollPacts(): PactId[] {
+    const h = this.hero;
+    const pool = PACT_IDS.filter((id) => !h.pacts.includes(id) && (id !== 'blood' || h.lives > 1));
+    const out: PactId[] = [];
+    while (pool.length > 0 && out.length < 3) out.push(pool.splice(this.rng.int(0, pool.length - 1), 1)[0]);
+    return out;
+  }
+
+  /** Заключить одну из сделок торговца. За лагерь — только одну. */
+  takePact(index: number): boolean {
+    const trader = this.camp?.trader;
+    const h = this.hero;
+    if (this.phase !== 'camp' || !trader || trader.taken) return false;
+    const id = trader.offers[index];
+    if (!id) return false;
+    let won: boolean | undefined;
+    if (id === 'blood') {
+      if (h.lives <= 1) return false;
+      h.lives--;
+      h.gold += PACT_NUM.blood.gold;
+    } else if (id === 'dice') {
+      won = this.rng.chance(0.5);
+      h.gold = won ? h.gold + PACT_NUM.dice.win : Math.max(0, h.gold - PACT_NUM.dice.lose);
+    } else {
+      h.pacts.push(id);
+      if (id === 'writ') h.lives++;
+    }
+    trader.taken = true;
+    this.recalc();
+    this.events.emit('pact', { id, won });
+    return true;
   }
 
   // ───────────────────────── награды ─────────────────────────
@@ -2364,6 +2473,7 @@ export class World {
       ky: 0,
       cd2: this.rng.range(2, 4),
       guardUntil: -1,
+      hasteUntil: -1,
       rage: false,
       atkAt: -9,
       hitAt: -9,
@@ -2389,7 +2499,7 @@ export class World {
       const d = Math.hypot(dx, dy) || 0.001;
       const nx = dx / d;
       const ny = dy / d;
-      const slowed = this.time < e.slowUntil ? 1 - e.slowAmt : 1;
+      const slowed = (this.time < e.slowUntil ? 1 - e.slowAmt : 1) * (this.time < e.hasteUntil ? ATK.apostle.haste : 1);
 
       // Горение и кровотечение.
       if (this.time < e.burnUntil || this.time < e.bleedUntil) {
@@ -2440,6 +2550,23 @@ export class World {
           case 'lucius':
             this.aiLucius(e, d, nx, ny, slowed, edt);
             break;
+          case 'bomber':
+            this.aiBomber(e, d, nx, ny, slowed, edt);
+            break;
+          case 'horror':
+          case 'horror_mid':
+          case 'horror_small':
+            this.aiCultist(e, d, nx, ny, slowed, edt, ATK[e.kind], 'warp');
+            break;
+          case 'apostle':
+            this.aiApostle(e, d, nx, ny, slowed, edt);
+            break;
+          case 'alpharius':
+            this.aiAlpharius(e, d, nx, ny, slowed, edt);
+            break;
+          case 'decoy':
+            this.aiDecoy(e, d, nx, ny, slowed, edt);
+            break;
         }
       }
 
@@ -2460,15 +2587,17 @@ export class World {
     return !this.hero.leap && d <= this.hero.r + e.r + extra;
   }
 
-  private aiCultist(e: Enemy, d: number, nx: number, ny: number, slowed: number, dt: number): void {
-    const a = ATK.cultist;
+  private aiCultist(
+    e: Enemy, d: number, nx: number, ny: number, slowed: number, dt: number,
+    a: { dmg: number; range: number; every: number } = ATK.cultist, type: DamageType = 'phys',
+  ): void {
     e.facing = Math.atan2(ny, nx);
     if (this.heroInTouch(e, d, a.range)) {
       e.cd -= dt;
       if (e.cd <= 0) {
         e.cd = a.every;
         e.atkAt = this.time;
-        this.damageHero(a.dmg * e.power, 'phys', e.x, e.y);
+        this.damageHero(a.dmg * e.power, type, e.x, e.y);
       }
     } else {
       e.cd = Math.min(e.cd, 0.4);
@@ -2917,6 +3046,194 @@ export class World {
   }
 
   /** Враги не слипаются в одну точку и не стоят внутри героя. */
+  // ── по мотивам «Балагана безумия»
+
+  /** Смертник: добежал, замер, взорвался. Взрыв бьёт и своих; оглушение сбивает запал. */
+  private aiBomber(e: Enemy, d: number, nx: number, ny: number, slowed: number, dt: number): void {
+    const a = ATK.bomber;
+    if (e.state === 'windup') {
+      e.t -= dt;
+      if (e.t <= 0) {
+        e.spent = true;
+        this.fx({ kind: 'boom', x: e.x, y: e.y, r: a.radius });
+        for (const o of this.enemiesIn(e.x, e.y, a.radius)) if (o !== e) this.damageEnemy(o, a.dmg * e.power, 'phys', 'dot');
+        this.killEnemy(e, true);
+      }
+      return;
+    }
+    e.facing = Math.atan2(ny, nx);
+    if (d <= this.hero.r + e.r + a.trigger && !this.hero.leap) {
+      e.state = 'windup';
+      // Метка срабатывает на шаг раньше, чем смертник исчезает: иначе она погасла бы вместе с ним.
+      e.t = a.windup + 0.05;
+      e.atkAt = this.time;
+      this.addTele({ shape: 'circle', x: e.x, y: e.y, angle: 0, size: a.radius, half: 0, dur: a.windup, dmg: a.dmg * e.power, push: 0, owner: e });
+    } else {
+      this.moveEnemy(e, nx, ny, e.speed * slowed, dt);
+    }
+  }
+
+  /** Тёмный апостол: держится позади, ускоряет соседей и роняет литанию под ноги герою. */
+  private aiApostle(e: Enemy, d: number, nx: number, ny: number, slowed: number, dt: number): void {
+    const a = ATK.apostle;
+    // Аура работает сразу, без общего стартового таймера.
+    e.cd2 = Math.min(e.cd2, 0.4) - dt;
+    if (e.cd2 <= 0) {
+      e.cd2 = 0.4;
+      this.grid.query(e.x, e.y, a.aura, (o) => {
+        if (o === e || o.dead || o.def.boss || o.kind === 'apostle') return;
+        if (dist2(o.x, o.y, e.x, e.y) <= a.aura * a.aura) o.hasteUntil = this.time + 0.7;
+      });
+    }
+    if (e.state === 'windup') {
+      e.t -= dt;
+      if (e.t <= 0) {
+        e.state = 'move';
+        e.cd = a.every * this.rng.range(0.85, 1.15);
+      }
+      return;
+    }
+    e.facing = Math.atan2(ny, nx);
+    if (d > a.keep) this.moveEnemy(e, nx, ny, e.speed * slowed, dt);
+    else if (d < a.keep - 110) this.moveEnemy(e, -nx, -ny, e.speed * 0.7 * slowed, dt);
+    e.cd -= dt;
+    if (e.cd <= 0 && d < a.range && !this.hero.leap) {
+      e.state = 'windup';
+      e.t = 0.5;
+      e.atkAt = this.time;
+      this.addTele({
+        shape: 'circle', x: this.hero.x, y: this.hero.y, angle: 0,
+        size: a.radius, half: 0, dur: a.fuse, dmg: a.dmg * e.power, push: 0, type: 'warp', owner: e,
+      });
+    }
+  }
+
+  /** Гидра: настоящий и два двойника встают вокруг героя — кто есть кто, не видно. */
+  private hydra(e: Enemy): void {
+    const a = ATK.alpharius;
+    const h = this.hero;
+    this.interrupt(e);
+    e.pending = '';
+    e.cd = 1.3;
+    const total = a.decoys + 1;
+    const base = this.rng.range(0, TAU);
+    const real = this.rng.int(0, total - 1);
+    for (let i = 0; i < total; i++) {
+      const ang = base + (i / total) * TAU;
+      const p = this.clampToArena(h.x + Math.cos(ang) * 270, h.y + Math.sin(ang) * 270, e.r);
+      this.fx({ kind: 'blink', x: e.x, y: e.y, x2: p.x, y2: p.y });
+      if (i === real) {
+        e.x = p.x;
+        e.y = p.y;
+      } else {
+        const decoy = this.spawnEnemy('decoy', p.x, p.y);
+        decoy.cd = 1.3;
+      }
+    }
+    this.events.emit('squad', { label: 'Гидра! Бей двойников' });
+  }
+
+  /** Капитан Альфа-Легиона дерётся приёмами героев: рывок, удар конусом, круговой удар, залп. */
+  private aiAlpharius(e: Enemy, d: number, nx: number, ny: number, slowed: number, dt: number): void {
+    const a = ATK.alpharius;
+    this.captainPhases(e, a.rageAt, () => this.hydra(e));
+    const fast = e.rage ? 0.85 : 1;
+    const pause = e.rage ? a.ragePause : a.pause;
+
+    if (e.state === 'windup') {
+      e.t -= dt;
+      if (e.t <= 0) {
+        if (e.pending === 'dash') {
+          e.state = 'dash';
+          e.t = a.dashLen / a.dashSpeed;
+          e.hitDone = false;
+        } else {
+          if (e.pending === 'nova') {
+            const base = Math.atan2(e.ay, e.ax);
+            const n = a.volleyShots + (e.rage ? 2 : 0);
+            for (let i = 0; i < n; i++) {
+              const ang = base + (i / (n - 1) - 0.5) * a.volleySpread;
+              this.enemyShot(e.x + Math.cos(ang) * e.r, e.y + Math.sin(ang) * e.r, ang, a.volleySpeed, a.volleyDmg * e.power);
+            }
+          }
+          e.state = 'move';
+          e.cd = pause;
+        }
+        e.pending = '';
+      }
+      return;
+    }
+    if (e.state === 'dash') {
+      this.moveEnemy(e, e.ax, e.ay, a.dashSpeed, dt);
+      if (!e.hitDone && this.heroInTouch(e, d, a.dashWidth - e.r + 8)) {
+        e.hitDone = true;
+        this.damageHero(a.dashDmg * e.power, 'phys', e.x, e.y);
+        this.hero.kx += e.ax * 320;
+        this.hero.ky += e.ay * 320;
+      }
+      e.t -= dt;
+      if (e.t <= 0) {
+        e.state = 'move';
+        e.cd = pause * 0.7;
+      }
+      return;
+    }
+
+    e.facing = Math.atan2(ny, nx);
+    if (d > this.hero.r + e.r + 20) this.moveEnemy(e, nx, ny, e.speed * slowed, dt);
+    e.cd -= dt;
+    if (e.cd > 0 || this.hero.leap) return;
+
+    const ang = Math.atan2(ny, nx);
+    const roll = this.rng.range(0, 1);
+    e.atkAt = this.time;
+    e.state = 'windup';
+    e.ax = nx;
+    e.ay = ny;
+    if (d < a.spinRadius - 10 && roll < 0.6) {
+      e.pending = 'swing';
+      e.t = a.spinWindup * fast;
+      this.addTele({ shape: 'circle', x: e.x, y: e.y, angle: 0, size: a.spinRadius, half: 0, dur: e.t, dmg: a.spinDmg * e.power, push: 0, owner: e });
+    } else if (d < a.coneRange - 50 && roll < 0.8) {
+      e.pending = 'scream';
+      e.t = a.coneWindup * fast;
+      this.addTele({
+        shape: 'cone', x: e.x, y: e.y, angle: ang,
+        size: a.coneRange, half: a.coneHalf, dur: e.t, dmg: a.coneDmg * e.power, push: a.conePush, owner: e,
+      });
+    } else if (roll < 0.45) {
+      e.pending = 'nova';
+      e.t = a.volleyWindup * fast;
+      this.addTele({ shape: 'line', x: e.x, y: e.y, angle: ang, size: 520, half: 5, dur: e.t, dmg: 0, push: 0, owner: e });
+    } else {
+      e.pending = 'dash';
+      e.t = a.dashWindup * fast;
+      this.addTele({ shape: 'line', x: e.x, y: e.y, angle: ang, size: a.dashLen + e.r, half: a.dashWidth, dur: e.t, dmg: 0, push: 0, owner: e });
+    }
+  }
+
+  /** Двойник: слабый, но бьёт по кругу, как настоящий. */
+  private aiDecoy(e: Enemy, d: number, nx: number, ny: number, slowed: number, dt: number): void {
+    const a = ATK.alpharius;
+    if (e.state === 'windup') {
+      e.t -= dt;
+      if (e.t <= 0) {
+        e.state = 'move';
+        e.cd = a.decoyEvery * this.rng.range(0.85, 1.15);
+      }
+      return;
+    }
+    e.facing = Math.atan2(ny, nx);
+    if (d > this.hero.r + e.r + 20) this.moveEnemy(e, nx, ny, e.speed * slowed, dt);
+    e.cd -= dt;
+    if (e.cd <= 0 && d < a.decoyRadius - 10 && !this.hero.leap) {
+      e.state = 'windup';
+      e.t = a.decoyWindup;
+      e.atkAt = this.time;
+      this.addTele({ shape: 'circle', x: e.x, y: e.y, angle: 0, size: a.decoyRadius, half: 0, dur: a.decoyWindup, dmg: a.decoyDmg * e.power, push: 0, owner: e });
+    }
+  }
+
   private separate(e: Enemy): void {
     let px = 0;
     let py = 0;
@@ -3056,6 +3373,10 @@ export class World {
   private stepZones(dt: number): void {
     for (const z of this.zones) {
       if (this.time >= z.until || z.kind === 'banner') continue;
+      if (z.kind === 'mine') {
+        this.stepMine(z, dt);
+        continue;
+      }
       z.tick -= dt;
       const tick = z.tick <= 0;
       if (tick) z.tick = 0.5;
@@ -3081,6 +3402,32 @@ export class World {
           else this.damageEnemy(e, z.dps * 0.5, 'pure', 'dot');
         }
       }
+    }
+  }
+
+  /** Мина ждёт, пока на неё наступят, и взрывается по области. */
+  private stepMine(z: Zone, dt: number): void {
+    if (z.tick > 0) {
+      z.tick -= dt;
+      return;
+    }
+    let stepped = false;
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      const reach = z.r + e.r;
+      if (dist2(e.x, e.y, z.x, z.y) <= reach * reach) {
+        stepped = true;
+        break;
+      }
+    }
+    if (!stepped) return;
+    z.until = this.time;
+    const blast = z.blast ?? 120;
+    this.fx({ kind: 'boom', x: z.x, y: z.y, r: blast });
+    for (const e of this.enemiesIn(z.x, z.y, blast)) {
+      this.damageEnemy(e, z.dps, 'phys', 'ability');
+      this.burn(e, z.dps * 0.08, 3);
+      if (z.stun) this.stun(e, z.stun);
     }
   }
 

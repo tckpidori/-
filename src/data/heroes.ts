@@ -101,9 +101,6 @@ export function heroClasses(def: HeroDef): HeroClass[] {
 }
 
 const ULT = [6, 12, 18];
-const lockedAbility = (name: string, cooldown: number, type: DamageType | 'none', text: string): AbilityDef => ({
-  name, cooldown, maxLevel: 4, type, icon: 0, text, values: [],
-});
 
 export const HEROES: Record<HeroId, HeroDef> = {
   loken: {
@@ -201,33 +198,49 @@ export const HEROES: Record<HeroId, HeroDef> = {
   },
   abaddon: {
     id: 'abaddon', name: 'Эзекиль Абаддон', title: 'Первый капитан', legion: 'Сыны Хоруса',
-    role: 'Тяжёлый боец. Медленный и неостановимый', difficulty: 'Средний', portrait: 4, locked: true,
+    role: 'Тяжёлый боец. Медленный и неостановимый, водит за собой терминаторов', difficulty: 'Средний', portrait: 4,
     hp: 1100, hpPerLevel: 55, armor: 7, armorPerLevel: 0.4, warpRes: 0.15,
     damage: 70, damagePerLevel: 4, attackInterval: 1.6, attackRange: 125, attackArc: Math.PI / 3,
     attackType: 'phys', attackName: 'Силовой кулак', speed: 275, regen: 2, critChance: 0.05, critMult: 2, radius: 27,
-    innate: { name: 'Неостановимый', text: 'Нельзя оттолкнуть, оглушить или замедлить. Взамен бегает на 10% медленнее.' },
+    innate: { name: 'Неостановимый', text: 'Его нельзя оттолкнуть. Каждый пропущенный удар даёт +1 брони на 4 с, до +8.' },
     abilities: {
-      q: lockedAbility('Удар кулака', 9, 'phys', 'Удар по конусу на 250% атаки, отбрасывает.'),
-      w: lockedAbility('Натиск терминатора', 16, 'phys', 'Разбег на 600 сносит всех на пути. В конце оглушение вокруг.'),
-      e: lockedAbility('Юстаэрин', 25, 'phys', 'Телепортирует трёх терминаторов на 12 с.'),
-      r: lockedAbility('Приговор Первого капитана', 60, 'pure', 'Бросок к цели и удар на 600% атаки.'),
+      q: { name: 'Удар кулака', cooldown: 9, maxLevel: 4, type: 'phys', aim: 'dir', range: 230, cone: 0.8, full: true, icon: 12, sheet: 'icons4',
+        text: 'Удар силовым кулаком по конусу: {v} атаки. Отбрасывает и оглушает на 0,5 с.', values: ['250%', '300%', '350%', '400%'] },
+      w: { name: 'Натиск терминатора', cooldown: 16, maxLevel: 4, type: 'phys', aim: 'dir', range: 600, area: 70, full: true, icon: 10, sheet: 'icons3',
+        text: 'Разбег на 600 сносит всех на пути: {v} атаки. В конце оглушает врагов вокруг на 1,2 с.', values: ['120%', '150%', '180%', '210%'] },
+      e: { name: 'Юстаэрин', cooldown: 25, maxLevel: 4, type: 'phys', icon: 14, sheet: 'passives',
+        text: 'Три терминатора телепортируются и дерутся рядом 12 с. Удар каждого — {v} атаки Абаддона.', values: ['35%', '45%', '55%', '65%'] },
+      r: { name: 'Приговор Первого капитана', cooldown: 60, maxLevel: 3, type: 'pure', aim: 'point', range: 520, area: 150, icon: 9, sheet: 'icons3',
+        text: 'Бросок к цели и удар по области: {v} атаки. По элите и капитанам — в полтора раза сильнее.', values: ['600%', '800%', '1000%'] },
     },
-    ultLevels: ULT, talents: [],
+    ultLevels: ULT,
+    talents: [{ level: 10, options: [
+      { id: 'abaddon_fist', name: 'Тяжёлая рука', text: 'Удар кулака перезаряжается на 3 с быстрее.' },
+      { id: 'abaddon_guard', name: 'Полная свита', text: 'Юстаэрин приводит четырёх терминаторов, а не трёх.' },
+    ] }],
   },
   regulus: {
     id: 'regulus', name: 'Адепт Регул', title: 'Посланник Марса', legion: 'Механикум',
-    role: 'Строитель. Турели, мины и боевой автомат', difficulty: 'Сложный', portrait: 5, locked: true,
+    role: 'Строитель. Турели, мины и боевой автомат. Сам бьёт слабо', difficulty: 'Сложный', portrait: 5,
     hp: 700, hpPerLevel: 36, armor: 4, armorPerLevel: 0.3, warpRes: 0.15,
     damage: 44, damagePerLevel: 2.6, attackInterval: 1.0, attackRange: 550, attackArc: 0,
     attackType: 'phys', shotSpeed: 1000, shotCount: 2, attackName: 'Радиевый карабин, залп по двум врагам', speed: 290, regen: 2, critChance: 0.05, critMult: 2, radius: 23,
-    innate: { name: 'Ноосфера', text: 'Каждая постройка даёт +4% урона, до +40%.' },
+    innate: { name: 'Ноосфера', text: 'Каждая постройка на поле (турель, мина, автомат) даёт +4% урона, до +40%.' },
     abilities: {
-      q: lockedAbility('Турель «Тарантул»', 10, 'phys', 'Ставит турель на 15 с, до 3 сразу.'),
-      w: lockedAbility('Мелта-мины', 12, 'phys', 'Бросает 3 мины: 250% атаки по области, поджог.'),
-      e: lockedAbility('Импульс ноосферы', 18, 'none', 'Оглушает машины врага, чинит и ускоряет постройки.'),
-      r: lockedAbility('Кастелакс', 90, 'phys', 'Боевой автомат на 30 с: огнемёт и силовой кулак.'),
+      q: { name: 'Турель «Тарантул»', cooldown: 10, maxLevel: 4, type: 'phys', aim: 'point', range: 300, area: 40, icon: 15, sheet: 'passives',
+        text: 'Ставит турель на 15 с, до 3 сразу. Выстрел турели — {v} атаки Регула.', values: ['45%', '55%', '65%', '75%'] },
+      w: { name: 'Мелта-мины', cooldown: 12, maxLevel: 4, type: 'phys', aim: 'point', range: 450, area: 150, icon: 9, sheet: 'icons4',
+        text: 'Бросает 3 мины. Враг наступил — взрыв: {v} атаки по области и поджог на 3 с.', values: ['250%', '300%', '350%', '400%'] },
+      e: { name: 'Импульс ноосферы', cooldown: 18, maxLevel: 4, type: 'none', icon: 12, sheet: 'items',
+        text: 'Оглушает врагов в радиусе 380. Постройки живут на 4 с дольше и 5 с стреляют быстрее. {v}.', values: ['1 с, +40%', '1,2 с, +50%', '1,4 с, +60%', '1,6 с, +70%'] },
+      r: { name: 'Кастелакс', cooldown: 90, maxLevel: 3, type: 'phys', icon: 0, sheet: 'passives',
+        text: 'Боевой автомат на 30 с: бьёт кулаком по области и поджигает. Удар — {v} атаки Регула.', values: ['150%', '200%', '250%'] },
     },
-    ultLevels: ULT, talents: [],
+    ultLevels: ULT,
+    talents: [{ level: 10, options: [
+      { id: 'regulus_turret', name: 'Четвёртый лафет', text: 'Можно держать сразу 4 турели.' },
+      { id: 'regulus_mines', name: 'Плотное минирование', text: 'Мелта-мины бросают 5 мин, а не 3.' },
+    ] }],
   },
 };
 
