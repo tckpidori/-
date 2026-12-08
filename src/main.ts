@@ -184,8 +184,9 @@ function bestTime(): number {
 }
 
 function wireWorld(w: World): void {
-  w.events.on('round', ({ def }) => {
-    hud.banner(def.name, def.hint, 2600, def.captain ? 'danger' : 'normal');
+  w.events.on('round', ({ index, def }) => {
+    const still = index === 0 && w.hero.def.shotSpeed ? '. Стой на месте, чтобы стрелять' : '';
+    hud.banner(def.name, def.hint + still, 2600, def.captain ? 'danger' : 'normal');
   });
   w.events.on('roundEnd', ({ index, reward }) => {
     if (roundDef(index).captain) hud.banner('Капитан повержен', `+${reward} реквизиций. Дальше — штурмы`, 2400, 'gold');

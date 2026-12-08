@@ -121,7 +121,7 @@ export class Hud {
       this.abil[slot] = {
         root,
         btn: root.querySelector<HTMLElement>('.ab-btn')!,
-        plus: root.querySelector<HTMLElement>('.ab-plus')!,
+        plus: this.root.querySelector<HTMLElement>(`.ab-plus[data-plus="${slot}"]`)!,
         cdNum: root.querySelector<HTMLElement>('.ab-cdnum')!,
         pips: root.querySelector<HTMLElement>('.ab-pips')!,
         lock: root.querySelector<HTMLElement>('.ab-lock')!,
@@ -138,7 +138,6 @@ export class Hud {
   private template(): string {
     const ab = (slot: AbilitySlot): string => `
       <div class="ab ab-${slot}" data-slot="${slot}">
-        <button class="ab-plus" data-plus="${slot}" aria-label="Улучшить">+</button>
         <div class="ab-btn" data-cast="${slot}">
           <div class="ab-icon"></div>
           <div class="ab-cd"></div>
@@ -146,9 +145,11 @@ export class Hud {
           <span class="ab-lock"></span>
           <span class="ab-key">${KEYS[slot]}</span>
         </div>
-        <i class="ab-type"></i>
         <div class="ab-pips"></div>
       </div>`;
+    // Ряд улучшений стоит отдельно от кнопок: по «+» не промахнёшься в саму способность.
+    const plus = (slot: AbilitySlot): string =>
+      `<button class="ab-plus" data-plus="${slot}" aria-label="Улучшить"><i class="ic"></i><b>+</b></button>`;
     return `
       <div class="fx-vignette"></div>
       <div class="fx-rage" id="fxRage"></div>
@@ -183,6 +184,10 @@ export class Hud {
       </div>
 
       <div class="abilities">${ABILITY_SLOTS.map(ab).join('')}</div>
+      <div class="lvlup" id="lvlup">
+        <div class="lvlup-note" id="lvlupNote"></div>
+        <div class="lvlup-row">${ABILITY_SLOTS.map(plus).join('')}</div>
+      </div>
 
       <div class="banner" id="banner"><div class="banner-title" id="bannerTitle"></div><div class="banner-sub" id="bannerSub"></div></div>
       <div class="toast" id="toast"></div>
@@ -268,6 +273,9 @@ export class Hud {
       this.move.mx = 0;
       this.move.my = 0;
       stick.classList.remove('on');
+      // Отпустил — стик возвращается в угол: видно, куда класть палец.
+      stick.style.left = '';
+      stick.style.top = '';
       place(0, 0);
     };
 
@@ -325,6 +333,11 @@ export class Hud {
         a.btn.classList.add('down');
         const def = this.world?.hero.def.abilities[slot];
         const learned = (this.world?.hero.abilities[slot].level ?? 0) > 0;
+        // Неизученную способность можно выучить нажатием прямо по ней.
+        if (!learned && this.world?.canLevel(slot)) {
+          this.actions.level(slot);
+          return;
+        }
         if (!def?.aim || !learned) {
           this.actions.cast(slot);
           return;
@@ -525,6 +538,7 @@ export class Hud {
       a.state = state;
       a.root.classList.toggle('locked', st.level === 0);
       a.root.classList.toggle('can-level', can);
+      a.plus.classList.toggle('on', can);
       a.root.classList.toggle('cooling', st.cd > 0);
       a.root.classList.toggle('active', active);
       a.btn.style.setProperty('--cd', String(cdFrac));
@@ -540,10 +554,17 @@ export class Hud {
       }
     }
 
+    // Ряд «+» виден, только пока есть что улучшать.
+    const canAny = h.points > 0 && ABILITY_SLOTS.some((slot) => world.canLevel(slot));
+    this.set('lvlup', canAny ? String(h.points) : '', (v) => {
+      el('lvlup').classList.toggle('on', v !== '');
+      el('lvlupNote').textContent = v === '' ? '' : Number(v) > 1 ? `Улучши умение · ${v}` : 'Улучши умение';
+    });
+
     // Подсказка новичку: вложить первое очко.
     if (!this.hintShown && h.points > 0 && h.level === 1 && world.time > 0.2) {
       this.hintShown = true;
-      this.showHint('Нажми «+» над способностью, чтобы изучить её');
+      this.showHint('Нажми «+», чтобы изучить умение');
     }
     if (this.hintShown && (h.points === 0 || h.level > 1)) this.dismissHint();
 
@@ -608,7 +629,8 @@ export class Hud {
       const adef = def.abilities[slot];
       a.state = '';
       a.root.querySelector<HTMLElement>('.ab-icon')!.style.cssText = sheetIcon(adef.sheet ?? 'abil', adef.icon);
-      a.root.querySelector<HTMLElement>('.ab-type')!.className = `ab-type dt-${adef.type}`;
+      a.root.dataset.type = adef.type;
+      a.plus.querySelector<HTMLElement>('.ic')!.style.cssText = sheetIcon(adef.sheet ?? 'abil', adef.icon);
       a.root.classList.remove('ready-flash');
     }
     this.hintShown = false;
@@ -668,7 +690,7 @@ export class Hud {
       <div class="hi-innate"><b>${d.innate.name}.</b> ${d.innate.text}</div>
       <div class="hi-abils">${abilities}</div>
       <div class="hi-foot">
-        <div class="hi-how">Левый палец — бег. Стой на месте, чтобы бить. Справа — способности.</div>
+        <div class="hi-how">Левый палец — бег. ${d.shotSpeed ? 'Стой на месте, чтобы стрелять. ' : ''}Справа — способности.</div>
         <button class="big-btn" data-go="1"${d.locked ? ' disabled' : ''}>${d.locked ? 'Скоро' : 'Выбрать'}</button>
       </div>`;
   }

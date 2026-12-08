@@ -23,6 +23,8 @@ export interface UnitArt {
   /** Кончик оружия (самая дальняя точка впереди) — в пикселях картинки от центра тела. */
   tx?: number;
   ty?: number;
+  /** У оружия отдельным слоем: точка опоры — хват, tx/ty — кончик от хвата, bx — где начинается лезвие. */
+  bx?: number;
 }
 
 export const BODY: number = unitsJson.body;

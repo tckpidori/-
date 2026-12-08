@@ -112,7 +112,10 @@ describe('симуляция боя', () => {
     expect(w.phase).toBe('camp');
     expect(w.hero.gold).toBeGreaterThanOrEqual(150);
     const gold = w.hero.gold;
-    expect(w.buyItem(0)).toBe(true);
+    // Берём то, на что хватает золота: порядок товаров случайный.
+    const pick = w.camp!.arsenal.findIndex((id) => id !== null && w.itemPrice(id) <= gold);
+    expect(pick).toBeGreaterThanOrEqual(0);
+    expect(w.buyItem(pick)).toBe(true);
     expect(w.hero.items.length).toBe(1);
     expect(w.hero.gold).toBeLessThan(gold);
     expect(w.sellItem(0)).toBe(true);
@@ -331,5 +334,40 @@ describe('по мотивам «Балагана безумия»', () => {
         expect(kinds.has('castellax')).toBe(true);
       }
     }
+  });
+});
+
+describe('атака на ходу', () => {
+  const run = (hero: 'kharn' | 'ahriman', mx: number): number => {
+    const w = new World(5, hero);
+    w.choosePassive(w.passiveOffer[0]);
+    w.hero.passives.length = 0;
+    w.recalc();
+    let attacks = 0;
+    w.events.on('heroAttack', () => attacks++);
+    for (let i = 0; i < 180; i++) {
+      // Враг всё время рядом и впереди: герой бежит, цель держится в досягаемости.
+      if (w.enemies.filter((e) => !e.dead).length === 0) {
+        const e = w.spawnEnemy('terminator', w.hero.x + 60, w.hero.y);
+        e.hp = e.maxHp = 1e6;
+      }
+      for (const e of w.enemies) {
+        e.x = w.hero.x + 60;
+        e.y = w.hero.y;
+      }
+      w.hero.hp = w.hero.maxHp;
+      w.step(DT, { mx, my: 0 });
+    }
+    return attacks;
+  };
+
+  it('боец ближнего боя бьёт и на бегу, и стоя', () => {
+    expect(run('kharn', 1)).toBeGreaterThan(1);
+    expect(run('kharn', 0)).toBeGreaterThan(1);
+  });
+
+  it('стрелок на бегу не стреляет, стоя — стреляет', () => {
+    expect(run('ahriman', 1)).toBe(0);
+    expect(run('ahriman', 0)).toBeGreaterThan(1);
   });
 });

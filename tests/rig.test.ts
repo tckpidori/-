@@ -100,12 +100,16 @@ describe('анимация: удар по фазам', () => {
     const rig = new Rig(rigOf('kharn'), 0, 0, 0, 1);
     hold(rig, 0.1);
     rig.windup(0.2, 0);
-    hold(rig, 0.2);
+    hold(rig, 0.13);
     const back = rig.out.rot;
-    expect(Math.abs(back)).toBeGreaterThan(0.6);
+    expect(Math.abs(back)).toBeGreaterThan(0.35);
     expect(rig.out.strike).toBe(false);
     // Замах: тело отклоняется назад от цели.
     expect(rig.out.x).toBeLessThan(0);
+
+    // К мигу удара корпус уже развернулся к цели.
+    hold(rig, 0.07);
+    expect(Math.abs(rig.out.rot)).toBeLessThan(0.15);
 
     rig.strike(0);
     hold(rig, 0.1);
@@ -177,6 +181,106 @@ describe('анимация: удар по фазам', () => {
     const o = rig.update(DT, 0, 0, 0, 30, { dash: true });
     expect(Math.abs(o.x)).toBeLessThan(1);
     expect(o.strike).toBe(true);
+  });
+});
+
+describe('анимация: оружие в руках', () => {
+  it('в замахе оружие отведено, а в миг удара смотрит на цель', () => {
+    for (const name of ['kharn', 'loken', 'abaddon', 'eidolon', 'lucius']) {
+      const rig = new Rig(rigOf(name), 0, 0, 0, 1);
+      hold(rig, 0.1);
+      rig.windup(0.3, 0, 'sweep');
+      hold(rig, 0.22);
+      const i = rig.out.arms.findIndex((a, k) => Math.abs(a.rot) > 0.8 && k >= 0);
+      expect(i, name).toBeGreaterThanOrEqual(0);
+      hold(rig, 0.08);
+      expect(Math.abs(rig.out.arms[i].rot), name).toBeLessThan(0.3);
+      // Оружие впереди тела, а не сбоку.
+      expect(rig.out.arms[i].x, name).toBeGreaterThan(rig.out.x);
+    }
+  });
+
+  it('взмах проносит оружие через цель: до удара с одной стороны, после — с другой', () => {
+    const rig = new Rig(rigOf('kharn'), 0, 0, 0, 1);
+    rig.windup(0.3, 0);
+    hold(rig, 0.2);
+    const before = rig.out.arms[0].rot;
+    hold(rig, 0.1);
+    rig.strike(0);
+    hold(rig, 0.1);
+    const after = rig.out.arms[0].rot;
+    expect(Math.abs(before)).toBeGreaterThan(1);
+    expect(Math.abs(after)).toBeGreaterThan(0.8);
+    expect(Math.sign(after)).toBe(-Math.sign(before));
+    hold(rig, 1);
+    // Вернулся в стойку.
+    const rest = rigOf('kharn').arms![0];
+    expect(rig.out.arms[0].rot).toBeCloseTo(rest.a + rest.b, 0);
+  });
+
+  it('два оружия бьют по очереди', () => {
+    const rig = new Rig(rigOf('berserker'), 0, 0, 0, 1);
+    const used: number[] = [];
+    for (let n = 0; n < 4; n++) {
+      rig.strike(0, 'sweep');
+      rig.update(DT, 0, 0, 0, 30);
+      used.push(rig.out.arms.findIndex((a) => a.live));
+      hold(rig, 0.6);
+    }
+    expect(used[0]).toBeGreaterThanOrEqual(0);
+    expect(used[1]).toBe(1 - used[0]);
+    expect(used[2]).toBe(used[0]);
+    expect(used[3]).toBe(used[1]);
+  });
+
+  it('топор разворачивается лезвием по ходу взмаха', () => {
+    const rig = new Rig(rigOf('kharn'), 0, 0, 0, 1);
+    const flips: number[] = [];
+    for (let n = 0; n < 3; n++) {
+      rig.windup(0.15, 0);
+      hold(rig, 0.15);
+      flips.push(rig.out.arms[0].flip);
+      rig.strike(0);
+      hold(rig, 0.6);
+    }
+    expect(flips[0]).toBe(-flips[1]);
+    expect(flips[1]).toBe(-flips[2]);
+  });
+
+  it('ствол не машет: и при выстреле, и при долгой подготовке смотрит вперёд', () => {
+    for (const name of ['bolter', 'kakophoni', 'regulus']) {
+      const rig = new Rig(rigOf(name), 0, 0, 0, 1);
+      hold(rig, 0.1);
+      const rest = rig.out.arms[0].x;
+      rig.windup(0.5, 0, 'cast');
+      for (let t = 0; t < 0.5; t += DT) {
+        rig.update(DT, 0, 0, 0, 30);
+        expect(Math.abs(rig.out.arms[0].rot), name).toBeLessThan(0.12);
+      }
+      rig.strike(0, 'shoot');
+      rig.update(DT, 0, 0, 0, 30);
+      rig.update(DT, 0, 0, 0, 30);
+      expect(Math.abs(rig.out.arms[0].rot), name).toBeLessThan(0.15);
+      // Отдача: ствол ушёл назад.
+      expect(rig.out.arms[0].x, name).toBeLessThan(rest - 3);
+    }
+  });
+
+  it('двуручное оружие не улетает от груди даже в уколе и рывке', () => {
+    const rig = new Rig(rigOf('eidolon'), 0, 0, 0, 1);
+    rig.strike(0, 'thrust');
+    let far = 0;
+    for (let t = 0; t < 0.4; t += DT) {
+      const o = rig.update(DT, 0, 0, 0, 30, { dash: true });
+      far = Math.max(far, Math.hypot(o.arms[0].x - o.x, o.arms[0].y - o.y));
+    }
+    expect(far).toBeLessThan(30 * 1.3);
+  });
+
+  it('у кого оружие нарисовано прямо на теле, отдельных рук нет', () => {
+    expect(new Rig(rigOf('wolf'), 0, 0, 0, 1).out.arms.length).toBe(0);
+    expect(new Rig(rigOf('kharn'), 0, 0, 0, 1).out.arms.length).toBe(1);
+    expect(new Rig(rigOf('abaddon'), 0, 0, 0, 1).out.arms.length).toBe(2);
   });
 });
 

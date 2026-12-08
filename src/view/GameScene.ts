@@ -5,8 +5,8 @@ import { ARENA, PILLARS } from '../data/rounds';
 import type { AudioKit } from '../platform/audio';
 import { haptic } from '../platform/telegram';
 import type { Aim, Ally, Enemy, Fx, HeroShot, MoveInput, Orb, Shot, Telegraph, World } from '../sim/World';
-import { BODY, UNITS } from './art';
-import { Rig, rigOf, type AttackMode, type RigOut } from './rig';
+import { BODY, UNITS, type UnitArt } from './art';
+import { Rig, rigOf, type ArmOut, type AttackMode, type RigOut } from './rig';
 import { SS, buildTextures } from './textures';
 
 /** Высота видимой области в игровых единицах. Ширина зависит от экрана. */
@@ -44,6 +44,8 @@ interface UnitView {
   rig: Rig;
   /** Ступни под корпусом. Нет — юнит парит или стоит. */
   feet: Feet | null;
+  /** Оружие отдельным слоем — по картинке на руку. Нет — оружие нарисовано на теле. */
+  arms: Arms | null;
   /** Что было в прошлом кадре — чтобы поймать начало замаха, удар и выстрел. */
   wasWindup: boolean;
   atkSeen: number;
@@ -51,6 +53,16 @@ interface UnitView {
 }
 
 type Feet = [Phaser.GameObjects.Image, Phaser.GameObjects.Image];
+
+/** Картинка оружия с кистью. Точка опоры — хват. */
+interface ArmView {
+  img: Phaser.GameObjects.Image;
+  key: string;
+  art: UnitArt;
+  /** Размер относительно тела. */
+  k: number;
+}
+type Arms = ArmView[];
 
 /** След клинка: лента между кончиком и серединой оружия, тает за доли секунды. */
 interface Trail {
@@ -61,8 +73,10 @@ interface Trail {
   ly: number;
   lrot: number;
   live: boolean;
+  /** Какая рука вела след в прошлом кадре. */
+  arm?: number;
 }
-const TRAIL_LIFE = 0.14;
+const TRAIL_LIFE = 0.16;
 
 /** Картинка зоны на земле (огонь, лужа, разлом, знамя). */
 interface ZoneView {
@@ -105,7 +119,10 @@ const ALLY_ART: Record<string, { art: string; tint?: number }> = {
   castellax: { art: 'terminator', tint: 0xff9a5a },
 };
 
-const D = { ground: 0, decal: 1, zone: 2, tele: 3, orb: 4, shadow: 5, feet: 6, unit: 10, hero: 11, top: 13, shot: 14, fx: 15, bars: 16, text: 17 } as const;
+const D = { ground: 0, decal: 1, zone: 2, tele: 3, orb: 4, shadow: 5, feet: 6, unit: 10, heroArm: 10.5, hero: 11, arm: 11.5, top: 13, shot: 14, fx: 15, bars: 16, text: 17 } as const;
+
+/** Оттенок врага по состоянию: 1 удар, 2 страх, 3 замедление, 4 замах, 5 оглушение, 6 огонь, 7 уязвимость, 8 стойка, 9 ярость. */
+const STATE_TINT = [0, 0x9a8a80, 0xfff08a, 0x9ac0ff, 0xffb0a0, 0x8f96b8, 0xffa860, 0xd0a0ff, 0xfff6d0, 0xff9a9a];
 
 /** Перемножает два цвета: сапоги берут оттенок юнита. */
 function mulColor(a: number, b: number): number {
@@ -144,6 +161,7 @@ export class GameScene extends Phaser.Scene {
   private textPool: Phaser.GameObjects.Text[] = [];
   private shapes: Shape[] = [];
   private numbersThisFrame = 0;
+  private sparksThisFrame = 0;
 
   private zoneGfx!: Phaser.GameObjects.Graphics;
   private teleGfx!: Phaser.GameObjects.Graphics;
@@ -163,6 +181,7 @@ export class GameScene extends Phaser.Scene {
   private heroFrame = '';
   private heroRig!: Rig;
   private heroFeet!: Feet;
+  private heroArms: Arms | null = null;
   private heroTrail: Trail = { pts: [], color: 0xffffff, lx: 0, ly: 0, lrot: 0, live: false };
   private trails = new Map<number, Trail>();
   private trailGfx!: Phaser.GameObjects.Graphics;
@@ -336,6 +355,8 @@ export class GameScene extends Phaser.Scene {
     this.camY = h.y;
     this.heroRig = new Rig(rigOf(h.def.id), h.x, h.y, h.facing, 1);
     for (const f of this.heroFeet) f.setTint(this.heroRig.p.footTint).setVisible(this.heroRig.p.feet);
+    this.releaseArms(this.heroArms);
+    this.heroArms = this.makeArms(this.heroRig, D.heroArm);
     this.heroTrail.pts.length = 0;
     this.heroTrail.live = false;
     this.heroTrail.color = this.heroRig.p.trail;
@@ -371,6 +392,20 @@ export class GameScene extends Phaser.Scene {
         v.shadow.setVisible(false);
         this.trails.delete(enemy.id);
         if (v.feet) this.tweens.add({ targets: v.feet, alpha: 0, duration: 220 });
+        // Оружие вылетает из рук и гаснет.
+        for (const a of v.arms ?? []) {
+          const fly = Math.atan2(enemy.y - h.y, enemy.x - h.x) + (Math.random() - 0.5) * 1.6;
+          a.img.setTint(0x8a6a60).setTintMode(Phaser.TintModes.MULTIPLY);
+          this.tweens.add({
+            targets: a.img,
+            x: a.img.x + Math.cos(fly) * 34,
+            y: a.img.y + Math.sin(fly) * 34,
+            rotation: a.img.rotation + (Math.random() < 0.5 ? -2.4 : 2.4),
+            alpha: 0,
+            duration: 420,
+            ease: 'Cubic.easeOut',
+          });
+        }
         // Смерть в три приёма: вспышка и рывок назад от удара → тело крутит и валит на землю → удар о землю, пыль, темнеет и тает.
         const body = v.body;
         const s0 = body.scale;
@@ -427,7 +462,14 @@ export class GameScene extends Phaser.Scene {
           audio.play(crit ? 'crit' : 'hit');
           // Враг отшатывается от удара — тем сильнее, чем больнее.
           const v = this.enemyViews.get(enemy.id);
-          if (v) v.rig.hurt(Math.atan2(enemy.y - h.y, enemy.x - h.x), crit ? 1.6 : clamp(0.6 + amount / Math.max(1, enemy.maxHp), 0.6, 1.4));
+          const away = Math.atan2(enemy.y - h.y, enemy.x - h.x);
+          if (v) v.rig.hurt(away, crit ? 1.6 : clamp(0.6 + amount / Math.max(1, enemy.maxHp), 0.6, 1.4));
+          if (src === 'attack' && this.sparksThisFrame < 4) {
+            // Росчерк в месте попадания — по ходу клинка у рубящих, вдоль выстрела у стрелков.
+            this.sparksThisFrame++;
+            const cut = h.def.shotSpeed ? away : away + this.heroRig.swingSide * 1.35;
+            this.hitSpark(enemy.x - Math.cos(away) * enemy.r * 0.5, enemy.y - Math.sin(away) * enemy.r * 0.5, cut, crit ? 1.5 : 1, crit ? 0xffd23a : TYPE_TINT[type]);
+          }
         }
         if (this.numbersThisFrame >= (tick ? 4 : 9)) return;
         this.numbersThisFrame++;
@@ -448,13 +490,21 @@ export class GameScene extends Phaser.Scene {
         const rig = this.heroRig;
         rig.strike(angle);
         if (ranged) {
-          // Вспышка — на конце ствола или посоха, где он на картинке выстрела.
-          const u = UNITS[`${h.def.id}_atk`] ?? UNITS[h.def.id];
+          // Вспышка — на конце ствола или посоха.
           const k = (h.r * HERO_VIS) / BODY;
-          const ux = (u.tx ?? BODY * 2.6) * k;
-          const uy = (u.ty ?? 0) * k;
-          const tx = h.x + Math.cos(angle) * ux - Math.sin(angle) * uy;
-          const ty = h.y + Math.sin(angle) * ux + Math.cos(angle) * uy;
+          let tx: number;
+          let ty: number;
+          if (this.heroArms?.[0]) {
+            const tip = this.armPoint(this.heroArms[0], rig.out.arms[0], k, 1);
+            tx = tip.x;
+            ty = tip.y;
+          } else {
+            const u = UNITS[`${h.def.id}_atk`] ?? UNITS[h.def.id];
+            const ux = (u.tx ?? BODY * 2.6) * k;
+            const uy = (u.ty ?? 0) * k;
+            tx = h.x + Math.cos(angle) * ux - Math.sin(angle) * uy;
+            ty = h.y + Math.sin(angle) * ux + Math.cos(angle) * uy;
+          }
           this.sparks.explode(4, tx, ty);
           this.muzzle(tx, ty, angle, h.def.attackType === 'warp' ? 1.5 : 1.2, TYPE_TINT[h.def.attackType]);
           audio.play('psi');
@@ -472,11 +522,16 @@ export class GameScene extends Phaser.Scene {
           this.slashFx(h.x, h.y, angle, reach, tint, 190, rig.swingSide * 1.1);
         }
         if (hits > 0) {
+          // Попал: мир на миг замирает и вздрагивает — удар «весит».
           if (crit) {
-            this.cameras.main.shake(110, 0.005);
-            this.stop(0.04);
+            this.cameras.main.shake(130, 0.006);
+            this.stop(0.05);
             haptic('medium');
-          } else haptic('light');
+          } else {
+            this.cameras.main.shake(70, 0.0026);
+            this.stop(0.025);
+            haptic('light');
+          }
         }
       }),
     );
@@ -622,18 +677,17 @@ export class GameScene extends Phaser.Scene {
 
   private addEnemy(e: Enemy): void {
     if (this.enemyViews.has(e.id)) return;
-    // Люций худой, круг тела на картинке мал — рисуем его крупнее, чтобы не терялся рядом с героем.
     const art = this.enemyArt(e);
-    const { body, key } = this.unit(art, e.def.boss ? D.unit + 1 : D.unit, e.r, e.kind === 'lucius' ? UNIT_VIS * 1.3 : UNIT_VIS);
+    const { body, key } = this.unit(art, e.def.boss ? D.unit + 1 : D.unit, e.r, UNIT_VIS);
     // Вместо тени — красный ободок: врага видно на тёмном камне и в толпе.
     const shadow = this.take('heroRing', D.shadow).setScale((e.r * 1.5) / 40 / SS).setTint(e.def.elite ? 0xff7ad9 : 0xff4a3a).setAlpha(0.6);
     body.setPosition(e.x, e.y).setRotation(e.facing).setAlpha(0);
     shadow.setPosition(e.x, e.y);
     this.dust.explode(e.def.boss ? 18 : 4, e.x, e.y);
-    const vis = e.kind === 'lucius' ? UNIT_VIS * 1.3 : UNIT_VIS;
     const rig = new Rig(rigOf(art), e.x, e.y, e.facing, e.id);
-    const feet = this.makeFeet(rig, e.r * vis, e.def.tint);
-    this.enemyViews.set(e.id, { e, body, shadow, key, frame: art, tinted: -1, ring: true, rig, feet, wasWindup: false, atkSeen: e.atkAt, shots: e.shotsLeft });
+    const feet = this.makeFeet(rig, e.r * UNIT_VIS, e.def.tint);
+    const arms = this.makeArms(rig, D.arm);
+    this.enemyViews.set(e.id, { e, body, shadow, key, frame: art, tinted: -1, ring: true, rig, feet, arms, wasWindup: false, atkSeen: e.atkAt, shots: e.shotsLeft });
   }
 
   /** Пара сапог под корпус. Красятся в цвет доспеха юнита. */
@@ -653,6 +707,64 @@ export class GameScene extends Phaser.Scene {
       const f = o.feet[i];
       feet[i].setPosition(f.x, f.y).setRotation(f.rot).setScale(base * f.scale).setAlpha(alpha);
     }
+  }
+
+  /** Картинки оружия для рук юнита. Лежат под телом: руки выходят из-под наплечников. */
+  private makeArms(rig: Rig, depth: number): Arms | null {
+    const list = rig.p.arms;
+    if (!list) return null;
+    const arms: Arms = [];
+    for (const arm of list) {
+      const art = UNITS[arm.art];
+      const key = `u_${arm.art}`;
+      if (!art || !this.textures.exists(key)) return this.releaseArms(arms);
+      arms.push({ img: this.take(key, depth).setOrigin(art.ox, art.oy).setAlpha(0), key, art, k: arm.scale ?? 1 });
+    }
+    return arms;
+  }
+
+  private releaseArms(arms: Arms | null): null {
+    for (const a of arms ?? []) this.release(a.key, a.img);
+    return null;
+  }
+
+  /** Ставит оружие туда, куда его привёл риг. base — масштаб тела, lift — подъём в прыжке. */
+  private placeArms(arms: Arms, o: RigOut, base: number, alpha: number, lift = 0): void {
+    for (let i = 0; i < arms.length; i++) {
+      const a = arms[i];
+      const p = o.arms[i];
+      const s = base * a.k;
+      a.img.setPosition(p.x, p.y - lift).setRotation(p.rot).setScale(s * p.len, s * p.flip).setAlpha(alpha);
+    }
+  }
+
+  private paintArms(arms: Arms | null, color: number | null, mode: number = Phaser.TintModes.MULTIPLY): void {
+    for (const a of arms ?? []) {
+      if (color === null) a.img.clearTint();
+      else a.img.setTint(color);
+      a.img.setTintMode(mode);
+    }
+  }
+
+  /** Точка на оружии: t = 1 — кончик, t = 0 — начало лезвия. */
+  private armPoint(a: ArmView, p: ArmOut, base: number, t: number): { x: number; y: number } {
+    const s = base * a.k;
+    const bx = a.art.bx ?? 0;
+    const tx = a.art.tx ?? BODY * 2;
+    const lx = (bx + (tx - bx) * t) * s * p.len;
+    const ly = (a.art.ty ?? 0) * t * s * p.flip;
+    const c = Math.cos(p.rot);
+    const sn = Math.sin(p.rot);
+    return { x: p.x + lx * c - ly * sn, y: p.y + lx * sn + ly * c };
+  }
+
+  /** Короткий яркий росчерк в месте попадания. */
+  private hitSpark(x: number, y: number, angle: number, scale: number, tint: number): void {
+    const img = this.take('flash', D.fx).setBlendMode(Phaser.BlendModes.ADD).setTint(tint);
+    const s = (scale * 1.25) / SS;
+    img.setOrigin(0.5, 0.5).setPosition(x, y).setRotation(angle).setScale(s * 0.6, s);
+    this.tweens.add({ targets: img, alpha: 0, scaleX: s * 1.9, scaleY: s * 0.45, duration: 120, ease: 'Quad.easeOut', onComplete: () => this.release('flash', img) });
+    this.sparks.explode(scale > 1 ? 7 : 3, x, y);
   }
 
   /** Как замахивается враг: по тому, что он задумал. Нет ответа — как записано в его повадках. */
@@ -729,6 +841,36 @@ export class GameScene extends Phaser.Scene {
     tr.lrot = rot;
   }
 
+  /** След за лезвием оружия отдельным слоем: лента от начала лезвия до кончика, дуга досчитывается между кадрами. */
+  private feedArmTrail(tr: Trail, idx: number, a: ArmView | undefined, p: ArmOut | undefined, base: number): void {
+    const on = idx >= 0 && !!a && !!p && tr.color !== 0;
+    if (on && a && p) {
+      const s = base * a.k;
+      const bx = (a.art.bx ?? 0) * s;
+      const tx = (a.art.tx ?? BODY * 2) * s * p.len;
+      const ty = (a.art.ty ?? 0) * s * p.flip;
+      const cont = tr.live && tr.arm === idx;
+      let d = p.rot - tr.lrot;
+      if (!cont) d = 0;
+      const n = cont ? clamp(Math.ceil(Math.abs(d) / 0.12), 1, 20) : 1;
+      for (let i = 1; i <= n; i++) {
+        const k = i / n;
+        const rot = cont ? tr.lrot + d * k : p.rot;
+        const x = cont ? tr.lx + (p.x - tr.lx) * k : p.x;
+        const y = cont ? tr.ly + (p.y - tr.ly) * k : p.y;
+        const c = Math.cos(rot);
+        const sn = Math.sin(rot);
+        tr.pts.push({ x0: x + bx * c, y0: y + bx * sn, x1: x + tx * c - ty * sn, y1: y + tx * sn + ty * c, t: 0 });
+      }
+      if (tr.pts.length > 80) tr.pts.splice(0, tr.pts.length - 80);
+      tr.lx = p.x;
+      tr.ly = p.y;
+      tr.lrot = p.rot;
+    }
+    tr.live = on;
+    tr.arm = idx;
+  }
+
   private drawTrail(g: Phaser.GameObjects.Graphics, tr: Trail, dt: number): void {
     const pts = tr.pts;
     let dead = 0;
@@ -742,10 +884,18 @@ export class GameScene extends Phaser.Scene {
       const b = pts[i];
       const k = 1 - b.t / TRAIL_LIFE;
       // Яркая кромка у кончика и бледное полотно клинка за ней.
-      g.fillStyle(tr.color, 0.34 * k);
-      g.fillTriangle(a.x0, a.y0, a.x1, a.y1, b.x1, b.y1);
-      g.fillTriangle(a.x0, a.y0, b.x1, b.y1, b.x0, b.y0);
-      g.lineStyle(2.5, 0xffffff, 0.75 * k);
+      // Полотно клинка бледное у рукояти и плотное у кончика, по кромке — яркая линия.
+      const amx = (a.x0 + a.x1) * 0.5;
+      const amy = (a.y0 + a.y1) * 0.5;
+      const bmx = (b.x0 + b.x1) * 0.5;
+      const bmy = (b.y0 + b.y1) * 0.5;
+      g.fillStyle(tr.color, 0.14 * k * k);
+      g.fillTriangle(a.x0, a.y0, amx, amy, bmx, bmy);
+      g.fillTriangle(a.x0, a.y0, bmx, bmy, b.x0, b.y0);
+      g.fillStyle(tr.color, 0.42 * k * k);
+      g.fillTriangle(amx, amy, a.x1, a.y1, b.x1, b.y1);
+      g.fillTriangle(amx, amy, b.x1, b.y1, bmx, bmy);
+      g.lineStyle(3, 0xffffff, 0.8 * k);
       g.lineBetween(a.x1, a.y1, b.x1, b.y1);
     }
   }
@@ -768,7 +918,9 @@ export class GameScene extends Phaser.Scene {
     const art = alt?.art ?? a.kind;
     const rig = new Rig(rigOf(art), a.x, a.y, a.facing, a.id);
     const feet = this.makeFeet(rig, a.r * UNIT_VIS, alt?.tint);
-    this.allyViews.set(a.id, { a, body, shadow, key, frame: art, tinted: 0, rig, feet, wasWindup: false, atkSeen: a.attackAt, shots: 0 });
+    const arms = this.makeArms(rig, D.arm);
+    if (alt?.tint) this.paintArms(arms, alt.tint);
+    this.allyViews.set(a.id, { a, body, shadow, key, frame: art, tinted: 0, rig, feet, arms, wasWindup: false, atkSeen: a.attackAt, shots: 0 });
   }
 
   /** Стойка или удар: у кого есть вторая картинка, тот вытягивает руку только в момент атаки. */
@@ -803,6 +955,7 @@ export class GameScene extends Phaser.Scene {
       for (const f of v.feet) this.release('foot', f);
       v.feet = null;
     }
+    v.arms = this.releaseArms(v.arms);
     this.release(v.key, v.body);
     this.release(v.ring ? 'heroRing' : 'shadow', v.shadow);
   }
@@ -1268,6 +1421,7 @@ export class GameScene extends Phaser.Scene {
     const dt = Math.min(deltaMs, 100) / 1000;
     const world = this.world;
     this.numbersThisFrame = 0;
+    this.sparksThisFrame = 0;
 
     if (!this.bridge.paused()) {
       this.clock += dt;
@@ -1358,23 +1512,21 @@ export class GameScene extends Phaser.Scene {
     this.wasAir = air;
     // Замах сорвался (герой пошёл, прыгнул, цель пропала) — рука спокойно опускается.
     if (rig.winding && h.swing < 0 && this.sinceAttack > 0.05) rig.relax();
-    const o = rig.update(h.dead ? 0 : adt, h.x, h.y, target, rv, { air, dash, snap: !!h.leap, turn: 22 });
-    this.setHeroFrame(o.strike || this.spinLeft > 0);
-    let rot = o.rot;
-    if (this.spinLeft > 0) rot += (1 - this.spinLeft / 0.3) * Math.PI * 2;
-    if (o.step && !air) {
-      const f = o.feet[o.step - 1];
-      if (rig.p.feet) this.dust.explode(1, f.x, f.y);
-      else this.dust.explode(1, h.x, h.y);
-    }
-
     // Погиб: тело валится набок, темнеет и остаётся лежать.
     let fall = 0;
     if (h.dead) {
       this.deadT += paused ? 0 : dt;
       fall = 1 - (1 - clamp(this.deadT / 0.45, 0, 1)) ** 3;
-      rot += fall * 1.25;
     } else this.deadT = 0;
+    const spin = this.spinLeft > 0 ? (1 - this.spinLeft / 0.3) * Math.PI * 2 : 0;
+    const o = rig.update(h.dead ? 0 : adt, h.x, h.y, target, rv, { air, dash, snap: !!h.leap, turn: 22, spin: spin + fall * 1.25 });
+    this.setHeroFrame(o.strike || this.spinLeft > 0);
+    const rot = o.rot;
+    if (o.step && !air) {
+      const f = o.feet[o.step - 1];
+      if (rig.p.feet) this.dust.explode(1, f.x, f.y);
+      else this.dust.explode(1, h.x, h.y);
+    }
 
     const hx = o.x;
     const hy = o.y - lift;
@@ -1391,16 +1543,33 @@ export class GameScene extends Phaser.Scene {
     }
 
     // След клинка: пока идёт удар или герой крутится.
+    const arms = this.heroArms;
     this.trailGfx.clear();
-    this.feedTrail(this.heroTrail, !h.dead && !paused && (o.slashing || this.spinLeft > 0), this.heroBody, this.heroFrame);
+    const cutting = !h.dead && !paused;
+    if (arms) {
+      let li = cutting ? o.arms.findIndex((a) => a.live) : -1;
+      if (li < 0 && cutting && this.spinLeft > 0) li = 0;
+      this.feedArmTrail(this.heroTrail, li, arms[li], o.arms[li], base * grow);
+    } else this.feedTrail(this.heroTrail, cutting && (o.slashing || this.spinLeft > 0), this.heroBody, this.heroFrame);
     this.drawTrail(this.trailGfx, this.heroTrail, adt);
 
     const hurt = world.time - h.hurtAt < 0.09;
-    if (h.dead) this.heroBody.setTint(0x6a4a44).setTintMode(Phaser.TintModes.MULTIPLY);
-    else if (hurt) this.heroBody.setTint(0xff5a4a).setTintMode(Phaser.TintModes.FILL);
-    else if (world.raging) this.heroBody.setTint(0xff9a8a).setTintMode(Phaser.TintModes.MULTIPLY);
-    else this.heroBody.clearTint().setTintMode(Phaser.TintModes.MULTIPLY);
-    this.heroBody.setAlpha(world.time < h.invulnUntil ? 0.55 + Math.sin(this.clock * 40) * 0.25 : 1);
+    let paint: number | null = null;
+    let paintMode: number = Phaser.TintModes.MULTIPLY;
+    if (h.dead) paint = 0x6a4a44;
+    else if (hurt) {
+      paint = 0xff5a4a;
+      paintMode = Phaser.TintModes.FILL;
+    } else if (world.raging) paint = 0xff9a8a;
+    if (paint === null) this.heroBody.clearTint();
+    else this.heroBody.setTint(paint);
+    this.heroBody.setTintMode(paintMode);
+    const seen = world.time < h.invulnUntil ? 0.55 + Math.sin(this.clock * 40) * 0.25 : 1;
+    this.heroBody.setAlpha(seen);
+    if (arms) {
+      this.placeArms(arms, o, base * grow * (1 - fall * 0.14), seen, lift);
+      this.paintArms(arms, paint, paintMode);
+    }
 
     // След рывка: тающие копии героя.
     if (h.leap && h.leap.kind === 'dash' && !this.bridge.paused()) {
@@ -1445,9 +1614,8 @@ export class GameScene extends Phaser.Scene {
       if (e.dead) continue;
       const t = world.time;
       const age = t - e.bornAt;
-      const vis = e.kind === 'lucius' ? UNIT_VIS * 1.3 : UNIT_VIS;
-      const base = (e.r * vis) / BODY;
-      const rv = e.r * vis;
+      const base = (e.r * UNIT_VIS) / BODY;
+      const rv = e.r * UNIT_VIS;
       const rig = v.rig;
       const stun = t < e.stunUntil;
       const windup = e.state === 'windup';
@@ -1462,16 +1630,16 @@ export class GameScene extends Phaser.Scene {
         } else if (!windup && e.atkAt !== v.atkSeen && t - e.atkAt < 0.12) rig.strike(e.facing);
         if (e.shotsLeft < v.shots) {
           rig.strike(e.facing, 'shoot');
-          const tip = this.tipOf(v.body, v.frame);
+          const tip = v.arms ? this.armPoint(v.arms[0], rig.out.arms[0], base, 1) : this.tipOf(v.body, v.frame);
           this.muzzle(tip.x, tip.y, e.facing, e.r / 20, 0xffc070);
         }
         v.wasWindup = windup;
         v.atkSeen = e.atkAt;
         v.shots = e.shotsLeft;
       }
-      const o = rig.update(dt, e.x, e.y, e.facing, rv, { stun, dash: e.state === 'dash' });
       // «Танец клинков»: капитан крутится, пока готовит круговой удар.
       const whirl = e.pending === 'dance' || e.pending === 'dance2' ? this.clock * 16 : 0;
+      const o = rig.update(dt, e.x, e.y, e.facing, rv, { stun, dash: e.state === 'dash', spin: whirl });
       // Появление: поднимается из-под земли.
       const rise = age < 0.35 ? 0.6 + (age / 0.35) * 0.4 : 1;
       const alpha = age < 0.35 ? age / 0.35 : 1;
@@ -1479,18 +1647,23 @@ export class GameScene extends Phaser.Scene {
       this.setFrame(v, striking && UNITS[`${art}_atk`] ? `${art}_atk` : art);
       v.body
         .setPosition(o.x, o.y)
-        .setRotation(o.rot + whirl)
+        .setRotation(o.rot)
         .setScale(base * o.sx * rise, base * o.sy * rise)
         .setAlpha(alpha);
       v.shadow.setPosition(e.x, e.y);
       if (v.feet) this.placeFeet(v.feet, o, rig.p, rv * rise, alpha);
+      if (v.arms) this.placeArms(v.arms, o, base * rise, alpha);
       // Тяжёлые топают: пыль из-под каждого шага.
       if (o.step && rig.p.weight >= 0.8 && rig.p.feet) this.dust.explode(2, o.feet[o.step - 1].x, o.feet[o.step - 1].y);
       // След клинка у тех, кто рубит.
       if (rig.p.trail) {
         let tr = this.trails.get(e.id);
         if (!tr) this.trails.set(e.id, (tr = { pts: [], color: rig.p.trail, lx: 0, ly: 0, lrot: 0, live: false }));
-        this.feedTrail(tr, dt > 0 && (o.slashing || whirl !== 0), v.body, v.frame);
+        if (v.arms) {
+          let li = dt > 0 ? o.arms.findIndex((a) => a.live) : -1;
+          if (li < 0 && dt > 0 && whirl !== 0) li = 0;
+          this.feedArmTrail(tr, li, v.arms[li], o.arms[li], base);
+        } else this.feedTrail(tr, dt > 0 && (o.slashing || whirl !== 0), v.body, v.frame);
         this.drawTrail(this.trailGfx, tr, dt);
       }
 
@@ -1514,17 +1687,12 @@ export class GameScene extends Phaser.Scene {
       if (tint !== v.tinted) {
         v.tinted = tint;
         // Вспышка удара: высветляем, а не заливаем белым — иначе мягкая тень картинки превращается в белое облако.
-        if (tint === 1) v.body.setTint(0x9a8a80).setTintMode(Phaser.TintModes.ADD);
-        else if (tint === 2) v.body.setTint(0xfff08a).setTintMode(Phaser.TintModes.MULTIPLY);
-        else if (tint === 3) v.body.setTint(0x9ac0ff).setTintMode(Phaser.TintModes.MULTIPLY);
-        else if (tint === 4) v.body.setTint(0xffb0a0).setTintMode(Phaser.TintModes.MULTIPLY);
-        else if (tint === 5) v.body.setTint(0x8f96b8).setTintMode(Phaser.TintModes.MULTIPLY);
-        else if (tint === 6) v.body.setTint(0xffa860).setTintMode(Phaser.TintModes.MULTIPLY);
-        else if (tint === 7) v.body.setTint(0xd0a0ff).setTintMode(Phaser.TintModes.MULTIPLY);
-        else if (tint === 8) v.body.setTint(0xfff6d0).setTintMode(Phaser.TintModes.MULTIPLY);
-        else if (tint === 9) v.body.setTint(0xff9a9a).setTintMode(Phaser.TintModes.MULTIPLY);
-        else if (e.def.tint) v.body.setTint(e.def.tint).setTintMode(Phaser.TintModes.MULTIPLY);
-        else v.body.clearTint().setTintMode(Phaser.TintModes.MULTIPLY);
+        const mode: number = tint === 1 ? Phaser.TintModes.ADD : Phaser.TintModes.MULTIPLY;
+        const color = STATE_TINT[tint] || e.def.tint || null;
+        if (color === null) v.body.clearTint();
+        else v.body.setTint(color);
+        v.body.setTintMode(mode);
+        this.paintArms(v.arms, color, mode);
       }
       if (e.kind === 'apostle') {
         // Аура апостола: внутри круга враги бегут быстрее.
@@ -1632,7 +1800,7 @@ export class GameScene extends Phaser.Scene {
           const ranged = a.shotSpeed > 0;
           rig.strike(a.facing, ranged ? 'shoot' : undefined);
           if (ranged) {
-            const tip = this.tipOf(v.body, v.frame);
+            const tip = v.arms ? this.armPoint(v.arms[0], rig.out.arms[0], base, 1) : this.tipOf(v.body, v.frame);
             this.muzzle(tip.x, tip.y, a.facing, a.r / 20, TYPE_TINT[a.type]);
           }
         }
@@ -1648,6 +1816,7 @@ export class GameScene extends Phaser.Scene {
         .setScale(base * o.sx * rise, base * o.sy * rise)
         .setAlpha(alpha);
       if (v.feet) this.placeFeet(v.feet, o, rig.p, rv * rise, alpha);
+      if (v.arms) this.placeArms(v.arms, o, base * rise, alpha);
       v.shadow.setPosition(a.x + 4, a.y + 6);
     }
   }

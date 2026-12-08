@@ -1459,17 +1459,23 @@ export class World {
     h.x = p.x;
     h.y = p.y;
 
-    // Атака: обычно только стоя на месте, с «Огнём с хода» — только на бегу.
+    // Атака: клинок бьёт и на ходу, стрелок — только стоя. С «Огнём с хода» — только на бегу.
     const runGun = this.passive('run_gun') > 0;
-    const canAttack = runGun ? h.moving : !h.moving;
+    const melee = !h.def.shotSpeed;
+    const canAttack = runGun ? h.moving : melee || !h.moving;
     if (h.swing >= 0) {
-      if (!runGun && h.moving) {
+      if (!runGun && !melee && h.moving) {
         h.swing = -1;
         h.atkCd = 0.05;
       } else {
         h.swing -= dt;
         if (h.swing <= 0) {
           h.swing = -1;
+          // На бегу цель успевает сместиться — бьём туда, где она сейчас.
+          if (melee && h.moving) {
+            const t = this.nearestEnemy(h.x, h.y, h.range + 30);
+            if (t) h.swingAngle = Math.atan2(t.y - h.y, t.x - h.x);
+          }
           this.resolveAttack();
         }
       }
@@ -1483,7 +1489,7 @@ export class World {
           h.swing = h.swingDur;
           h.atkCd = interval - h.swingDur;
           h.swingAngle = Math.atan2(target.y - h.y, target.x - h.x);
-          if (!runGun) h.facing = h.swingAngle;
+          if (!h.moving) h.facing = h.swingAngle;
           this.events.emit('swingStart', { angle: h.swingAngle, dur: h.swingDur });
         }
       }

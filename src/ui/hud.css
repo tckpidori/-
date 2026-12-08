@@ -141,7 +141,8 @@ button {
   border-radius: 50%;
   border: calc(var(--u) * 0.5) solid rgba(239, 230, 210, 0.28);
   background: radial-gradient(circle, rgba(0, 0, 0, 0.1) 40%, rgba(0, 0, 0, 0.35) 100%);
-  opacity: 0;
+  /* В покое стик виден бледно: понятно, куда класть палец. */
+  opacity: 0.38;
   pointer-events: none;
   transition: opacity 0.15s;
   left: calc(var(--pl) + var(--u) * 26);
@@ -329,8 +330,8 @@ button {
 }
 
 .icon-btn {
-  width: calc(var(--u) * 11);
-  height: calc(var(--u) * 11);
+  width: calc(var(--u) * 12);
+  height: calc(var(--u) * 12);
   border-radius: calc(var(--u) * 2.4);
   background: rgba(20, 17, 15, 0.82);
   border: calc(var(--u) * 0.3) solid var(--line);
@@ -360,15 +361,16 @@ button {
 
 .ab {
   position: absolute;
-  --s: calc(var(--u) * 16.5);
+  --s: calc(var(--u) * 18);
   width: var(--s);
   height: var(--s);
 }
 
-.ab-q { right: calc(var(--u) * 28); bottom: calc(var(--u) * 4); }
-.ab-w { right: calc(var(--u) * 24.5); bottom: calc(var(--u) * 23.5); }
-.ab-e { right: calc(var(--u) * 5); bottom: calc(var(--u) * 29); }
-.ab-r { --s: calc(var(--u) * 20.5); right: calc(var(--u) * 4); bottom: calc(var(--u) * 5); }
+/* Ульта в углу под большим пальцем, остальные три — дугой вокруг неё, с зазором в палец. */
+.ab-q { right: calc(var(--u) * 28.3); bottom: calc(var(--u) * 3.6); }
+.ab-w { right: calc(var(--u) * 22.1); bottom: calc(var(--u) * 22.5); }
+.ab-e { right: calc(var(--u) * 3.4); bottom: calc(var(--u) * 29.4); }
+.ab-r { --s: calc(var(--u) * 21.5); right: calc(var(--u) * 4); bottom: calc(var(--u) * 5); }
 
 .ab-btn {
   position: absolute;
@@ -382,9 +384,10 @@ button {
   transition: transform 0.06s;
 }
 
-.ab-r .ab-btn {
-  border-color: var(--gold);
-}
+/* Цвет ободка — вид урона способности. */
+.ab[data-type='phys'] .ab-btn { border-color: #cfd5e0; }
+.ab[data-type='warp'] .ab-btn { border-color: #a884ff; }
+.ab[data-type='pure'] .ab-btn { border-color: var(--gold); }
 
 .ab-btn.down {
   transform: scale(0.92);
@@ -396,24 +399,6 @@ button {
   border-radius: 50%;
   background-repeat: no-repeat;
 }
-
-/* Цветная точка — вид урона способности. */
-.ab-type {
-  position: absolute;
-  right: calc(var(--u) * -0.6);
-  top: calc(var(--u) * -0.6);
-  width: calc(var(--u) * 4.6);
-  height: calc(var(--u) * 4.6);
-  border-radius: 50%;
-  border: calc(var(--u) * 0.5) solid #000;
-  pointer-events: none;
-  z-index: 1;
-}
-
-.ab-type.dt-phys { background: #d9dde6; }
-.ab-type.dt-warp { background: #9a6aff; box-shadow: 0 0 calc(var(--u) * 1.5) #9a6aff; }
-.ab-type.dt-pure { background: var(--gold); box-shadow: 0 0 calc(var(--u) * 1.5) var(--gold); }
-.ab-type.dt-none { display: none; }
 
 /* Тёмный сектор перезарядки: убывает по часовой стрелке. */
 .ab-cd {
@@ -455,6 +440,12 @@ button {
   pointer-events: none;
 }
 
+@media (hover: none), (pointer: coarse) {
+  .ab-key {
+    display: none;
+  }
+}
+
 .ab-lock {
   position: absolute;
   left: 0;
@@ -490,16 +481,19 @@ button {
 .ab-pips {
   position: absolute;
   left: 50%;
-  bottom: calc(var(--u) * -2.6);
+  bottom: calc(var(--s) * 0.07);
   transform: translateX(-50%);
   display: flex;
   gap: calc(var(--u) * 0.7);
+  padding: calc(var(--u) * 0.5) calc(var(--u) * 0.9);
+  border-radius: calc(var(--u) * 2);
+  background: rgba(0, 0, 0, 0.62);
   pointer-events: none;
 }
 
 .ab-pips i {
-  width: calc(var(--u) * 1.7);
-  height: calc(var(--u) * 1.7);
+  width: calc(var(--u) * 1.6);
+  height: calc(var(--u) * 1.6);
   border-radius: 50%;
   background: #0a0807;
   border: calc(var(--u) * 0.25) solid var(--line);
@@ -511,32 +505,97 @@ button {
   box-shadow: 0 0 calc(var(--u) * 1) var(--brass);
 }
 
-.ab-plus {
+.ab.can-level .ab-btn {
+  box-shadow: 0 0 0 calc(var(--u) * 0.4) #000, 0 0 calc(var(--u) * 3) calc(var(--u) * 0.4) var(--gold);
+}
+
+/* ───────── улучшение умений: ряд «+» над кнопками ───────── */
+
+.lvlup {
   position: absolute;
-  left: calc(var(--u) * -4);
-  top: calc(var(--u) * -4);
-  width: calc(var(--u) * 9.5);
-  height: calc(var(--u) * 9.5);
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #fff1b8, var(--brass) 75%);
-  color: #2a1a05;
-  font-weight: 900;
-  font-size: calc(var(--u) * 7);
-  line-height: 1;
+  right: calc(var(--pr) + var(--u) * 3);
+  bottom: calc(var(--pb) + var(--u) * 50.5);
   display: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: calc(var(--u) * 1);
+}
+
+.lvlup.on {
+  display: flex;
+}
+
+.lvlup-note {
+  font-size: calc(var(--u) * 2.7);
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--gold);
+  text-shadow: 0 1px 2px #000, 0 0 5px #000;
+  pointer-events: none;
+}
+
+.lvlup-row {
+  display: flex;
+  gap: calc(var(--u) * 1.6);
+}
+
+.ab-plus {
+  position: relative;
+  width: calc(var(--u) * 12.5);
+  height: calc(var(--u) * 12.5);
+  border-radius: 50%;
+  opacity: 0.3;
+  pointer-events: none;
+}
+
+/* На кружке — картинка самой способности: видно, что именно улучшаешь. */
+.ab-plus .ic {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background-color: #14100d;
+  background-repeat: no-repeat;
+  border: calc(var(--u) * 0.5) solid var(--line);
+  box-shadow: 0 0 0 calc(var(--u) * 0.4) #000;
+}
+
+.ab-plus b {
+  position: absolute;
+  right: calc(var(--u) * -1.2);
+  top: calc(var(--u) * -1.2);
+  width: calc(var(--u) * 5.6);
+  height: calc(var(--u) * 5.6);
+  border-radius: 50%;
+  display: grid;
   place-items: center;
-  box-shadow: 0 0 0 calc(var(--u) * 0.4) #000, 0 0 calc(var(--u) * 3) var(--gold);
-  z-index: 2;
+  font-weight: 900;
+  font-size: calc(var(--u) * 5);
+  line-height: 1;
+  color: #2a1a05;
+  background: radial-gradient(circle at 35% 30%, #fff1b8, var(--brass) 75%);
+  box-shadow: 0 0 0 calc(var(--u) * 0.35) #000;
+  padding-bottom: calc(var(--u) * 0.5);
+}
+
+.ab-plus.on {
+  opacity: 1;
+  pointer-events: auto;
   animation: plusPulse 0.7s ease-in-out infinite alternate;
 }
 
-.ab.can-level .ab-plus {
-  display: grid;
+.ab-plus.on .ic {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 calc(var(--u) * 0.4) #000, 0 0 calc(var(--u) * 2.6) var(--gold);
+}
+
+.ab-plus.on:active {
+  filter: brightness(1.5);
 }
 
 @keyframes plusPulse {
   from { transform: scale(1); }
-  to { transform: scale(1.14); }
+  to { transform: scale(1.08); }
 }
 
 /* ───────── надписи по центру ───────── */
@@ -603,9 +662,9 @@ button {
 
 .hint {
   position: absolute;
-  right: calc(var(--pr) + var(--u) * 54);
-  bottom: calc(var(--pb) + var(--u) * 5);
-  max-width: calc(var(--u) * 46);
+  right: calc(var(--pr) + var(--u) * 3);
+  bottom: calc(var(--pb) + var(--u) * 68);
+  max-width: calc(var(--u) * 50);
   font-size: calc(var(--u) * 3.1);
   padding: calc(var(--u) * 2) calc(var(--u) * 3);
   background: rgba(13, 11, 10, 0.9);
@@ -890,9 +949,9 @@ h2 { font-size: calc(var(--u) * 7); }
   display: flex;
   align-items: center;
   gap: calc(var(--u) * 1.2);
-  height: calc(var(--u) * 11);
+  height: calc(var(--u) * 12);
   padding: 0 calc(var(--u) * 3) 0 calc(var(--u) * 2);
-  border-radius: calc(var(--u) * 5.5);
+  border-radius: calc(var(--u) * 6);
   background: rgba(20, 17, 15, 0.82);
   border: calc(var(--u) * 0.3) solid var(--line);
   font-weight: 800;
@@ -1604,7 +1663,7 @@ h2 { font-size: calc(var(--u) * 7); }
 @media (prefers-reduced-motion: reduce) {
   .fx-rage.on,
   .hp.low i,
-  .ab-plus,
+  .ab-plus.on,
   .banner.on,
   .ab.ready-flash .ab-btn {
     animation: none;

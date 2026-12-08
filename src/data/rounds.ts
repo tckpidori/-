@@ -31,7 +31,7 @@ export interface RoundDef {
 export const ROUNDS: RoundDef[] = [
   {
     name: 'Раунд 1',
-    hint: 'Руины Хорала. Стой на месте, чтобы бить',
+    hint: 'Руины Хорала',
     duration: 75,
     rate: [1.6, 3.0],
     weights: { cultist: 80, bolter: 14, berserker: 6 },
