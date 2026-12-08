@@ -16,10 +16,15 @@ import {
   type HeroId,
   type TalentDef,
 } from '../data/heroes';
-import { ITEMS, ITEM_IDS, ITEM_SLOTS, REROLL_PRICE, STIM_PRICE, itemFits, type ItemId } from '../data/items';
+import { ITEMS, ITEM_SLOTS, REROLL_PRICE, SHOP_IDS, STIM_PRICE, itemFits, itemTier, type ItemId } from '../data/items';
+import { BASE_LIVES, DIFFICULTIES, LIFE_PRICE, NO_META, type MetaBonus } from '../data/meta';
+import { relicsOf, type RelicId } from '../data/relics';
 import { PASSIVES, PASSIVE_IDS, PASSIVE_PRICE, PASSIVE_SLOTS, type PassiveId } from '../data/passives';
 import { ARENA, MAX_ALIVE, PILLARS, roundDef, type RoundDef } from '../data/rounds';
 import { KITS } from './kits';
+
+/** Все сборки. */
+const SHOP_RECIPES = (Object.keys(ITEMS) as ItemId[]).filter((id) => ITEMS[id].recipe);
 
 /**
  * Симуляция боя без графики. Экран только читает это состояние и слушает события,
@@ -86,6 +91,10 @@ export interface Enemy {
   guardUntil: number;
   /** Капитан в ярости: бьёт чаще. */
   rage: boolean;
+  /** Капитан уже вставал второй раз. */
+  encore?: boolean;
+  /** До какого времени отмечен «Оком Корвидов». */
+  corvid?: number;
   /** Момент последней атаки — для картинки удара. */
   atkAt: number;
   /** Момент последнего попадания — для вспышки на экране. */
@@ -311,12 +320,37 @@ export interface Hero {
   passives: { id: PassiveId; level: number }[];
   items: ItemId[];
   gold: number;
+  /** Жизни: при смерти апотекарий поднимает героя, пока они есть. */
+  lives: number;
+  /** Реликвии — трофеи капитанов, меняют способности. */
+  relics: RelicId[];
   /** Счётчики и таймеры способностей, пассивок и предметов. */
   v: Record<string, number>;
   dead: boolean;
 }
 
 export type RoundPhase = 'setup' | 'fight' | 'cleanup' | 'break' | 'camp' | 'over';
+
+/** Пленник посреди арены: постой рядом, чтобы освободить. */
+export interface Prisoner {
+  id: number;
+  x: number;
+  y: number;
+  /** 0..1 — сколько осталось до освобождения. */
+  progress: number;
+}
+
+export type RewardOption =
+  | { kind: 'relic'; id: RelicId }
+  | { kind: 'item'; id: ItemId }
+  | { kind: 'gold'; amount: number }
+  | { kind: 'xp' };
+
+/** Награда на выбор: трофей капитана или благодарность спасённого. */
+export interface RewardOffer {
+  kind: 'trophy' | 'rescue';
+  options: RewardOption[];
+}
 
 /** Лагерь между раундами: лавки без таймера. */
 export interface CampState {
@@ -329,13 +363,15 @@ export interface CampState {
   upgrades: { id: PassiveId; taken: boolean }[] | null;
   reward: number;
   next: RoundDef;
+  /** Награды на выбор, которые ждут в лагере. */
+  rewards: RewardOffer[];
 }
 
 export interface Fx {
   kind:
     | 'spin' | 'land' | 'roar' | 'dash' | 'howl' | 'counter' | 'parry' | 'banner' | 'blink' | 'lane' | 'cone'
     | 'gaze' | 'rubric' | 'bolt' | 'nova' | 'grenade' | 'laser' | 'ignite' | 'block' | 'summon' | 'guard'
-    | 'crescent' | 'cleave' | 'bash' | 'twin' | 'jump' | 'spear' | 'halo' | 'refresh' | 'rift' | 'whirl' | 'burst';
+    | 'crescent' | 'cleave' | 'bash' | 'twin' | 'jump' | 'spear' | 'halo' | 'refresh' | 'rift' | 'whirl' | 'burst' | 'revive' | 'free';
   x: number;
   y: number;
   x2?: number;
@@ -373,6 +409,11 @@ export interface WorldEvents extends Record<string, unknown> {
   captainDead: { enemy: Enemy };
   talent: { options: [TalentDef, TalentDef] };
   gameOver: { time: number };
+  revive: { lives: number };
+  prisonerSpawn: { prisoner: Prisoner };
+  prisonerFreed: { prisoner: Prisoner };
+  prisonerLost: { prisoner: Prisoner };
+  captainEncore: { enemy: Enemy };
 }
 
 export interface MoveInput {
@@ -398,6 +439,8 @@ export interface Kit {
   /** Смертельный удар. true — герой остаётся с 1 ОЗ. */
   lethal?(w: World): boolean;
   attackDone?(w: World, hits: number): void;
+  /** Враг убит (с эффектами). */
+  kill?(w: World, e: Enemy): void;
   step?(w: World, dt: number): void;
 }
 
@@ -418,6 +461,16 @@ export class World {
   readonly orbs: Orb[] = [];
   readonly zones: Zone[] = [];
   readonly pillars = PILLARS;
+  /** Бонусы Реликвария и уровень сложности забега. */
+  readonly meta: MetaBonus;
+  readonly difficulty: number;
+  /** Пленник, которого можно освободить в этом раунде. */
+  prisoner: Prisoner | null = null;
+  /** Сколько пленных спасено с прошлого лагеря. */
+  rescued = 0;
+  private prisonerDone = false;
+  /** Вещи героя вместе с частями сборок. */
+  private owned = new Set<ItemId>();
 
   time = 0;
   roundIndex = -1;
@@ -436,6 +489,8 @@ export class World {
     taken: 0,
     healed: 0,
     captainKilled: false,
+    captains: 0,
+    rescued: 0,
     byType: { phys: 0, warp: 0, pure: 0 } as Record<DamageType, number>,
   };
 
@@ -449,8 +504,10 @@ export class World {
   private queued: { at: number; slot: AbilitySlot; lvl: number; aim: Aim | undefined; power: number }[] = [];
   private delayed: { at: number; x: number; y: number; r: number; dmg: number }[] = [];
 
-  constructor(seed = 1, heroId: HeroId = 'kharn') {
+  constructor(seed = 1, heroId: HeroId = 'kharn', opts: { meta?: MetaBonus; difficulty?: number } = {}) {
     this.rng = new Rng(seed);
+    this.meta = opts.meta ?? NO_META;
+    this.difficulty = clamp(Math.floor(opts.difficulty ?? 0), 0, DIFFICULTIES.length - 1);
     const def = HEROES[heroId];
     this.kit = KITS[heroId] ?? KITS.kharn!;
     this.classes = heroClasses(def);
@@ -503,11 +560,18 @@ export class World {
       runT: 0,
       passives: [],
       items: [],
-      gold: 0,
+      gold: this.meta.gold,
+      lives: BASE_LIVES + this.meta.lives,
+      relics: [],
       v: {},
       dead: false,
     };
-    this.passiveOffer = this.rollPassives(3);
+    if (this.meta.starterItem) {
+      const pool = SHOP_IDS.filter((id) => itemTier(id) === 2 && itemFits(id, this.classes) && ITEMS[id].for);
+      if (pool.length > 0) this.hero.items.push(pool[this.rng.int(0, pool.length - 1)]);
+    }
+    this.recalc();
+    this.passiveOffer = this.rollPassives(this.meta.passiveChoice);
   }
 
   // ───────────────────────── мелкие помощники ─────────────────────────
@@ -530,8 +594,13 @@ export class World {
     return (def[key] ?? def.a)[lvl >= 2 ? 1 : 0];
   }
 
+  /** Есть ли вещь — сама или внутри сборки. */
   has(id: ItemId): boolean {
-    return this.hero.items.includes(id);
+    return this.owned.has(id);
+  }
+
+  relic(id: RelicId): boolean {
+    return this.hero.relics.includes(id);
   }
 
   fx(fx: Fx): void {
@@ -574,7 +643,13 @@ export class World {
       haste: 1, speed: d.speed, crit: d.critChance, power: 0, cdr: 1, dmgMult: 1, heal: 1, pickup: d.shotSpeed ? 320 : 150,
       regen: d.regen, evasion: 0, warpRes: d.warpRes, range: d.attackRange,
     };
+    this.owned.clear();
     for (const id of h.items) {
+      this.owned.add(id);
+      const r = ITEMS[id].recipe;
+      if (r) for (const part of r) this.owned.add(part);
+    }
+    for (const id of this.owned) {
       switch (id) {
         case 'chainblade': m.dmg += 8; break;
         case 'bolts': m.haste += 0.1; break;
@@ -613,10 +688,22 @@ export class World {
         case 'iron_halo': m.armor += 3; break;
         case 'greaves': m.speed *= 1.12; m.dmg += 5; break;
         case 'standard': m.dmgMult *= 1.1; break;
+        case 'exec_axe': m.dmg += 10; break;
+        case 'bastion': m.armor += 4; m.hp += 150; break;
+        case 'thunder_pack': m.dmg += 10; break;
+        case 'exitus': m.dmg += 10; break;
+        case 'hellfire': m.haste += 0.15; break;
+        case 'stasis_arc': m.hp += 100; break;
+        case 'prospero': m.power += 0.2; m.cdr *= 0.9; break;
+        case 'eye_tzeentch': m.power += 0.1; break;
+        case 'aegis': m.armor += 2; break;
         default: break;
       }
     }
     if (this.has('larraman') && this.time - h.hurtAt > 3) m.regen *= 3;
+    m.dmgMult *= 1 + this.meta.dmg;
+    m.hpMult *= 1 + this.meta.hp;
+    m.crit += this.meta.crit;
 
     if (this.passive('run_gun')) m.haste += this.pv('run_gun') / 100;
     if (this.passive('trench') && h.stillT >= 1) {
@@ -749,8 +836,9 @@ export class World {
     let mult = 1;
     if (src === 'attack' || src === 'ability' || src === 'item') mult *= h.dmgMult;
     if (src === 'ability') mult *= 1 + h.power;
-    if (src === 'fire' && this.has('promethium')) mult *= 1.15;
+    if (src === 'fire' && this.has('promethium')) mult *= this.has('inferno') ? 1.3 : 1.15;
     if (crit) mult *= h.def.critMult;
+    if (crit && src === 'attack' && this.has('exitus')) mult *= 1.5;
     if (this.time < e.markUntil) mult *= 1.1;
     if (this.time < e.vulnUntil) mult *= 1 + e.vulnAmt;
     if (e.def.elite && this.has('auspex')) mult *= 1.15;
@@ -788,9 +876,19 @@ export class World {
         e.vulnUntil = Math.max(e.vulnUntil, this.time + 4);
       }
     }
+    if (e.hp <= 0 && e === this.captain && !e.encore && DIFFICULTIES[this.difficulty].encore) {
+      // «Победа?..» — на высокой сложности капитан встаёт ещё раз, злее.
+      e.encore = true;
+      e.hp = e.maxHp * 0.6;
+      e.rage = true;
+      this.events.emit('captainEncore', { enemy: e });
+    }
     const lethal = e.hp <= 0;
     this.events.emit('hit', { enemy: e, amount, crit, lethal, type, src });
-    if (lethal) this.killEnemy(e, false);
+    if (lethal) {
+      if (src === 'attack' && this.has('exec_axe')) h.v.execReady = 1;
+      this.killEnemy(e, false);
+    }
     return amount;
   }
 
@@ -816,9 +914,11 @@ export class World {
       }
     }
     this.events.emit('kill', { enemy: e, silent });
+    if (!silent) this.kit.kill?.(this, e);
     if (e === this.captain) {
       this.captain = null;
       this.stats.captainKilled = true;
+      this.stats.captains++;
       this.events.emit('captainDead', { enemy: e });
       // Свита капитана гибнет вместе с ним.
       for (const other of this.enemies) if (!other.dead) this.killEnemy(other, false);
@@ -847,7 +947,7 @@ export class World {
       return false;
     }
     if (this.has('void_shield') && !this.on('voidAt')) {
-      h.v.voidAt = this.time + 12;
+      h.v.voidAt = this.time + (this.has('aegis') ? 6 : 12);
       this.fx({ kind: 'block', x: h.x, y: h.y });
       return false;
     }
@@ -881,7 +981,10 @@ export class World {
     this.stats.taken += real;
     if (this.has('spiked_armor')) {
       const e = this.attackerAt(fromX, fromY);
-      if (e) this.damageEnemy(e, real * 0.35, 'pure', 'item');
+      if (e) {
+        if (this.has('bastion')) this.stun(e, 0.4);
+        this.damageEnemy(e, real * 0.35, 'pure', 'item');
+      }
     }
     if (this.has('iron_halo') && h.hp > 0 && h.hp < h.maxHp * 0.5 && !this.on('haloAt')) {
       h.v.haloAt = this.time + 30;
@@ -899,6 +1002,11 @@ export class World {
     this.events.emit('heroHurt', { amount: real, x: fromX, y: fromY, type });
     this.kit.hurt?.(this, fromX, fromY);
     if (h.hp <= 0) {
+      h.lives = Math.max(0, h.lives - 1);
+      if (h.lives > 0) {
+        this.revive();
+        return true;
+      }
       h.hp = 0;
       h.dead = true;
       h.swing = -1;
@@ -906,6 +1014,23 @@ export class World {
       this.events.emit('gameOver', { time: this.time });
     }
     return true;
+  }
+
+  /** Апотекарий поднимает павшего героя: полздоровья, отброс врагов, пара секунд неуязвимости. */
+  private revive(): void {
+    const h = this.hero;
+    h.hp = h.maxHp * 0.6;
+    h.invulnUntil = this.time + 2.5;
+    h.kx = h.ky = 0;
+    h.swing = -1;
+    for (const e of this.enemiesIn(h.x, h.y, 420)) {
+      this.push(e, h.x, h.y, 520);
+      this.stun(e, 1.2);
+    }
+    for (const t of this.teles) t.cancelled = true;
+    for (const s of this.shots) s.dead = true;
+    this.fx({ kind: 'revive', x: h.x, y: h.y, r: 420 });
+    this.events.emit('revive', { lives: h.lives });
   }
 
   /** Кто ударил героя: ближайший враг к точке удара. */
@@ -932,10 +1057,10 @@ export class World {
     });
   }
 
-  private gainXp(xp: number): void {
+  private gainXp(xp: number, exact = false): void {
     const h = this.hero;
     if (h.level >= MAX_LEVEL) return;
-    h.xp += xp;
+    h.xp += exact ? xp : xp * (1 + this.meta.xp);
     while (h.level < MAX_LEVEL && h.xp >= h.xpNext) {
       h.xp -= h.xpNext;
       h.level++;
@@ -1316,6 +1441,10 @@ export class World {
       h.v.servoReady = 0;
       h.runT = 0;
     }
+    if (h.v.execReady) {
+      strike *= 2;
+      h.v.execReady = 0;
+    }
     if (this.passive('momentum') && h.v.momReady) {
       h.v.momReady = 0;
       strike *= this.pv('momentum') / 100;
@@ -1324,7 +1453,8 @@ export class World {
     if (h.def.shotSpeed) {
       this.volley(1, crit, strike);
       const n = (h.v.volleys = (h.v.volleys ?? 0) + 1);
-      if (this.has('arc_rifle') && n % 4 === 0) this.chain(h.x, h.y, 4, 70 + 6 * h.level, 'phys', 'item');
+      const stasis = this.has('stasis_arc');
+      if (this.has('arc_rifle') && n % (stasis ? 3 : 4) === 0) this.chain(h.x, h.y, 4, 70 + 6 * h.level, 'phys', 'item', stasis ? 0.5 : 0);
       if (this.passive('barrage') && n % 3 === 0) h.v.barrageAt = this.time + 0.16;
       this.sideFire(strike);
       this.events.emit('heroAttack', { angle: h.swingAngle, crit, hits: 0, ranged: true });
@@ -1402,7 +1532,7 @@ export class World {
   }
 
   /** Молния по цепочке врагов от точки. */
-  chain(x: number, y: number, count: number, dmg: number, type: DamageType, src: DamageSrc): void {
+  chain(x: number, y: number, count: number, dmg: number, type: DamageType, src: DamageSrc, stun = 0): void {
     const used = new Set<number>();
     for (let i = 0; i < count; i++) {
       let best: Enemy | null = null;
@@ -1421,6 +1551,7 @@ export class World {
       x = best.x;
       y = best.y;
       this.damageEnemy(best, dmg, type, src);
+      if (stun > 0 && !best.dead) this.stun(best, stun);
     }
   }
 
@@ -1454,12 +1585,15 @@ export class World {
   /** Приземление «Прыжкового ранца». */
   private jumpLand(): void {
     const h = this.hero;
+    const thunder = this.has('thunder_pack');
     for (const e of this.enemiesIn(h.x, h.y, 150)) {
       this.damageEnemy(e, h.damage, 'phys', 'item');
       this.slow(e, 0.4, 1.5);
+      if (thunder) this.stun(e, 1);
       this.push(e, h.x, h.y, 140);
     }
     this.fx({ kind: 'jump', x: h.x, y: h.y, r: 150 });
+    if (thunder) this.fx({ kind: 'bash', x: h.x, y: h.y });
   }
 
   /** «Огонь с хода»: каждая атака — ещё и очередь из болт-пистолета по трём ближайшим врагам. */
@@ -1482,7 +1616,10 @@ export class World {
     const n = (h.v.attacks = (h.v.attacks ?? 0) + 1);
     if (this.has('chainblade') && n % 4 === 0) for (const e of hit) this.bleed(e, 60, 3);
     if (this.has('promethium') && n % 5 === 0) for (const e of hit) this.burn(e, 22, 3);
-    if (this.has('bolts')) this.delayed.push({ at: this.time + 0.5, x: first.x, y: first.y, r: 75, dmg: h.damage * strike * 0.4 });
+    if (this.has('bolts')) {
+      const hell = this.has('hellfire');
+      this.delayed.push({ at: this.time + 0.5, x: first.x, y: first.y, r: hell ? 110 : 75, dmg: h.damage * strike * (hell ? 0.8 : 0.4) });
+    }
     if (this.has('scope') && crit) for (const e of hit) e.markUntil = this.time + 3;
     if (this.passive('executioner')) for (const e of hit) this.stun(e, 0.4);
     if (this.has('thunder_hammer') && this.rng.chance(0.2)) {
@@ -1551,6 +1688,10 @@ export class World {
         if (best) {
           this.fx({ kind: 'grenade', x: best.x, y: best.y, r: 125, x2: h.x, y2: h.y });
           for (const e of this.enemiesIn(best.x, best.y, 125)) this.damageEnemy(e, 80, 'phys', 'item');
+          if (this.has('inferno')) {
+            v.fragT = 6;
+            this.addZone('fire', best.x, best.y, 110, 3, 30, 0);
+          }
         } else {
           v.fragT = 1;
         }
@@ -1577,12 +1718,18 @@ export class World {
     if (this.has('spear')) {
       v.spearT = (v.spearT ?? 4) - dt;
       if (v.spearT <= 0) {
-        let best: Enemy | null = null;
-        for (const e of this.enemiesIn(h.x, h.y, 650)) if (!best || e.hp > best.hp) best = e;
-        if (best) {
-          v.spearT = 7;
-          this.fx({ kind: 'spear', x: h.x, y: h.y, x2: best.x, y2: best.y });
-          this.damageEnemy(best, 220 + 10 * h.level, 'warp', 'item');
+        const eye = this.has('eye_tzeentch');
+        const pool = this.enemiesIn(h.x, h.y, 650).sort((a, b) => b.hp - a.hp).slice(0, eye ? 3 : 1);
+        if (pool.length > 0) {
+          v.spearT = eye ? 4 : 7;
+          for (const best of pool) {
+            this.fx({ kind: 'spear', x: h.x, y: h.y, x2: best.x, y2: best.y });
+            this.damageEnemy(best, 220 + 10 * h.level, 'warp', 'item');
+            if (eye && !best.dead) {
+              best.vulnAmt = this.time < best.vulnUntil ? Math.max(best.vulnAmt, 0.15) : 0.15;
+              best.vulnUntil = Math.max(best.vulnUntil, this.time + 4);
+            }
+          }
         } else v.spearT = 0.5;
       }
     }
@@ -1591,7 +1738,7 @@ export class World {
       if (v.jumpT <= 0) {
         const e = this.nearestEnemy(h.x, h.y, 560);
         if (e && dist2(e.x, e.y, h.x, h.y) > 220 * 220) {
-          v.jumpT = 7;
+          v.jumpT = this.has('thunder_pack') ? 4 : 7;
           const d = Math.hypot(e.x - h.x, e.y - h.y) || 1;
           const stop = Math.max(0, d - e.r - h.r - 10);
           this.launch('jump', 'q', h.x + ((e.x - h.x) / d) * stop, h.y + ((e.y - h.y) / d) * stop, 0.38, 1, 1);
@@ -1708,9 +1855,14 @@ export class World {
     // После капитана Лавка улучшений есть всегда; в остальных лагерях — одна случайная из двух.
     const afterBoss = !!this.currentRound?.captain;
     const upgradeShop = afterBoss || this.rng.chance(0.5);
+    const rewards: RewardOffer[] = [];
+    if (afterBoss) rewards.push(this.trophyOffer());
+    for (let i = 0; i < this.rescued; i++) rewards.push(this.rescueOffer());
+    this.rescued = 0;
     this.camp = {
       arsenal,
-      rerollPrice: REROLL_PRICE,
+      rewards,
+      rerollPrice: this.meta.freeReroll ? 0 : REROLL_PRICE,
       apothecary: afterBoss || !upgradeShop ? { healed: false, stim: '' } : null,
       upgrades: upgradeShop ? this.rollPassives(3, true).map((id) => ({ id, taken: false })) : null,
       reward,
@@ -1724,8 +1876,8 @@ export class World {
     const camp = this.camp;
     const h = this.hero;
     const id = camp?.arsenal[index];
-    if (!camp || !id || h.items.length >= ITEM_SLOTS || h.gold < ITEMS[id].price) return false;
-    h.gold -= ITEMS[id].price;
+    if (!camp || !id || h.items.length >= ITEM_SLOTS || h.gold < this.itemPrice(id)) return false;
+    h.gold -= this.itemPrice(id);
     h.items.push(id);
     camp.arsenal[index] = null;
     this.recalc();
@@ -1738,7 +1890,7 @@ export class World {
     const id = h.items[slot];
     if (!this.camp || !id) return false;
     h.items.splice(slot, 1);
-    h.gold += Math.floor(ITEMS[id].price / 2);
+    h.gold += this.sellValue(id);
     this.recalc();
     return true;
   }
@@ -1748,7 +1900,7 @@ export class World {
     const h = this.hero;
     if (!camp || h.gold < camp.rerollPrice) return false;
     h.gold -= camp.rerollPrice;
-    camp.rerollPrice += REROLL_PRICE;
+    camp.rerollPrice = camp.rerollPrice === 0 ? REROLL_PRICE : camp.rerollPrice + REROLL_PRICE;
     camp.arsenal = this.rollArsenal();
     return true;
   }
@@ -1758,33 +1910,103 @@ export class World {
    * Хотя бы две — именно для его класса, а не общие: так видно, во что собирать героя.
    */
   private rollArsenal(): ItemId[] {
-    const h = this.hero;
-    const fit = ITEM_IDS.filter((id) => !h.items.includes(id) && itemFits(id, this.classes));
+    const fit = SHOP_IDS.filter((id) => !this.has(id) && itemFits(id, this.classes));
     const own = fit.filter((id) => ITEMS[id].for);
     const out: ItemId[] = [];
+    // Чем дальше забег, тем чаще редкие вещи. Легендарные — только после первого капитана.
+    const r = Math.max(0, this.roundIndex) + (this.meta.rareEarly ? 1 : 0);
+    const weight: Record<number, number> = { 1: Math.max(8, 46 - r * 7), 2: 38, 3: r >= 1 ? 12 + r * 5 : 0, 4: r >= 3 ? 4 + r * 2 : 0 };
     const take = (list: ItemId[]): void => {
-      const pick = list.filter((id) => !out.includes(id));
-      if (pick.length > 0) out.push(pick[this.rng.int(0, pick.length - 1)]);
+      const pick = list.filter((id) => !out.includes(id) && weight[itemTier(id)] > 0);
+      let total = 0;
+      for (const id of pick) total += weight[itemTier(id)];
+      let roll = this.rng.next() * total;
+      for (const id of pick) {
+        roll -= weight[itemTier(id)];
+        if (roll <= 0) {
+          out.push(id);
+          return;
+        }
+      }
     };
     take(own);
     take(own);
-    while (out.length < 5 && out.length < fit.length) take(fit);
+    let guard = 0;
+    while (out.length < this.meta.shopSize && guard++ < 20) take(fit);
     return out;
+  }
+
+  /** Цена с учётом скидки Реликвария. */
+  price(base: number): number {
+    return Math.round(base * (1 - this.meta.discount));
+  }
+
+  itemPrice(id: ItemId): number {
+    return this.price(ITEMS[id].price);
+  }
+
+  /** Продажа: половина всего, что за вещь отдано, со сборкой — вместе с частями. */
+  sellValue(id: ItemId): number {
+    const it = ITEMS[id];
+    let total = it.price;
+    if (it.recipe) for (const part of it.recipe) total += ITEMS[part].price;
+    return Math.floor(total / 2);
+  }
+
+  /** Сборки, части которых уже лежат в сумке героя. */
+  craftable(): ItemId[] {
+    const h = this.hero;
+    const out: ItemId[] = [];
+    for (const id of h.items) {
+      for (const r of SHOP_RECIPES) {
+        const parts = ITEMS[r].recipe!;
+        if (parts.includes(id) && parts.every((p) => h.items.includes(p)) && !out.includes(r)) out.push(r);
+      }
+    }
+    return out;
+  }
+
+  craft(id: ItemId): boolean {
+    const h = this.hero;
+    const parts = ITEMS[id].recipe;
+    const price = this.itemPrice(id);
+    if (!this.camp || !parts || !parts.every((p) => h.items.includes(p)) || h.gold < price) return false;
+    h.gold -= price;
+    const at = h.items.indexOf(parts[0]);
+    h.items.splice(at, 1, id);
+    h.items.splice(h.items.indexOf(parts[1]), 1);
+    this.recalc();
+    this.fx({ kind: 'refresh', x: h.x, y: h.y, r: 120 });
+    return true;
+  }
+
+  lifePrice(): number {
+    return this.price(LIFE_PRICE + 100 * (this.hero.v.livesBought ?? 0));
+  }
+
+  buyLife(): boolean {
+    const h = this.hero;
+    const price = this.lifePrice();
+    if (!this.camp?.apothecary || h.gold < price) return false;
+    h.gold -= price;
+    h.lives++;
+    h.v.livesBought = (h.v.livesBought ?? 0) + 1;
+    return true;
   }
 
   campHeal(): boolean {
     const ap = this.camp?.apothecary;
     if (!ap || ap.healed) return false;
     ap.healed = true;
-    this.healHero(this.hero.maxHp * 0.5);
+    this.healHero(this.hero.maxHp * this.meta.healFrac);
     return true;
   }
 
   buyStim(kind: 'haste' | 'armor'): boolean {
     const ap = this.camp?.apothecary;
     const h = this.hero;
-    if (!ap || ap.stim || h.gold < STIM_PRICE) return false;
-    h.gold -= STIM_PRICE;
+    if (!ap || ap.stim || h.gold < this.price(STIM_PRICE)) return false;
+    h.gold -= this.price(STIM_PRICE);
     ap.stim = kind;
     h.v.stimRound = this.roundIndex + 1;
     h.v.stimKind = kind === 'haste' ? 1 : 2;
@@ -1792,7 +2014,7 @@ export class World {
   }
 
   passivePrice(id: PassiveId): number {
-    return this.passive(id) > 0 ? PASSIVE_PRICE.upgrade : PASSIVE_PRICE.fresh;
+    return this.price(this.passive(id) > 0 ? PASSIVE_PRICE.upgrade : PASSIVE_PRICE.fresh);
   }
 
   buyPassive(index: number): boolean {
@@ -1810,10 +2032,122 @@ export class World {
   }
 
   leaveCamp(): void {
-    if (this.phase !== 'camp') return;
+    if (this.phase !== 'camp' || !this.camp) return;
+    // Невыбранные награды забираем первым вариантом, чтобы не пропали.
+    while (this.camp.rewards.length > 0) {
+      const offer = this.camp.rewards[0];
+      if (!offer.options.some((_, i) => this.claimReward(i))) this.camp.rewards.shift();
+    }
     this.camp = null;
     this.phase = 'break';
     this.breakLeft = 1.6;
+  }
+
+  // ───────────────────────── награды ─────────────────────────
+
+  /** Трофей капитана: реликвии своего героя на выбор, а когда кончатся — легендарные вещи. */
+  private trophyOffer(): RewardOffer {
+    const h = this.hero;
+    const free = relicsOf(h.def.id).filter((id) => !this.relic(id));
+    const options: RewardOption[] = [];
+    while (free.length > 0 && options.length < this.meta.trophyChoice) {
+      options.push({ kind: 'relic', id: free.splice(this.rng.int(0, free.length - 1), 1)[0] });
+    }
+    const rare = SHOP_IDS.filter((id) => itemTier(id) >= 3 && !this.has(id) && itemFits(id, this.classes));
+    while (options.length < this.meta.trophyChoice - 1 && rare.length > 0) {
+      options.push({ kind: 'item', id: rare.splice(this.rng.int(0, rare.length - 1), 1)[0] });
+    }
+    options.push({ kind: 'gold', amount: Math.round(250 * this.meta.rescueMult) });
+    return { kind: 'trophy', options };
+  }
+
+  /** Спасённый пленник благодарит: реквизиции, вещь или опыт. */
+  private rescueOffer(): RewardOffer {
+    const r = Math.max(0, this.roundIndex);
+    const pool = SHOP_IDS.filter((id) => itemTier(id) <= (r >= 3 ? 3 : 2) && !this.has(id) && itemFits(id, this.classes));
+    const options: RewardOption[] = [{ kind: 'gold', amount: Math.round((90 + 25 * r) * this.meta.rescueMult) }];
+    if (pool.length > 0) options.push({ kind: 'item', id: pool[this.rng.int(0, pool.length - 1)] });
+    options.push({ kind: 'xp' });
+    return { kind: 'rescue', options };
+  }
+
+  /** Взять вариант из первой награды в очереди. */
+  claimReward(index: number): boolean {
+    const camp = this.camp;
+    const offer = camp?.rewards[0];
+    const opt = offer?.options[index];
+    const h = this.hero;
+    if (!camp || !offer || !opt) return false;
+    if (opt.kind === 'item') {
+      if (h.items.length >= ITEM_SLOTS) return false;
+      h.items.push(opt.id);
+    } else if (opt.kind === 'relic') {
+      if (this.relic(opt.id)) return false;
+      h.relics.push(opt.id);
+    } else if (opt.kind === 'gold') {
+      h.gold += opt.amount;
+    } else {
+      this.gainXp(Math.max(0, h.xpNext - h.xp), true);
+    }
+    camp.rewards.shift();
+    this.recalc();
+    return true;
+  }
+
+  /** Сколько Печатей принёс забег: за раунды и за капитанов, с учётом сложности. */
+  sealsEarned(): number {
+    const cleared = Math.max(0, this.roundIndex + (this.phase === 'camp' || this.phase === 'break' ? 1 : 0));
+    const base = cleared * 2 + this.stats.captains * 6 + this.stats.rescued;
+    return Math.round(base * DIFFICULTIES[this.difficulty].seals);
+  }
+
+  // ───────────────────────── пленники ─────────────────────────
+
+  /** Посреди раунда в стороне появляется пленник. Постой рядом 2,5 с — он свободен. */
+  private stepPrisoner(dt: number, def: RoundDef): void {
+    const h = this.hero;
+    if (!this.prisoner && !this.prisonerDone && !def.captain && this.roundTime >= 16) {
+      this.prisonerDone = true;
+      if (this.roundIndex < 3 || this.rng.chance(0.6)) {
+        let best = { x: h.x, y: h.y };
+        let bestScore = -1;
+        for (let i = 0; i < 12; i++) {
+          const a = this.rng.range(0, TAU);
+          const d = this.rng.range(420, 640);
+          const p = this.clampToArena(h.x + Math.cos(a) * d, h.y + Math.sin(a) * d * 0.8, 80);
+          let clear = Infinity;
+          for (const pl of PILLARS) clear = Math.min(clear, Math.hypot(p.x - pl.x, p.y - pl.y) - pl.r);
+          const score = Math.min(clear, 200) + Math.hypot(p.x - h.x, p.y - h.y) * 0.1;
+          if (clear > 70 && score > bestScore) {
+            bestScore = score;
+            best = p;
+          }
+        }
+        if (bestScore > 0) {
+          this.prisoner = { id: this.nextId++, x: best.x, y: best.y, progress: 0 };
+          this.events.emit('prisonerSpawn', { prisoner: this.prisoner });
+        }
+      }
+    }
+    const p = this.prisoner;
+    if (!p || h.dead) return;
+    if (dist2(p.x, p.y, h.x, h.y) <= 110 * 110) p.progress += dt / 2.5;
+    else p.progress = Math.max(0, p.progress - dt * 0.3);
+    if (p.progress >= 1) {
+      p.progress = 1;
+      this.prisoner = null;
+      this.rescued++;
+      this.stats.rescued++;
+      this.fx({ kind: 'free', x: p.x, y: p.y, r: 120 });
+      this.events.emit('prisonerFreed', { prisoner: p });
+    }
+  }
+
+  /** Раунд кончился, а пленник так и сидит в клетке. */
+  private losePrisoner(): void {
+    if (!this.prisoner) return;
+    this.events.emit('prisonerLost', { prisoner: this.prisoner });
+    this.prisoner = null;
   }
 
   // ───────────────────────── раунды и волны ─────────────────────────
@@ -1843,8 +2177,10 @@ export class World {
     } else if (this.roundTime >= def.duration) {
       this.phase = 'cleanup';
       this.cleanupT = 0;
+      this.losePrisoner();
       return;
     }
+    this.stepPrisoner(dt, def);
 
     // Отряды по расписанию.
     const squads = def.squads ?? [];
@@ -1881,7 +2217,7 @@ export class World {
   }
 
   private roundPower(def: RoundDef): number {
-    return def.power;
+    return def.power * DIFFICULTIES[this.difficulty].power;
   }
 
   private rollNext(def: RoundDef): void {
@@ -1907,6 +2243,8 @@ export class World {
     this.roundTime = 0;
     this.phase = 'fight';
     this.squadsDone = 0;
+    this.prisonerDone = false;
+    this.prisoner = null;
     this.budget = def.captain ? 0 : 5;
     this.rollNext(def);
     this.events.emit('round', { index, def });
@@ -1921,6 +2259,7 @@ export class World {
 
   private endRound(): void {
     const h = this.hero;
+    this.losePrisoner();
     for (const e of this.enemies) if (!e.dead) this.killEnemy(e, false);
     for (const s of this.shots) s.dead = true;
     for (const t of this.teles) t.cancelled = true;

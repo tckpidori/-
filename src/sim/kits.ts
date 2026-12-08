@@ -40,6 +40,7 @@ function kharnLand(w: World, lvl: number, power: number): void {
     w.push(e, h.x, h.y, 160);
   }
   if (h.talents.has('w_pool')) w.addZone('pool', h.x, h.y, K.pool.radius, K.pool.time, K.pool.dps, K.pool.slow);
+  if (w.relic('kharn_skull')) h.v.skullUntil = w.time + 3;
   w.fx({ kind: 'land', x: h.x, y: h.y, r: K.w.radius });
 }
 
@@ -48,26 +49,31 @@ const kharn: Kit = {
   stats(w, m) {
     m.haste += nails(w);
     m.heal *= 1 - K.nails.healPenalty;
+    if (w.on('skullUntil')) m.haste += 0.4;
+    if (w.raging && w.relic('kharn_frenzy')) m.speed *= 1.2;
   },
   canCast: (w, slot) => !(slot === 'r' && w.raging),
   cast(w, slot, lvl, aim, power) {
     const h = w.hero;
     if (slot === 'q') {
       const crit = w.rng.chance(h.critChance);
+      const gore = w.relic('kharn_gorechild');
+      const radius = K.q.radius * (gore ? 1.35 : 1);
       let dealt = 0;
-      for (const e of w.enemiesIn(h.x, h.y, K.q.radius)) {
-        dealt += w.damageEnemy(e, h.damage * lv(K.q.mult, lvl) * power, 'phys', 'ability', crit);
+      for (const e of w.enemiesIn(h.x, h.y, radius)) {
+        const low = gore && e.hp < e.maxHp * 0.5 ? 1.5 : 1;
+        dealt += w.damageEnemy(e, h.damage * lv(K.q.mult, lvl) * power * low, 'phys', 'ability', crit);
         w.push(e, h.x, h.y, 120);
       }
       const heal = w.healHero(dealt * K.q.heal * (h.talents.has('q_heal') ? 2 : 1));
       if (heal > 0) w.events.emit('heal', { amount: heal });
-      w.fx({ kind: 'spin', x: h.x, y: h.y, r: K.q.radius });
+      w.fx({ kind: 'spin', x: h.x, y: h.y, r: radius });
     } else if (slot === 'w') {
       if (power < 1) {
         kharnLand(w, lvl, power);
         return;
       }
-      const a = w.aimDir(aim, K.w.range);
+      const a = w.aimDir(aim, K.w.range + (w.relic('kharn_skull') ? 150 : 0));
       w.launch('leap', slot, h.x + a.dx * a.d, h.y + a.dy * a.d, K.w.airTime, lvl, power);
     } else if (slot === 'e') {
       for (const e of w.enemiesIn(h.x, h.y, K.e.radius)) w.fear(e, lv(K.e.fear, lvl) * power);
@@ -75,6 +81,7 @@ const kharn: Kit = {
     } else if (power >= 1) {
       h.v.rageLvl = lvl;
       h.v.rageUntil = w.time + lv(K.r.time, lvl);
+      h.v.frenzyExt = 0;
       h.v.rageStart = h.v.dealtAcc ?? 0;
     }
   },
@@ -90,6 +97,12 @@ const kharn: Kit = {
     return mult;
   },
   lethal: (w) => w.raging,
+  kill(w) {
+    const h = w.hero;
+    if (!w.raging || !w.relic('kharn_frenzy') || (h.v.frenzyExt ?? 0) >= 5) return;
+    h.v.rageUntil += 0.3;
+    h.v.frenzyExt = (h.v.frenzyExt ?? 0) + 0.3;
+  },
   step(w) {
     const h = w.hero;
     if ((h.v.rageUntil ?? -1) > 0 && w.time >= h.v.rageUntil) {
@@ -137,22 +150,29 @@ const loken: Kit = {
       w.launch('dash', slot, h.x + a.dx * Math.min(d, L.q.range), h.y + a.dy * Math.min(d, L.q.range), L.q.time, lvl, power);
       w.fx({ kind: 'dash', x: sx, y: sy, x2: h.leap!.tx, y2: h.leap!.ty });
     } else if (slot === 'w') {
+      const horn = w.relic('loken_howl');
+      const time = L.w.time + (horn ? 3 : 0);
       for (const e of w.enemiesIn(h.x, h.y, L.w.radius)) {
         e.shredAmt = lv(L.w.shred, lvl) * power;
-        e.shredUntil = w.time + L.w.time;
+        e.shredUntil = w.time + time;
         if (h.talents.has('loken_howl')) w.fear(e, 1);
       }
       h.v.howlAmt = lv(L.w.haste, lvl) * power;
-      h.v.howlUntil = w.time + L.w.time;
+      h.v.howlUntil = w.time + time;
+      if (horn) {
+        const healed = w.healHero(h.maxHp * 0.1 * power);
+        if (healed > 0) w.events.emit('heal', { amount: healed });
+      }
       w.fx({ kind: 'howl', x: h.x, y: h.y, r: L.w.radius });
     } else if (slot === 'e') {
       h.v.stanceUntil = w.time + L.e.time * power;
       h.v.stanceMult = lv(L.e.mult, lvl);
     } else {
-      const n = power < 1 ? 1 : 2;
+      const oath = w.relic('loken_oath');
+      const n = (power < 1 ? 1 : 2) + (oath ? 1 : 0);
       for (let i = 0; i < n; i++) {
-        const ang = h.facing + (i === 0 ? 1.6 : -1.6);
-        const g = w.addAlly('ghost', h.x + Math.cos(ang) * 70, h.y + Math.sin(ang) * 70, L.r.time * power, lv(L.r.scale, lvl));
+        const ang = h.facing + [1.6, -1.6, Math.PI][i];
+        const g = w.addAlly('ghost', h.x + Math.cos(ang) * 70, h.y + Math.sin(ang) * 70, (L.r.time + (oath ? 5 : 0)) * power, lv(L.r.scale, lvl));
         w.fx({ kind: 'summon', x: g.x, y: g.y, r: 60 });
       }
     }
@@ -160,9 +180,16 @@ const loken: Kit = {
   leapHit(w, e, leap) {
     w.damageEnemy(e, w.hero.damage * lv(L.q.mult, leap.level), 'phys');
     w.push(e, w.hero.x, w.hero.y, 110);
+    if (e.dead && w.relic('loken_fang')) w.hero.v.fangReset = 1;
   },
   leapEnd(w) {
-    w.hero.v.nextCrit = 1;
+    const h = w.hero;
+    h.v.nextCrit = 1;
+    if (h.v.fangReset) {
+      h.v.fangReset = 0;
+      h.abilities.q.cd = 0;
+      w.fx({ kind: 'refresh', x: h.x, y: h.y, r: 80 });
+    }
   },
   hurt(w, fromX, fromY) {
     const h = w.hero;
@@ -219,18 +246,20 @@ const tarvitz: Kit = {
       const ang = aimAngle(w, aim, T.w.range);
       h.facing = ang;
       h.swingAngle = ang;
+      const round = w.relic('tarvitz_crescent');
       let gained = 0;
       for (const e of w.enemiesIn(h.x, h.y, T.w.range)) {
         const close = Math.hypot(e.x - h.x, e.y - h.y) < h.r + e.r + 20;
-        if (!close && Math.abs(angleDiff(Math.atan2(e.y - h.y, e.x - h.x), ang)) > T.w.half) continue;
+        if (!round && !close && Math.abs(angleDiff(Math.atan2(e.y - h.y, e.x - h.x), ang)) > T.w.half) continue;
         const crit = w.rng.chance(h.critChance);
         w.damageEnemy(e, h.damage * lv(T.w.mult, lvl) * power, 'phys', 'ability', crit);
         w.push(e, h.x, h.y, T.w.push);
-        w.stun(e, T.w.stun);
+        w.stun(e, round ? 1.2 : T.w.stun);
         if (gained < T.w.perf) gained++;
       }
       h.v.perf = Math.min(T.perf.max, (h.v.perf ?? 0) + gained);
       w.fx({ kind: 'crescent', x: h.x, y: h.y, angle: ang, r: T.w.range });
+      if (round) w.fx({ kind: 'whirl', x: h.x, y: h.y, r: T.w.range });
     } else if (slot === 'e') {
       h.v.bannerUntil = w.time + T.e.time * power;
       h.v.bannerX = h.x;
@@ -239,7 +268,7 @@ const tarvitz: Kit = {
       w.addZone('banner', h.x, h.y, T.e.radius, T.e.time * power, 0, 0);
       w.fx({ kind: 'banner', x: h.x, y: h.y, r: T.e.radius });
     } else {
-      const n = Math.max(2, Math.round(lv(T.r.strikes, lvl) * power));
+      const n = Math.max(2, Math.round((lv(T.r.strikes, lvl) + (w.relic('tarvitz_phoenix') ? 4 : 0)) * power));
       h.v.phoenixLeft = n;
       h.v.phoenixT = 0;
       h.v.phoenixX = h.x;
@@ -253,6 +282,7 @@ const tarvitz: Kit = {
     const h = w.hero;
     w.damageEnemy(e, h.damage * lv(T.q.mult, leap.level), 'phys', 'ability', true);
     if (h.talents.has('tarvitz_lunge')) w.healHero(h.maxHp * 0.02);
+    if (w.relic('tarvitz_sabre')) h.abilities.q.cd = Math.max(0, h.abilities.q.cd - 1.5);
   },
   leapEnd(w, leap) {
     const h = w.hero;
@@ -298,6 +328,7 @@ const tarvitz: Kit = {
     h.facing = Math.atan2(target.y - h.y, target.x - h.x);
     w.fx({ kind: 'blink', x: sx, y: sy, x2: target.x, y2: target.y });
     w.damageEnemy(target, h.damage * T.r.mult, 'phys', 'ability', true);
+    if (w.relic('tarvitz_phoenix')) h.v.perf = Math.min(T.perf.max, (h.v.perf ?? 0) + 1);
   },
 };
 
@@ -312,6 +343,13 @@ const A = {
 
 
 const ahriman: Kit = {
+  kill(w, e) {
+    // «Око Корвидов»: отмеченный враг взрывается.
+    if (!w.relic('ahriman_eye') || w.time >= (e.corvid ?? -1)) return;
+    e.corvid = -1;
+    w.fx({ kind: 'rift', x: e.x, y: e.y, r: 120 });
+    for (const o of w.enemiesIn(e.x, e.y, 120)) w.damageEnemy(o, 80, 'warp', 'item');
+  },
   label: (w) => `Заряды ${w.hero.v.cults ?? 0}/${w.hero.talents.has('ahriman_cult') ? 2 : 3}`,
   afterCast(w, slot, lvl, aim) {
     const h = w.hero;
@@ -331,34 +369,49 @@ const ahriman: Kit = {
       const sin = Math.sin(ang);
       h.facing = ang;
       const time = A.q.burnTime * (h.talents.has('ahriman_fire') ? 2 : 1);
+      const flame = w.relic('ahriman_flame');
+      const half = A.q.half * (flame ? 1.5 : 1);
       for (const e of w.enemies) {
         if (e.dead) continue;
         const dx = e.x - h.x;
         const dy = e.y - h.y;
         const along = dx * cos + dy * sin;
-        if (along < -e.r || along > A.q.len + e.r || Math.abs(-dx * sin + dy * cos) > A.q.half + e.r) continue;
+        if (along < -e.r || along > A.q.len + e.r || Math.abs(-dx * sin + dy * cos) > half + e.r) continue;
         w.damageEnemy(e, lv(A.q.dmg, lvl) * power, 'warp');
         w.burn(e, lv(A.q.burn, lvl) * power, time);
+      }
+      if (flame) {
+        for (const k of [0.2, 0.5, 0.8]) {
+          w.addZone('fire', h.x + cos * A.q.len * k, h.y + sin * A.q.len * k, 90, 3, lv(A.q.burn, lvl) * power, 0);
+        }
       }
       w.fx({ kind: 'lane', x: h.x, y: h.y, angle: ang, r: A.q.len });
     } else if (slot === 'w') {
       const ang = aimAngle(w, aim, A.w.range);
       h.facing = ang;
+      const hand = w.relic('ahriman_hand');
+      // «Длань Раптора»: точка, куда стягиваются враги.
+      const px = h.x + Math.cos(ang) * 170;
+      const py = h.y + Math.sin(ang) * 170;
       for (const e of w.enemiesIn(h.x, h.y, A.w.range)) {
         const close = Math.hypot(e.x - h.x, e.y - h.y) < h.r + e.r + 20;
         if (!close && Math.abs(angleDiff(Math.atan2(e.y - h.y, e.x - h.x), ang)) > A.w.half) continue;
         w.damageEnemy(e, lv(A.w.dmg, lvl) * power, 'warp');
-        w.push(e, h.x, h.y, A.w.push);
-        w.stun(e, lv(A.w.stun, lvl) * power);
+        if (hand) w.push(e, px, py, -Math.min(420, Math.hypot(e.x - px, e.y - py) * 2.4));
+        else w.push(e, h.x, h.y, A.w.push);
+        w.stun(e, (lv(A.w.stun, lvl) + (hand ? 0.5 : 0)) * power);
       }
       w.fx({ kind: 'cone', x: h.x, y: h.y, angle: ang, r: A.w.range });
     } else if (slot === 'e') {
-      for (const e of w.enemiesIn(h.x, h.y, A.e.radius)) {
+      const eye = w.relic('ahriman_eye');
+      const radius = A.e.radius * (eye ? 1.4 : 1);
+      for (const e of w.enemiesIn(h.x, h.y, radius)) {
         e.dazeUntil = w.time + lv(A.e.time, lvl) * power;
         e.vulnUntil = e.dazeUntil;
         e.vulnAmt = lv(A.e.vuln, lvl);
+        if (eye) e.corvid = e.dazeUntil;
       }
-      w.fx({ kind: 'gaze', x: h.x, y: h.y, r: A.e.radius });
+      w.fx({ kind: 'gaze', x: h.x, y: h.y, r: radius });
     } else {
       const pool = w.enemiesIn(h.x, h.y, A.r.radius);
       w.fx({ kind: 'rubric', x: h.x, y: h.y, r: A.r.radius });

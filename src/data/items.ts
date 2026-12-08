@@ -17,7 +17,10 @@ export type ItemId =
   // псайкеры
   | 'grimoire' | 'warp_core' | 'idol' | 'spear' | 'bloodstone'
   // всем
-  | 'tesseract' | 'iron_halo' | 'greaves' | 'standard' | 'void_shield' | 'tithe';
+  | 'tesseract' | 'iron_halo' | 'greaves' | 'standard' | 'void_shield' | 'tithe'
+  // сборки из двух вещей
+  | 'exec_axe' | 'bastion' | 'thunder_pack' | 'exitus' | 'hellfire' | 'stasis_arc'
+  | 'prospero' | 'eye_tzeentch' | 'aegis' | 'inferno';
 
 export interface ItemDef {
   id: ItemId;
@@ -33,7 +36,13 @@ export interface ItemDef {
   stat: string;
   /** Своя механика. */
   text: string;
+  /** Сборка: из каких двух вещей собирается. Такие вещи не продаются, их собирают в лагере. */
+  recipe?: [ItemId, ItemId];
 }
+
+/** Редкость: 1 обычная, 2 добротная, 3 редкая, 4 легендарная. */
+export type ItemTier = 1 | 2 | 3 | 4;
+export const TIER_NAME: Record<ItemTier, string> = { 1: 'обычная', 2: 'добротная', 3: 'редкая', 4: 'легендарная' };
 
 const MELEE: HeroClass[] = ['melee'];
 const RANGED: HeroClass[] = ['ranged'];
@@ -131,9 +140,47 @@ export const ITEMS: Record<ItemId, ItemDef> = {
     text: 'Раз в 12 с полностью гасит один удар.' },
   tithe: { id: 'tithe', name: 'Сборщик десятины', price: 150, icon: 8, sheet: 'icons3', stat: '—',
     text: '+40% реквизиций за каждый раунд.' },
+
+  // ── сборки: обе вещи + своя сила сверху. Цена — доплата за сборку.
+  exec_axe: { id: 'exec_axe', name: 'Топор палача', price: 200, icon: 0, sheet: 'icons4', for: MELEE, recipe: ['chainblade', 'eviscerator'],
+    stat: '+10 урона', text: 'Всё от Цепного клинка и Эвисцератора. Убил атакой — следующая атака бьёт вдвое.' },
+  bastion: { id: 'bastion', name: 'Бастион', price: 200, icon: 1, sheet: 'icons4', for: MELEE, recipe: ['storm_shield', 'spiked_armor'],
+    stat: '+4 брони, +150 ОЗ', text: 'Всё от Штормового щита и Шипастого доспеха. Ударивший тебя враг оглушён на 0,4 с.' },
+  thunder_pack: { id: 'thunder_pack', name: 'Громовой ранец', price: 225, icon: 2, sheet: 'icons4', for: MELEE, recipe: ['thunder_hammer', 'jump_pack'],
+    stat: '+10 урона', text: 'Всё от Громового молота и Прыжкового ранца. Прыжок раз в 4 с, приземление оглушает всех рядом на 1 с.' },
+  exitus: { id: 'exitus', name: 'Винтовка «Экзитус»', price: 200, icon: 3, sheet: 'icons4', for: RANGED, recipe: ['long_barrel', 'scope'],
+    stat: '+10 урона', text: 'Всё от Длинного ствола и Прицела. Криты атакой бьют ещё на 50% сильнее.' },
+  hellfire: { id: 'hellfire', name: 'Адские болты', price: 200, icon: 4, sheet: 'icons4', for: RANGED, recipe: ['bolts', 'kraken'],
+    stat: '+15% скорости атаки', text: 'Всё от Масс-реактивных болтов и «Кракенов». Взрыв болта вдвое сильнее и шире.' },
+  stasis_arc: { id: 'stasis_arc', name: 'Стазисная дуга', price: 200, icon: 5, sheet: 'icons4', for: RANGED, recipe: ['arc_rifle', 'cryo'],
+    stat: '+100 ОЗ', text: 'Всё от Дугового ружья и Криоснарядов. Молния каждую 3-ю атаку и оглушает на 0,5 с.' },
+  prospero: { id: 'prospero', name: 'Венец Просперо', price: 225, icon: 6, sheet: 'icons4', for: CASTER, recipe: ['psi_hood', 'grimoire'],
+    stat: '+20% силы способностей', text: 'Всё от Пси-капюшона и Гримуара. Перезарядка способностей −10%.' },
+  eye_tzeentch: { id: 'eye_tzeentch', name: 'Око Тзинча', price: 225, icon: 7, sheet: 'icons4', for: CASTER, recipe: ['spear', 'idol'],
+    stat: '+10% силы способностей', text: 'Всё от Копья и Идола. Копьё летит раз в 4 с в трёх самых крепких врагов.' },
+  aegis: { id: 'aegis', name: 'Нерушимый ореол', price: 200, icon: 8, sheet: 'icons4', recipe: ['void_shield', 'iron_halo'],
+    stat: '+2 брони', text: 'Всё от Пустотного щита и Железного ореола. Щит гасит удар раз в 6 с.' },
+  inferno: { id: 'inferno', name: 'Пожарище', price: 175, icon: 9, sheet: 'icons4', recipe: ['frag', 'promethium'],
+    stat: '+15% урона огнём', text: 'Всё от Фраг-гранат и Баллона прометия. Граната раз в 6 с и оставляет огонь на 3 с.' },
 };
 
+/** Редкость вещи: по цене, сборки — всегда легендарные. */
+export function itemTier(id: ItemId): ItemTier {
+  const it = ITEMS[id];
+  if (it.recipe || it.price >= 350) return 4;
+  if (it.price >= 275) return 3;
+  if (it.price >= 175) return 2;
+  return 1;
+}
+
+/** Все сборки, в которые входит вещь. */
+export function recipesWith(id: ItemId): ItemId[] {
+  return ITEM_IDS.filter((r) => ITEMS[r].recipe?.includes(id));
+}
+
 export const ITEM_IDS = Object.keys(ITEMS) as ItemId[];
+/** Что можно купить в Арсенале (без сборок). */
+export const SHOP_IDS = ITEM_IDS.filter((id) => !ITEMS[id].recipe);
 export const ITEM_SLOTS = 6;
 export const REROLL_PRICE = 25;
 export const STIM_PRICE = 60;
