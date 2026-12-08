@@ -139,6 +139,73 @@ export function buildTextures(scene: Phaser.Scene): void {
     c.fill();
   });
 
+  // ── Сапог видом сверху, носком вправо. Серый — красится в цвет доспеха.
+  make(scene, 'foot', 30, 20, (c) => {
+    const capsule = (w: number, style: string | CanvasGradient): void => {
+      c.lineCap = 'round';
+      c.strokeStyle = style;
+      c.lineWidth = w;
+      c.beginPath();
+      c.moveTo(9.5, 10);
+      c.lineTo(20.5, 10);
+      c.stroke();
+    };
+    capsule(18, 'rgba(8,6,6,0.95)');
+    const g = c.createLinearGradient(0, 0, 30, 0);
+    g.addColorStop(0, '#5e5e5e');
+    g.addColorStop(0.55, '#b0b0b0');
+    g.addColorStop(1, '#e6e6e6');
+    capsule(13.5, g);
+    // Свет сверху-слева: блик по одному борту, тень по другому.
+    c.lineWidth = 2.6;
+    c.strokeStyle = 'rgba(255,255,255,0.4)';
+    c.beginPath();
+    c.moveTo(10, 6.4);
+    c.lineTo(20, 6.4);
+    c.stroke();
+    c.strokeStyle = 'rgba(0,0,0,0.3)';
+    c.beginPath();
+    c.moveTo(10, 13.8);
+    c.lineTo(20, 13.8);
+    c.stroke();
+    // Щель голеностопа и накладка на носке.
+    c.lineCap = 'butt';
+    c.strokeStyle = 'rgba(0,0,0,0.55)';
+    c.lineWidth = 1.5;
+    c.beginPath();
+    c.moveTo(12, 4);
+    c.lineTo(12, 16);
+    c.stroke();
+    c.beginPath();
+    c.arc(18.5, 10, 6, -1.1, 1.1);
+    c.stroke();
+  });
+
+  // ── Дульная вспышка: язык пламени вправо и два боковых луча.
+  make(scene, 'flash', 72, 48, (c) => {
+    const g = c.createRadialGradient(14, 24, 0, 14, 24, 22);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.5, 'rgba(255,255,255,0.4)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = g;
+    c.fillRect(0, 0, 72, 48);
+    c.fillStyle = 'rgba(255,255,255,0.95)';
+    c.beginPath();
+    c.moveTo(8, 18);
+    c.quadraticCurveTo(40, 20, 70, 24);
+    c.quadraticCurveTo(40, 28, 8, 30);
+    c.closePath();
+    c.fill();
+    c.beginPath();
+    c.moveTo(10, 22);
+    c.lineTo(27, 4);
+    c.lineTo(19, 24);
+    c.lineTo(27, 44);
+    c.lineTo(10, 26);
+    c.closePath();
+    c.fill();
+  });
+
   // ── Сплошной мягкий круг: зоны на земле.
   make(scene, 'disc', 128, 128, (c) => {
     const g = c.createRadialGradient(64, 64, 20, 64, 64, 64);

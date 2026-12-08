@@ -20,6 +20,9 @@ export interface UnitArt {
   /** Центр тела в долях картинки. */
   ox: number;
   oy: number;
+  /** Кончик оружия (самая дальняя точка впереди) — в пикселях картинки от центра тела. */
+  tx?: number;
+  ty?: number;
 }
 
 export const BODY: number = unitsJson.body;

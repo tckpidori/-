@@ -254,6 +254,9 @@ wireWorld(world);
 hud.resetForRun(world);
 layout();
 
+// Для проверки картинки в тестовом браузере: ?mt=1 рисует каждую текстуру отдельно.
+const maxTextures = Number(new URLSearchParams(location.search).get('mt')) || -1;
+
 void loadArt().then((art) => {
   game = new Phaser.Game({
     type: Phaser.WEBGL,
@@ -262,7 +265,7 @@ void loadArt().then((art) => {
     width: 1280,
     height: 640,
     scale: { mode: Phaser.Scale.NONE, autoCenter: Phaser.Scale.NO_CENTER },
-    render: { antialias: true, powerPreference: 'high-performance' },
+    render: { antialias: true, powerPreference: 'high-performance', maxTextures },
     input: { keyboard: false, mouse: false, touch: false },
     audio: { noAudio: true },
     banner: false,
