@@ -4,6 +4,9 @@ import '@fontsource/rubik/400.css';
 import '@fontsource/rubik/500.css';
 import '@fontsource/rubik/700.css';
 import '@fontsource/rubik/800.css';
+import '@fontsource/oswald/500.css';
+import '@fontsource/oswald/600.css';
+import '@fontsource/oswald/700.css';
 import './ui/theme.css';
 import { App } from './ui/App';
 

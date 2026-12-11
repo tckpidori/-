@@ -3,7 +3,7 @@
 Использование:
   python3 tools/convert_art.py <папка_с_png> <public/art>
 
-Файлы card_<id>.png → public/art/cards/<id>.webp (800×600)
+Файлы card_<id>.png → public/art/cards/<id>.webp (600×900, портрет 2:3)
 Файлы tile_<id>.png → public/art/tiles/<id>.webp (512×512)
 """
 import sys
@@ -12,7 +12,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 TARGETS = {
-    "card_": ("cards", (800, 600)),
+    "card_": ("cards", (600, 900)),
     "tile_": ("tiles", (512, 512)),
 }
 
