@@ -622,3 +622,62 @@
   margin: 0;
   color: var(--gold);
 }
+
+/* — Бот — */
+
+.botbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem 1rem;
+  align-items: center;
+  margin: -0.4rem 0 0.9rem;
+  font-size: 0.9rem;
+}
+
+.botbar__who {
+  padding: 0.25rem 0.7rem;
+  font-weight: 700;
+  color: #fff;
+  background: var(--side-attacker);
+  border-radius: 999px;
+}
+
+.botbar__who--defender {
+  background: var(--side-defender);
+}
+
+.botbar__note {
+  color: var(--muted-on-felt);
+}
+
+.botbar__speed {
+  display: flex;
+  gap: 0.25rem;
+  margin-left: auto;
+  padding: 0.2rem;
+  background: rgb(0 0 0 / 0.25);
+  border-radius: 999px;
+}
+
+.botbar__speed button {
+  padding: 0.25rem 0.7rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.botbar__speed button.is-active,
+.botbar__speed button[aria-pressed='true'] {
+  color: #1b1b14;
+  background: var(--gold);
+}
+
+.gpanel__end:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.board.is-bot-turn .hand {
+  opacity: 0.75;
+}

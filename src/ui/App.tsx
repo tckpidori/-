@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { botAction } from '../bot/bot';
 import { CARDS } from '../data/cards';
 import { STANDARD } from '../data/scenarios/standard';
 import { TERRAIN } from '../data/terrain';
@@ -37,7 +38,7 @@ import { GamePanel } from './GamePanel';
 import { UnitToken } from './UnitToken';
 import { CardGallery } from './CardGallery';
 import { Hand } from './Hand';
-import { StartMenu } from './StartMenu';
+import { StartMenu, type Bots } from './StartMenu';
 import { Handover, ReactionDialog, VictoryDialog } from './Dialogs';
 import './app.css';
 import './game.css';
@@ -50,10 +51,12 @@ const FORT_BADGES = { trench: 'Ок', bunker: 'ДОТ', mines: 'Мн', obstacle:
 export function App() {
   const [view, setView] = useState<View>('map');
   const [game, setGame] = useState<GameState | null>(null);
+  const [bots, setBots] = useState<Bots>({ attacker: false, defender: true });
   const [gameNo, setGameNo] = useState(0);
 
-  function start(options: NewGameOptions) {
+  function start(options: NewGameOptions, mode: Bots) {
     setGame(newGame(options));
+    setBots(mode);
     setGameNo((n) => n + 1);
   }
 
@@ -87,7 +90,7 @@ export function App() {
           <CardGallery />
         </main>
       ) : game ? (
-        <Battle key={gameNo} initial={game} onMenu={() => setGame(null)} />
+        <Battle key={gameNo} initial={game} bots={bots} onMenu={() => setGame(null)} />
       ) : (
         <StartMenu onStart={start} />
       )}
@@ -95,8 +98,18 @@ export function App() {
   );
 }
 
-function Battle({ initial, onMenu }: { initial: GameState; onMenu: () => void }) {
+const SPEEDS = [
+  { id: 'slow', label: 'Медленно', delay: 900 },
+  { id: 'normal', label: 'Обычно', delay: 350 },
+  { id: 'fast', label: 'Быстро', delay: 60 },
+] as const;
+
+function Battle({ initial, bots, onMenu }: { initial: GameState; bots: Bots; onMenu: () => void }) {
   const [game, setGame] = useState<GameState>(initial);
+  const hotseat = !bots.attacker && !bots.defender;
+  const watching = bots.attacker && bots.defender;
+  const [speed, setSpeed] = useState<(typeof SPEEDS)[number]['id']>('normal');
+  const [paused, setPaused] = useState(false);
   const [tileKey, setTileKey] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [cardUid, setCardUid] = useState<string | null>(null);
@@ -107,7 +120,7 @@ function Battle({ initial, onMenu }: { initial: GameState; onMenu: () => void })
   const [sortieTarget, setSortieTarget] = useState<string | null>(null);
   const [showSupply, setShowSupply] = useState(false);
   const [handover, setHandover] = useState<{ title: string; text: string } | null>(() =>
-    initial.phase === 'setup'
+    initial.phase === 'setup' && hotseat
       ? { title: 'Подготовка: Оборона', text: 'Оборона расставляет силы и укрепления. Атакующий не смотрит на экран.' }
       : null,
   );
@@ -115,9 +128,27 @@ function Battle({ initial, onMenu }: { initial: GameState; onMenu: () => void })
   const [winnerSeen, setWinnerSeen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Пока Оборона решает про реакцию, экран — её; иначе — ходящей стороны.
-  const viewer = game.pending ? 'defender' : game.active;
+  // Кто сейчас решает: при ожидающей атаке — Оборона, иначе — ходящая сторона.
+  const actor = game.pending ? 'defender' : game.active;
+  const botTurn = bots[actor] && !game.winner;
+  // Экран — того, кто решает; против бота — всегда человека; бот против бота — ходящей стороны.
+  const viewer = hotseat || watching ? (watching ? game.active : actor) : bots.attacker ? 'defender' : 'attacker';
   const pv = useMemo(() => getPlayerView(game, viewer), [game, viewer]);
+
+  // Ход бота: по одному действию с паузой, чтобы было видно, что он делает.
+  useEffect(() => {
+    if (!botTurn || paused) return;
+    const delay = SPEEDS.find((x) => x.id === speed)!.delay;
+    const timer = setTimeout(() => {
+      try {
+        setGame((g) => applyAction(g, botAction(g)));
+      } catch (e) {
+        setError(`Бот: ${(e as Error).message}`);
+        setPaused(true);
+      }
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [game, botTurn, paused, speed]);
   const side = game.active;
   const playing = game.phase === 'play';
 
@@ -262,6 +293,10 @@ function Battle({ initial, onMenu }: { initial: GameState; onMenu: () => void })
   function onSelect(tile: Tile) {
     const key = coordToKey(tile.coord);
     if (busy) return;
+    if (botTurn) {
+      setTileKey(key);
+      return;
+    }
 
     if (game.phase === 'setup') {
       if (fortTool) {
@@ -355,7 +390,7 @@ function Battle({ initial, onMenu }: { initial: GameState; onMenu: () => void })
       resetSelection();
       setFortTool(null);
       setTileKey(null);
-      if (was === 'defender') {
+      if (was === 'defender' && hotseat) {
         setHandover({ title: 'Подготовка: Атакующий', text: 'Оборона закончила расстановку. Передайте экран Атакующему.' });
       }
       return;
@@ -368,7 +403,7 @@ function Battle({ initial, onMenu }: { initial: GameState; onMenu: () => void })
     if (next) {
       resetSelection();
       setTileKey(null);
-      if (!next.winner) setHandover({ title: `Ход: ${SIDE_NAMES[next.active]}`, text: 'Передайте экран сопернику. Карта откроется в его тумане войны.' });
+      if (!next.winner && hotseat) setHandover({ title: `Ход: ${SIDE_NAMES[next.active]}`, text: 'Передайте экран сопернику. Карта откроется в его тумане войны.' });
     }
   }
 
@@ -376,7 +411,7 @@ function Battle({ initial, onMenu }: { initial: GameState; onMenu: () => void })
     const next = act({ type: 'react', uid });
     if (!next) return;
     setReactReady(false);
-    if (!next.winner) {
+    if (!next.winner && hotseat) {
       setHandover({ title: `Ход: ${SIDE_NAMES[next.active]}`, text: 'Оборона ответила. Передайте экран обратно Атакующему: итог боя — в журнале.' });
     }
   }
@@ -384,8 +419,8 @@ function Battle({ initial, onMenu }: { initial: GameState; onMenu: () => void })
   let overlay: React.ReactNode = null;
   if (game.winner) {
     if (!winnerSeen) overlay = <VictoryDialog game={game} onMenu={onMenu} onClose={() => setWinnerSeen(true)} />;
-  } else if (game.pending) {
-    overlay = reactReady ? (
+  } else if (game.pending && !bots.defender) {
+    overlay = reactReady || !hotseat ? (
       <ReactionDialog game={game} view={pv} onReact={onReact} />
     ) : (
       <Handover
@@ -401,7 +436,25 @@ function Battle({ initial, onMenu }: { initial: GameState; onMenu: () => void })
 
   return (
     <>
-      <main className="board">
+      {!hotseat && (
+        <div className="botbar" role="status">
+          <span className={`botbar__who botbar__who--${actor}`}>
+            {game.winner ? 'Партия окончена' : botTurn ? `Ходит бот: ${SIDE_NAMES[actor]}` : `Ваш ход: ${SIDE_NAMES[actor]}`}
+          </span>
+          {watching && <span className="botbar__note">Карта — глазами ходящей стороны</span>}
+          <span className="botbar__speed" role="group" aria-label="Скорость бота">
+            {SPEEDS.map((x) => (
+              <button key={x.id} className={speed === x.id ? 'is-active' : ''} onClick={() => setSpeed(x.id)} aria-pressed={speed === x.id}>
+                {x.label}
+              </button>
+            ))}
+            <button onClick={() => setPaused((p) => !p)} aria-pressed={paused}>
+              {paused ? 'Продолжить' : 'Пауза'}
+            </button>
+          </span>
+        </div>
+      )}
+      <main className={`board${botTurn ? ' is-bot-turn' : ''}`}>
         <MapBoard
           map={pv.map}
           selected={sortieTarget ?? fireTarget ?? attackTarget ?? tileKey}
@@ -513,6 +566,7 @@ function Battle({ initial, onMenu }: { initial: GameState; onMenu: () => void })
           }}
           onToggleSupply={() => setShowSupply((v) => !v)}
           onEndTurn={onEndTurn}
+          locked={botTurn}
         />
         <Hand
           view={pv}

@@ -1,0 +1,439 @@
+import { CARDS } from '../data/cards';
+import { TERRAIN } from '../data/terrain';
+import {
+  computeCombat,
+  enemyOf,
+  fireDamage,
+  INFRASTRUCTURE,
+  isNight,
+  OUTCOME_NAMES,
+  outcomeOf,
+  supportUnits,
+  tileOf,
+  unitDef,
+  type Action,
+  type AttackAction,
+  type GameState,
+} from '../engine/game';
+import { getLegalActions } from '../engine/legal';
+import { coordToKey, distance, keyToCoord, neighbors } from '../engine/map';
+import type { Side, Tile } from '../engine/types';
+import { getPlayerView, previewCombat, type PlayerView, type ViewUnit } from '../engine/vision';
+
+/*
+  Утилитарный бот (11.5): перебирает допустимые действия, оценивает их по своему виду с туманом
+  и делает лучшее, пока есть действие с положительной оценкой. Веса — в BOT_WEIGHTS.
+*/
+
+export const BOT_WEIGHTS = {
+  /** Минимальная оценка, ради которой бот вообще что-то делает. */
+  threshold: 0.6,
+  /** Атаковать, если средний прогноз (атака − середина диапазона обороны) не меньше этого. */
+  attackMargin: 1,
+  attackSure: 14,
+  attackLikely: 7,
+  tileValue: 3,
+  capture: 6,
+  advance: 1.4,
+  reinforce: 1.2,
+  holeAtFront: 5,
+  fireDamage: 1.6,
+  deployBase: 3,
+};
+
+/** Ценность клетки как цели или как того, что надо удержать. */
+function tileValue(t: Tile): number {
+  let v = 1;
+  if (t.keyPoint) v += 4;
+  if (t.terrain === 'bridge') v += 3;
+  if (t.terrain === 'city' || t.terrain === 'ruins') v += 2;
+  if (t.terrain === 'height') v += 2;
+  if (['airfield', 'command', 'station'].includes(t.terrain)) v += 2;
+  if (t.terrain === 'hq') v += 20;
+  if (t.terrain === 'village') v += 0.5;
+  return v;
+}
+
+const tileAt = (view: PlayerView, key: string) => {
+  const c = keyToCoord(key);
+  return view.map.tiles[c.row * 8 + c.col];
+};
+
+/** Расстояние по проходимым клеткам от набора целей (реки обходятся по мостам). */
+function distanceField(view: PlayerView, goals: string[]): Map<string, number> {
+  const dist = new Map<string, number>();
+  const queue = [...goals];
+  for (const g of goals) dist.set(g, 0);
+  while (queue.length) {
+    const k = queue.shift()!;
+    for (const n of neighbors(keyToCoord(k))) {
+      const nk = coordToKey(n);
+      if (dist.has(nk) || TERRAIN[tileAt(view, nk).terrain].capacity === 0) continue;
+      dist.set(nk, dist.get(k)! + 1);
+      queue.push(nk);
+    }
+  }
+  return dist;
+}
+
+interface Ctx {
+  state: GameState;
+  view: PlayerView;
+  side: Side;
+  enemy: Side;
+  goals: Map<string, number>;
+  front: Map<string, number>;
+  /** Нехватка обороны на своих клетках у линии фронта. */
+  need: Map<string, number>;
+  enemyBatteries: ViewUnit[];
+}
+
+function groundOf(view: PlayerView, key: string, side: Side): ViewUnit[] {
+  return view.units.filter((u) => u.at === key && u.side === side && !(u.role && unitDef(view, { side, role: u.role }).kind === 'aircraft'));
+}
+
+function isFront(view: PlayerView, key: string, side: Side): boolean {
+  return neighbors(keyToCoord(key)).some((n) => tileAt(view, coordToKey(n)).owner === enemyOf(side));
+}
+
+/** Угроза своей клетке: видимые роты противника по соседству (рубашка — как средняя рота). */
+function threatOf(ctx: Ctx, key: string): number {
+  let threat = 0;
+  for (const n of neighbors(keyToCoord(key))) {
+    for (const u of groundOf(ctx.view, coordToKey(n), ctx.enemy)) {
+      const def = u.role ? unitDef(ctx.view, { side: ctx.enemy, role: u.role }) : null;
+      threat += def ? (def.attack ?? 0) : 2.5;
+    }
+  }
+  return threat;
+}
+
+/** Опасность клетки: угроза атаки соседей плюс огонь видимых батарей противника, которые до неё достают. */
+function dangerOf(ctx: Ctx, key: string): number {
+  const c = keyToCoord(key);
+  let fire = 0;
+  for (const b of ctx.enemyBatteries) {
+    const d = unitDef(ctx.view, { side: ctx.enemy, role: b.role! });
+    if (distance(keyToCoord(b.at), c) <= (d.range ?? 0)) fire += (d.fire ?? 0) * 0.6;
+  }
+  return threatOf(ctx, key) + fire;
+}
+
+function defenseOf(ctx: Ctx, key: string, extra: ViewUnit[] = [], without: string[] = []): number {
+  const t = tileAt(ctx.view, key);
+  const units = [...groundOf(ctx.view, key, ctx.side).filter((u) => !without.includes(u.id)), ...extra];
+  let v = 0;
+  let holds = false;
+  for (const u of units) {
+    const def = unitDef(ctx.view, { side: ctx.side, role: u.role! });
+    v += def.defense;
+    if (def.kind === 'infantry' || def.kind === 'gun') holds = true;
+  }
+  if (holds) v += TERRAIN[t.terrain].defenseBonus;
+  if (t.forts.includes('trench')) v += 1;
+  if (t.forts.includes('bunker')) v += 2;
+  return v;
+}
+
+function makeCtx(state: GameState, side: Side): Ctx {
+  const view = getPlayerView(state, side);
+  const enemy = enemyOf(side);
+  const keys = view.map.tiles.map((t) => coordToKey(t.coord));
+  // Атакующий идёт к мостам, городу, высотам; Оборона тянется к своей линии фронта.
+  const goalKeys =
+    side === 'attacker'
+      ? keys.filter((k) => tileAt(view, k).owner !== side && tileValue(tileAt(view, k)) > 2)
+      : keys.filter((k) => tileAt(view, k).owner === side && isFront(view, k, side));
+  const frontKeys = keys.filter((k) => tileAt(view, k).owner === side && isFront(view, k, side));
+  const ctx: Ctx = {
+    state,
+    view,
+    side,
+    enemy,
+    goals: distanceField(view, goalKeys),
+    front: distanceField(view, frontKeys),
+    need: new Map(),
+    enemyBatteries: view.units.filter((u) => u.side === enemy && u.role && unitDef(view, { side: enemy, role: u.role }).kind === 'artillery'),
+  };
+  for (const k of frontKeys) {
+    const value = tileValue(tileAt(view, k));
+    ctx.need.set(k, threatOf(ctx, k) + (side === 'defender' ? value * 0.8 : 0) - defenseOf(ctx, k));
+  }
+  return ctx;
+}
+
+const unitById = (ctx: Ctx, id: string) => ctx.view.units.find((u) => u.id === id)!;
+const defOf = (ctx: Ctx, u: ViewUnit) => unitDef(ctx.view, { side: u.side, role: u.role! });
+
+function enemyTilesInRange(ctx: Ctx, key: string, range: number): number {
+  const c = keyToCoord(key);
+  return ctx.view.map.tiles.filter((t) => t.owner === ctx.enemy && distance(c, t.coord) <= range && distance(c, t.coord) > 0).length;
+}
+
+/* — Оценки действий — */
+
+function scoreMove(ctx: Ctx, ids: string[], to: string): number {
+  const w = BOT_WEIGHTS;
+  const units = ids.map((id) => unitById(ctx, id));
+  const from = units[0].at;
+  const dest = tileAt(ctx.view, to);
+  const defs = units.map((u) => defOf(ctx, u));
+  const artillery = defs.every((d) => d.kind === 'artillery');
+  let score = 0;
+
+  if (artillery) {
+    const range = Math.min(...defs.map((d) => d.range ?? 0));
+    if (isFront(ctx.view, from, ctx.side) && !isFront(ctx.view, to, ctx.side)) score += 3;
+    if (isFront(ctx.view, to, ctx.side) || dest.owner !== ctx.side) return -5;
+    if (enemyTilesInRange(ctx, from, range) === 0 && enemyTilesInRange(ctx, to, range) > 0) score += 2.5;
+    return score;
+  }
+
+  const power = defs.reduce((s, d) => s + (d.attack ?? 0), 0);
+  if (dest.owner !== ctx.side) {
+    // Оборона контратакует пустые клетки, только если это важная клетка.
+    score += ctx.side === 'attacker' ? w.capture + tileValue(dest) * w.tileValue : tileValue(dest) >= 3 ? tileValue(dest) * 2 : -2;
+  }
+
+  if (ctx.side === 'attacker') {
+    const before = ctx.goals.get(from) ?? 9;
+    const after = ctx.goals.get(to) ?? 9;
+    score += (before - after) * w.advance * Math.max(1, power / 3);
+  } else {
+    const needTo = ctx.need.get(to);
+    if (needTo !== undefined) {
+      const added = defs.reduce((s, d) => s + d.defense, 0);
+      score += Math.min(Math.max(needTo, 0), added) * w.reinforce;
+    }
+    const before = ctx.front.get(from) ?? 9;
+    const after = ctx.front.get(to) ?? 9;
+    if (before > 1) score += (before - after) * 0.8;
+  }
+
+  // Не оставлять дыр на передовой.
+  if (isFront(ctx.view, from, ctx.side)) {
+    const left = groundOf(ctx.view, from, ctx.side).filter((u) => !ids.includes(u.id));
+    if (left.length === 0) score -= w.holeAtFront * (ctx.side === 'defender' ? 1 : 0.4) + tileValue(tileAt(ctx.view, from));
+    else if (ctx.side === 'defender') {
+      const needFrom = ctx.need.get(from) ?? 0;
+      const after = needFrom + defs.reduce((s, d) => s + d.defense, 0);
+      if (after > 0) score -= Math.min(after, 6) * 0.8;
+    }
+  }
+  // Не лезть туда, где разобьют: соседние роты противника и его батареи в дальности.
+  const danger = dangerOf(ctx, to);
+  const def = defs.reduce((s, d) => s + d.defense, 0) + TERRAIN[dest.terrain].defenseBonus;
+  const value = defs.reduce((s, d) => s + d.cost, 0) / 3;
+  const slack = ctx.side === 'attacker' ? 3 : 1;
+  if (danger > def + slack) score -= (danger - def - slack) * 0.5 * Math.max(1, value);
+  return score;
+}
+
+function scoreAttack(ctx: Ctx, action: AttackAction): number {
+  const w = BOT_WEIGHTS;
+  const support = supportUnits(ctx.state, ctx.side, action.target).reduce((s, b) => s + (unitDef(ctx.state, b).support ?? 0), 0);
+  const p = previewCombat(ctx.view, action.unitIds, action.target, support);
+  const worst = p.attack - p.defenseMax;
+  const mid = p.attack - (p.defenseMin + p.defenseMax) / 2;
+  const t = tileAt(ctx.view, action.target);
+  const sources = new Set(action.unitIds.map((id) => unitById(ctx, id).at)).size;
+  const cost = sources * 1.2 + action.unitIds.length * 0.3;
+  if (worst >= 1) return w.attackSure + tileValue(t) * w.tileValue + Math.min(worst, 4) - cost;
+  if (mid >= w.attackMargin) return w.attackLikely + tileValue(t) * 2 + mid - cost - p.unknown;
+  return -10;
+}
+
+function victimsValue(ctx: Ctx, key: string): { value: number; count: number; vehicles: number } {
+  let value = 0;
+  let vehicles = 0;
+  const list = groundOf(ctx.view, key, ctx.enemy);
+  for (const u of list) {
+    if (!u.role) {
+      value += 2;
+      continue;
+    }
+    const d = unitDef(ctx.view, { side: ctx.enemy, role: u.role });
+    if (d.kind === 'decoy') continue;
+    value += d.cost / Math.max(1, d.hp) + (u.revealed && d.kind === 'artillery' ? 2 : 0);
+    if (d.kind === 'vehicle') vehicles += 1;
+  }
+  return { value, count: list.length, vehicles };
+}
+
+function scoreFire(ctx: Ctx, ids: string[], target: string): number {
+  const t = tileAt(ctx.view, target);
+  const batteries = ids.map((id) => ctx.state.units.find((u) => u.id === id)!);
+  const dmg = batteries.reduce((s, b) => s + fireDamage(ctx.state, b, tileOf(ctx.state, target)), 0);
+  const heavy = batteries.some((b) => unitDef(ctx.state, b).heavy);
+  const v = victimsValue(ctx, target);
+  let score = 0;
+  if (v.count > 0) score += Math.min(dmg, v.count * 2) * BOT_WEIGHTS.fireDamage * Math.max(1, v.value / v.count / 1.5);
+  if (heavy && (INFRASTRUCTURE.includes(t.terrain) || t.forts.some((f) => f !== 'mines'))) score += 3;
+  if (v.count > 0 && neighbors(keyToCoord(target)).some((n) => tileAt(ctx.view, coordToKey(n)).owner === ctx.side)) score += 1;
+  if (ctx.state.phase === 'prep') {
+    // Артподготовка вслепую: по укреплениям и ключевым клеткам у линии фронта.
+    score += 1 + t.forts.filter((f) => f !== 'mines').length * 1.5 + (t.keyPoint ? 1 : 0) + (isFront(ctx.view, target, ctx.enemy) ? 1 : 0);
+  }
+  return score;
+}
+
+function scoreSortie(ctx: Ctx, ids: string[], target: string): number {
+  const planes = ids.map((id) => unitById(ctx, id));
+  const defs = planes.map((p) => defOf(ctx, p));
+  const strikers = defs.filter((d) => d.airRole !== 'fighter');
+  const escorts = defs.length - strikers.length;
+  const t = tileAt(ctx.view, target);
+  const tc = keyToCoord(target);
+  const v = victimsValue(ctx, target);
+  const cover = TERRAIN[t.terrain].cover + (t.forts.includes('trench') ? 1 : 0) + (t.forts.includes('bunker') ? 1 : 0);
+  let score = 0;
+  for (const d of strikers) {
+    if (d.airRole === 'recon') {
+      const square = [tc, { col: tc.col + 1, row: tc.row }, { col: tc.col, row: tc.row + 1 }, { col: tc.col + 1, row: tc.row + 1 }]
+        .filter((c) => c.col < 8 && c.row < 8)
+        .map(coordToKey);
+      score += square.filter((k) => !ctx.view.visible.has(k) && tileAt(ctx.view, k).owner === ctx.enemy).length * 0.9;
+    } else if (d.airRole === 'bomber' && (INFRASTRUCTURE.includes(t.terrain) || t.terrain === 'airfield')) {
+      score += 5 + v.value * 0.5;
+    } else if (v.count > 0) {
+      const dmg = Math.max(1, (d.strike ?? 0) + (d.airRole === 'attack' && v.vehicles > 0 ? 2 : 0) - cover);
+      score += Math.min(dmg, v.count * 2) * BOT_WEIGHTS.fireDamage * Math.max(1, v.value / v.count / 1.5);
+    }
+  }
+  if (score === 0) return 0;
+  const fighters = ctx.view.units.filter((u) => {
+    if (u.side !== ctx.enemy || !u.role) return false;
+    const d = unitDef(ctx.view, { side: ctx.enemy, role: u.role });
+    return d.airRole === 'fighter' && distance(keyToCoord(u.at), tc) <= (d.radius ?? 0);
+  }).length;
+  const near = new Set([target, ...neighbors(tc).map(coordToKey)]);
+  const flak = ctx.view.units.filter(
+    (u) => u.side === ctx.enemy && u.role && near.has(u.at) && unitDef(ctx.view, { side: ctx.enemy, role: u.role }).traits?.includes('antiair'),
+  ).length;
+  score -= Math.max(0, fighters - escorts) * 3 + flak * strikers.length * 1.5;
+  return score;
+}
+
+function deployScore(ctx: Ctx, role: string, at: string, cost: number): number {
+  const def = unitDef(ctx.view, { side: ctx.side, role });
+  const supplyLeft = ctx.view.sides[ctx.side].supply - cost;
+  const holdsReaction = ctx.view.hand.some((c) => CARDS[c.cardId].type === 'reaction');
+  let score = BOT_WEIGHTS.deployBase + def.cost * 0.6;
+  if (ctx.side === 'defender' && holdsReaction && supplyLeft < 2) score -= 2.5;
+  if (def.kind === 'aircraft') return score;
+  if (def.kind === 'decoy') return TERRAIN[tileAt(ctx.view, at).terrain].closed ? 1 : 0;
+  const field = ctx.side === 'attacker' ? ctx.goals : ctx.front;
+  const d = field.get(at) ?? 9;
+  score -= d * 0.4;
+  if (def.kind === 'artillery' && isFront(ctx.view, at, ctx.side)) score -= 3;
+  if (ctx.side === 'defender') score += Math.max(0, ctx.need.get(at) ?? 0) * 0.3;
+  return score;
+}
+
+function scoreTactic(ctx: Ctx, cardId: string, target: string | undefined, legal: Action[]): number {
+  switch (cardId) {
+    case 'reserves':
+      return 4;
+    case 'nightAttack':
+      if (!isNight(ctx.view)) return 0;
+      return legal.some((a) => a.type === 'attack' && scoreAttack(ctx, a) > -10) || legal.some((a) => a.type === 'attack') ? 3 : 0;
+    case 'digIn': {
+      if (!target || !isFront(ctx.view, target, ctx.side)) return 0;
+      return 2 + Math.min(4, Math.max(0, threatOf(ctx, target) - defenseOf(ctx, target)) * 0.5);
+    }
+    case 'smoke': {
+      if (!target) return 0;
+      const exposed = ctx.enemyBatteries.some((b) => b.role && distance(keyToCoord(b.at), keyToCoord(target)) <= (unitDef(ctx.view, { side: ctx.enemy, role: b.role }).range ?? 0));
+      if (!exposed) return 0;
+      const value = groundOf(ctx.view, target, ctx.side).reduce((s, u) => s + defOf(ctx, u).cost, 0);
+      return value * 0.25;
+    }
+    case 'flank': {
+      const flankActs = legal.filter((a) => (a.type === 'move' || a.type === 'attack') && 'ABGH'.includes(actionTile(ctx, a)[0])).length;
+      return ctx.view.sides[ctx.side].orders <= 2 && flankActs > 0 ? 2.5 : 0;
+    }
+    default:
+      return 0;
+  }
+}
+
+function actionTile(ctx: Ctx, a: Action): string {
+  if (a.type === 'move' || a.type === 'attack') return unitById(ctx, a.unitIds[0]).at;
+  return 'D';
+}
+
+export function scoreAction(ctx: Ctx, action: Action, legal: Action[]): number {
+  switch (action.type) {
+    case 'move':
+      return scoreMove(ctx, action.unitIds, action.to);
+    case 'attack':
+      return scoreAttack(ctx, action);
+    case 'fire':
+      return scoreFire(ctx, action.unitIds, action.target);
+    case 'sortie':
+      return scoreSortie(ctx, action.unitIds, action.target);
+    case 'scoot':
+      return isFront(ctx.view, unitById(ctx, action.unitId).at, ctx.side) ? 2 : 0.7;
+    case 'deploy': {
+      const card = ctx.view.hand.find((c) => c.uid === action.uid)!;
+      const role = CARDS[card.cardId].unitId!;
+      return deployScore(ctx, role, action.at, card.free ? 0 : unitDef(ctx.view, { side: ctx.side, role }).cost);
+    }
+    case 'play': {
+      const card = ctx.view.hand.find((c) => c.uid === action.uid)!;
+      return scoreTactic(ctx, card.cardId, action.target, legal);
+    }
+    default:
+      return 0;
+  }
+}
+
+/* — Реакция — */
+
+/**
+  Атака объявлена: Оборона знает, кто и куда бьёт, поэтому расчёт идёт по фактической силе атаки.
+  Реакцию играет, только если она меняет исход или наказывает отбитую атаку.
+*/
+function chooseReaction(state: GameState, legal: Action[]): Action {
+  const action = state.pending!.action;
+  const r = computeCombat(state, action);
+  const tile = tileOf(state, action.target);
+  let best: { action: Action; score: number } = { action: { type: 'react', uid: null }, score: 0 };
+  const lost = r.outcome === 'broken' || r.outcome === 'rout';
+  for (const a of legal) {
+    if (a.type !== 'react' || !a.uid) continue;
+    const card = state.cards[enemyOf(state.active)].hand.find((c) => c.uid === a.uid)!;
+    let score = 0;
+    if (card.cardId === 'noStepBack' && lost) score = outcomeOf(r.diff - 2) === 'repelled' || outcomeOf(r.diff - 2) === 'routedAttack' ? 10 : tile.keyPoint ? 5 : 0;
+    if (card.cardId === 'barrage' && lost) score = outcomeOf(r.diff - 3) === 'repelled' || outcomeOf(r.diff - 3) === 'routedAttack' ? 11 : 3;
+    if (card.cardId === 'counterattack' && !lost) score = 3 + action.unitIds.length;
+    if (card.cardId === 'fallBack' && r.outcome === 'rout') score = 4;
+    if (score > best.score) best = { action: a, score };
+  }
+  void OUTCOME_NAMES;
+  return best.action;
+}
+
+/* — Выбор действия — */
+
+/** Следующее действие бота за сторону, которой сейчас решать (ходящая или отвечающая на атаку). */
+export function botAction(state: GameState): Action {
+  const side: Side = state.pending ? enemyOf(state.active) : state.active;
+  const legal = getLegalActions(state, side);
+  if (state.pending) return chooseReaction(state, legal);
+  if (state.phase === 'setup') return { type: 'ready' };
+
+  const ctx = makeCtx(state, side);
+  let best: Action | null = null;
+  let bestScore = BOT_WEIGHTS.threshold;
+  for (const a of legal) {
+    if (a.type === 'endTurn' || a.type === 'ready' || a.type === 'rebase') continue;
+    const s = scoreAction(ctx, a, legal);
+    if (s > bestScore) {
+      best = a;
+      bestScore = s;
+    }
+  }
+  if (best) return best;
+  return state.phase === 'prep' ? { type: 'ready' } : { type: 'endTurn' };
+}

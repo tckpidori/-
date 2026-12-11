@@ -2,6 +2,16 @@ import { useState } from 'react';
 import { NATIONS } from '../data/nations';
 import { STANDARD } from '../data/scenarios/standard';
 import type { NewGameOptions } from '../engine/game';
+import type { Side } from '../engine/types';
+
+export type Bots = Record<Side, boolean>;
+
+const MODES: { id: string; label: string; note: string; bots: Bots }[] = [
+  { id: 'attacker', label: 'За Атакующего', note: 'против бота-Обороны', bots: { attacker: false, defender: true } },
+  { id: 'defender', label: 'За Оборону', note: 'против бота-Атакующего', bots: { attacker: true, defender: false } },
+  { id: 'hotseat', label: 'Вдвоём', note: 'за одним экраном, с передачей хода', bots: { attacker: false, defender: false } },
+  { id: 'bots', label: 'Бот против бота', note: 'посмотреть, как играют боты', bots: { attacker: true, defender: true } },
+];
 
 const DURATIONS: { days: number | null; label: string; note: string }[] = [
   { days: 10, label: '10 суток', note: '30 раундов, быстрая партия' },
@@ -20,7 +30,8 @@ function initialSeed() {
   return Number.isInteger(fromUrl) && fromUrl > 0 ? fromUrl : randomSeed();
 }
 
-export function StartMenu({ onStart }: { onStart: (options: NewGameOptions) => void }) {
+export function StartMenu({ onStart }: { onStart: (options: NewGameOptions, bots: Bots) => void }) {
+  const [mode, setMode] = useState('attacker');
   const [days, setDays] = useState<number | null>(STANDARD.days);
   const [setup, setSetup] = useState(true);
   const [seed, setSeed] = useState(initialSeed);
@@ -28,13 +39,26 @@ export function StartMenu({ onStart }: { onStart: (options: NewGameOptions) => v
   return (
     <main className="menu">
       <section className="menu__box">
-        <p className="menu__kicker">Сценарий «{STANDARD.name}» · игра вдвоём за одним экраном</p>
+        <p className="menu__kicker">Сценарий «{STANDARD.name}»</p>
         <h2 className="menu__title">Новая партия</h2>
         <p className="menu__sides">
           <span className="menu__side menu__side--attacker">Атакующий — {NATIONS.su.name}</span>
           <span className="menu__vs">против</span>
           <span className="menu__side menu__side--defender">Оборона — {NATIONS.de.name}</span>
         </p>
+
+        <fieldset className="menu__group">
+          <legend>Режим</legend>
+          <div className="menu__options">
+            {MODES.map((m) => (
+              <label key={m.id} className={`menu__option${mode === m.id ? ' is-active' : ''}`}>
+                <input type="radio" name="mode" checked={mode === m.id} onChange={() => setMode(m.id)} />
+                <b>{m.label}</b>
+                <small>{m.note}</small>
+              </label>
+            ))}
+          </div>
+        </fieldset>
 
         <fieldset className="menu__group">
           <legend>Длительность</legend>
@@ -73,7 +97,7 @@ export function StartMenu({ onStart }: { onStart: (options: NewGameOptions) => v
           <small>Сид задаёт погоду и порядок карт в колодах: с тем же сидом партия повторится.</small>
         </p>
 
-        <button className="btn menu__start" onClick={() => onStart({ days, setup, seed })}>
+        <button className="btn menu__start" onClick={() => onStart({ days, setup, seed }, MODES.find((m) => m.id === mode)!.bots)}>
           Начать
         </button>
       </section>

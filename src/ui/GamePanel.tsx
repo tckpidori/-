@@ -72,6 +72,8 @@ export interface GamePanelProps {
   onSwitchToFire: () => void;
   onToggleSupply: () => void;
   onEndTurn: () => void;
+  /** Сейчас решает бот: кнопки хода недоступны. */
+  locked?: boolean;
 }
 
 export function GamePanel(props: GamePanelProps) {
@@ -121,8 +123,8 @@ export function GamePanel(props: GamePanelProps) {
             </>
           )}
         </div>
-        <button className="gpanel__end" onClick={props.onEndTurn}>
-          {endLabel}
+        <button className="gpanel__end" onClick={props.onEndTurn} disabled={props.locked}>
+          {props.locked ? 'Ход бота…' : endLabel}
         </button>
       </div>
 

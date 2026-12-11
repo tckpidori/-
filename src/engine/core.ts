@@ -98,6 +98,8 @@ export interface GameState {
   nextCard: number;
   effects: Effects;
   pending: PendingAttack | null;
+  /** Счётчики для симуляции: потери сторон (без макетов) и гибель в котле. */
+  stats: { lost: Record<Side, number>; cauldron: number };
   map: GameMap;
   units: Unit[];
   nextUnit: number;

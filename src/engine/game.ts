@@ -98,6 +98,7 @@ export function newGame(options: NewGameOptions = {}): GameState {
     nextCard: 1,
     effects: { nightAttack: { attacker: 0, defender: 0 }, flankOrders: 0, scoot: null, smoke: {} },
     pending: null,
+    stats: { lost: { attacker: 0, defender: 0 }, cauldron: 0 },
     map: parseScenarioMap(scenario),
     units: [],
     nextUnit: 1,
@@ -357,6 +358,9 @@ function damage(state: GameState, unit: Unit, amount: number) {
   unit.hp = unitDef(state, unit).kind === 'decoy' ? 0 : unit.hp - amount;
 }
 
+/** Причины гибели, которые считаются котлом. */
+const CAULDRON_REASONS = ['некуда отступить', 'без снабжения'];
+
 function removeDead(state: GameState, reason: string) {
   const dead = state.units.filter((u) => u.hp <= 0);
   for (const u of dead) {
@@ -367,6 +371,8 @@ function removeDead(state: GameState, reason: string) {
   for (const side of ['attacker', 'defender'] as Side[]) {
     const lost = dead.filter((u) => u.side === side && unitDef(state, u).kind !== 'decoy').length;
     if (lost > 0) state.morale[side] -= lost;
+    state.stats.lost[side] += lost;
+    if (CAULDRON_REASONS.includes(reason)) state.stats.cauldron += lost;
   }
 }
 
