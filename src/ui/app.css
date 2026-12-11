@@ -1,0 +1,231 @@
+.app {
+  min-height: 100vh;
+  padding: 0 1.5rem 3rem;
+}
+
+/* — Верхняя строка — */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem 2rem;
+  padding: 1rem 0 1.2rem;
+}
+
+.topbar__title {
+  margin: 0;
+  font-weight: 800;
+  font-size: 1.6rem;
+  color: #fff;
+}
+
+.topbar__scenario {
+  margin: 0 0 0 auto;
+  color: var(--muted-on-felt);
+}
+
+.tabs {
+  display: flex;
+  padding: 0.25rem;
+  background: rgb(0 0 0 / 0.25);
+  border-radius: 999px;
+}
+
+.tabs button {
+  padding: 0.4rem 1.1rem;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  font-weight: 500;
+  color: var(--muted-on-felt);
+  cursor: pointer;
+}
+
+.tabs button:hover {
+  color: #fff;
+}
+
+.tabs button.is-active {
+  background: var(--gold);
+  color: var(--ink);
+}
+
+/* — Экран карты — */
+
+.board {
+  display: grid;
+  grid-template-columns: minmax(0, 860px) minmax(250px, 300px);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+@media (max-width: 920px) {
+  .board {
+    grid-template-columns: 1fr;
+  }
+}
+
+.panel {
+  padding: 1rem;
+  color: var(--ink);
+  background: var(--panel);
+  border-radius: 0.9rem;
+  box-shadow: 0 1rem 2rem -1rem rgb(0 0 0 / 0.6);
+}
+
+.panel__empty {
+  margin: 0 0 1rem;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+
+.panel__head {
+  display: flex;
+  gap: 0.85rem;
+  align-items: center;
+}
+
+.panel__thumb {
+  flex: none;
+  width: 4.5rem;
+  height: 4.5rem;
+  border-radius: 0.5rem;
+  background: #94a568 center / cover;
+  box-shadow: 0 3px 0 #5b4a33;
+}
+
+.panel__coord {
+  margin: 0;
+  font-weight: 700;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+}
+
+.panel__title {
+  margin: 0.05rem 0;
+  font-weight: 700;
+  font-size: 1.35rem;
+  line-height: 1.1;
+}
+
+.panel__owner {
+  margin: 0;
+  font-weight: 500;
+  font-size: 0.9rem;
+}
+
+.panel__owner--attacker {
+  color: var(--side-attacker);
+}
+
+.panel__owner--defender {
+  color: var(--side-defender);
+}
+
+.panel__note {
+  margin: 0.9rem 0;
+  line-height: 1.45;
+}
+
+.panel__facts {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.4rem;
+  margin: 0;
+}
+
+.panel__facts div {
+  padding: 0.45rem 0.3rem;
+  text-align: center;
+  background: #e8e3d4;
+  border-radius: 0.5rem;
+}
+
+.panel__facts dt {
+  font-size: 0.7rem;
+  color: var(--ink-soft);
+}
+
+.panel__facts dd {
+  margin: 0.1rem 0 0;
+  font-weight: 800;
+  font-size: 1.15rem;
+}
+
+.panel__income {
+  margin: 0.7rem 0 0;
+  font-weight: 500;
+  color: #6b5413;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  margin: 1rem 0 0;
+  padding: 0.8rem 0 0;
+  list-style: none;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+  border-top: 1px solid #ddd6c4;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.legend__swatch {
+  width: 1.4rem;
+  height: 0.35rem;
+  border-radius: 1rem;
+}
+
+.legend__swatch--attacker {
+  background: var(--side-attacker);
+}
+
+.legend__swatch--defender {
+  background: var(--side-defender);
+}
+
+.legend__objective {
+  width: 0.9rem;
+  height: 0.9rem;
+  border-radius: 50%;
+  background: radial-gradient(circle, #1f2522 0 22%, var(--gold) 23%);
+}
+
+/* — Галерея карточек — */
+
+.gallery__group + .gallery__group {
+  margin-top: 2.5rem;
+}
+
+.gallery__head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.3rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.gallery__head h2 {
+  margin: 0;
+  font-weight: 700;
+  font-size: 1.4rem;
+  color: #fff;
+}
+
+.gallery__head p {
+  margin: 0;
+  color: var(--muted-on-felt);
+}
+
+.gallery__cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+}

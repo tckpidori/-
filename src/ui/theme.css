@@ -1,0 +1,63 @@
+/*
+  Стиль «чистая настолка»: зелёное сукно стола, карты с цветной рамкой по категории,
+  клетки карты — модульные плитки-диорамы. Стороны: красный — Атакующий, синий — Оборона.
+*/
+:root {
+  --felt: #24352d;
+  --felt-light: #2f463b;
+  --felt-line: #3c5749;
+  --text-on-felt: #e9efe6;
+  --muted-on-felt: #a9bcae;
+
+  --ink: #1f2522;
+  --ink-soft: #55605a;
+  --panel: #f6f3ea;
+
+  --side-attacker: #d2412f;
+  --side-defender: #2f6fd0;
+  --gold: #e3b23c;
+
+  /* категории карт */
+  --cat-infantry: #5b7f35;
+  --cat-gun: #2c8580;
+  --cat-vehicle: #56677d;
+  --cat-artillery: #c4632a;
+  --cat-aircraft: #3a8fcf;
+  --cat-decoy: #9c8455;
+  --cat-tactic: #c9961c;
+  --cat-reaction: #b8394a;
+
+  --font: 'Rubik', system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  color: var(--text-on-felt);
+  font-family: var(--font);
+  background-color: var(--felt);
+  background-image: radial-gradient(ellipse at 50% 0%, var(--felt-light), var(--felt) 70%);
+  background-attachment: fixed;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

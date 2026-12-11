@@ -1,0 +1,65 @@
+import type { AirfieldDef, Side } from '../../engine/types';
+
+export interface ScenarioDef {
+  id: string;
+  name: string;
+  /** Ряды сверху вниз: ряд 8 → ряд 1. Символы через пробел, `*` — ключевая точка. */
+  terrain: string[];
+  /** Владельцы, ряды сверху вниз. A — Атакующий, D — Оборона, - — никто. */
+  owners: string[];
+  airfields: (AirfieldDef & { owner: Side })[];
+  days: number;
+  income: Record<Side, number>;
+  startSupply: Record<Side, number>;
+  startForces: Record<Side, { ground: Record<string, number>; air: Record<string, Record<string, number>> }>;
+  echelons: { day: number; side: Side; units: Record<string, number> }[];
+}
+
+export const STANDARD: ScenarioDef = {
+  id: 'standard',
+  name: 'Стандартный',
+  terrain: [
+    'Л П Ж Ш П А Л П', // 8
+    'Д Л П К П Л Д Б', // 7
+    'П В* Л Г* Г* Аг К Л', // 6
+    'Б П Д Г* Г* П В* П', // 5
+    'Р М Р Р Р Р М Р', // 4
+    'Б Л П Д П Л Д П', // 3
+    'Л П К П Л К Б Д', // 2
+    'П Ж П Ш А Л П Л', // 1
+  ],
+  owners: [
+    'DDDDDDDD', // 8
+    'DDDDDDDD', // 7
+    'DDDDDDDD', // 6
+    'DDDDDDDD', // 5
+    '-D----D-', // 4
+    'DDAAADDD', // 3
+    'AAAAAAAA', // 2
+    'AAAAAAAA', // 1
+  ],
+  airfields: [
+    { at: 'E1', kind: 'main', capacity: 4, owner: 'attacker' },
+    { at: 'F8', kind: 'main', capacity: 3, owner: 'defender' },
+    { at: 'F6', kind: 'city', capacity: 2, owner: 'defender', cityTiles: ['D5', 'E5', 'D6', 'E6'] },
+  ],
+  days: 15,
+  income: { attacker: 7, defender: 3 },
+  startSupply: { attacker: 6, defender: 4 },
+  startForces: {
+    attacker: {
+      ground: { rifle: 4, assault: 2, sapper: 2, recon: 1, mediumtank: 2, lighttank: 1, mortar: 2, divgun: 1 },
+      air: { E1: { fighter: 2, attackplane: 1 } },
+    },
+    defender: {
+      ground: { rifle: 7, atgun: 2, aagun: 1, sapper: 1, recon: 1, mediumtank: 1, mortar: 1, divgun: 2 },
+      air: { F8: { fighter: 1 }, F6: { attackplane: 1 } },
+    },
+  },
+  echelons: [
+    { day: 4, side: 'attacker', units: { mediumtank: 2, howitzer: 1, rifle: 2 } },
+    { day: 6, side: 'defender', units: { mediumtank: 1, rifle: 2, atgun: 1, attackplane: 1 } },
+    { day: 9, side: 'attacker', units: { bomber: 2, assault: 2, heavytank: 1 } },
+    { day: 11, side: 'defender', units: { rifle: 3, divgun: 1, heavytank: 1, fighter: 1 } },
+  ],
+};
