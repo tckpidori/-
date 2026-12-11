@@ -222,3 +222,36 @@
   margin: 0.2rem 0 0;
   padding-left: 1.2rem;
 }
+
+/* Сапёры */
+
+.badge--pontoon {
+  color: #fff;
+  background: #4d6b55;
+}
+
+.badge--build {
+  color: #1b1b14;
+  background: var(--gold);
+}
+
+.engineer {
+  margin-top: 0.7rem;
+}
+
+.engineer h3 {
+  margin: 0 0 0.35rem;
+  font-size: 0.9rem;
+}
+
+.engineer__list {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.engineer__list .btn {
+  justify-self: stretch;
+  justify-content: flex-start;
+  text-align: left;
+  font-size: 0.82rem;
+}

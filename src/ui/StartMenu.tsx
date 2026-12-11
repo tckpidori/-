@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { NATIONS } from '../data/nations';
-import { PHASE_NAMES } from '../data/rules';
+import { PHASE_NAMES, RULES } from '../data/rules';
 import { STANDARD } from '../data/scenarios/standard';
 import { SIDE_NAMES, timeOf, type GameState, type NewGameOptions } from '../engine/game';
 import type { Side } from '../engine/types';
@@ -154,7 +154,7 @@ export function StartMenu({
             <label className={`menu__option${setup ? ' is-active' : ''}`}>
               <input type="radio" name="setup" checked={setup} onChange={() => setSetup(true)} />
               <b>Подготовка к бою</b>
-              <small>Оборона расставляет силы и 12 очков укреплений, Атакующий — свои силы, затем артподготовка</small>
+              <small>Оборона расставляет силы и {RULES.fortificationPoints} очков укреплений, Атакующий — свои силы, затем артподготовка</small>
             </label>
             <label className={`menu__option${!setup ? ' is-active' : ''}`}>
               <input type="radio" name="setup" checked={!setup} onChange={() => setSetup(false)} />

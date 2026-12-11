@@ -392,12 +392,15 @@ describe('погода', () => {
 });
 
 describe('подготовка к бою', () => {
-  it('Оборона тратит не больше 12 очков укреплений; авто-расстановка возвращает схему', () => {
+  it('Оборона тратит не больше 14 очков укреплений; авто-расстановка возвращает схему', () => {
     let s = newGame({ setup: true });
     expect(s.phase).toBe('setup');
     expect(s.active).toBe('defender');
     expect(fortPointsUsed(s)).toBe(12);
-    expect(() => applyAction(s, { type: 'fortify', at: 'C6', fort: 'trench' })).toThrow(/очков/);
+    s = applyAction(s, { type: 'fortify', at: 'C6', fort: 'mines' });
+    expect(fortPointsUsed(s)).toBe(14);
+    expect(() => applyAction(s, { type: 'fortify', at: 'C7', fort: 'trench' })).toThrow(/очков/);
+    s = applyAction(s, { type: 'unfortify', at: 'C6', fort: 'mines' });
     s = applyAction(s, { type: 'unfortify', at: 'D5', fort: 'bunker' });
     s = applyAction(s, { type: 'fortify', at: 'C6', fort: 'trench' });
     expect(fortPointsUsed(s)).toBe(10);

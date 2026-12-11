@@ -14,7 +14,7 @@ export interface ScenarioDef {
   startForces: Record<Side, { ground: Record<string, number>; air: Record<string, Record<string, number>> }>;
   /** Стартовая расстановка наземных сил: клетка → роли. Должна совпадать со startForces. */
   startLayout: Record<Side, Record<string, string[]>>;
-  /** Укрепления Обороны по умолчанию (12 очков, 5.2) — для авто-расстановки. */
+  /** Стартовые укрепления Обороны по умолчанию (12 очков) — для авто-расстановки; остаток бот достраивает сам. */
   fortifications: Record<string, FortId[]>;
   echelons: { day: number; side: Side; units: Record<string, number> }[];
   /** Цель Атакующего (10.2): держать cityNeed клеток города и хотя бы одну высоту. */

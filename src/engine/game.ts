@@ -23,6 +23,7 @@ import {
   type AttackAction,
   type AirfieldState,
   type CardInst,
+  type EngineerTask,
   type FireAction,
   type SortieAction,
   type GameState,
@@ -488,6 +489,7 @@ function enterEnemyTile(state: GameState, group: Unit[], key: string) {
     }
   }
   tile.forts = tile.forts.filter((f) => f !== 'mines' && f !== 'obstacle');
+  if (tile.build) delete tile.build;
   const loser = tile.owner;
   tile.owner = side;
   if (side === 'attacker') state.capturesToday += 1;
@@ -866,7 +868,9 @@ export function fireTargets(state: GameState, unitIds: string[], visible?: Set<s
   const range = Math.min(...batteries.map((b) => unitDef(state, b).range ?? 0));
   for (const t of state.map.tiles) {
     const key = coordToKey(t.coord);
-    if (t.owner === state.active || TERRAIN[t.terrain].capacity === 0) continue;
+    // Река — цель, только если на ней чужая стройка понтона.
+    const enemyBuild = !!t.build && t.build.side !== state.active;
+    if (t.owner === state.active || (TERRAIN[t.terrain].capacity === 0 && !enemyBuild)) continue;
     if (distance(from, t.coord) > range || isSmoked(state, key)) continue;
     if (prep || seen.has(key) || INFRASTRUCTURE.includes(t.terrain)) out.add(key);
   }
@@ -894,6 +898,27 @@ function distribute(state: GameState, units: Unit[], amount: number) {
   }
 }
 
+/** Мост или понтон → река; кто стоял на переправе — гибнет. Взорванный мост сапёры могут восстановить. */
+function destroyCrossing(state: GameState, key: string) {
+  const tile = tileOf(state, key);
+  const bridge = tile.terrain === 'bridge';
+  tile.terrain = 'river';
+  tile.owner = null;
+  tile.forts = [];
+  tile.blownBridge = bridge;
+  for (const u of groundAt(state, key)) u.hp = 0;
+  log(state, `${bridge ? 'Мост' : 'Переправа'} ${key} взорван${bridge ? '' : 'а'}.`);
+  removeDead(state, 'переправа взорвана');
+}
+
+/** Огонь по стройке сапёров противника сбрасывает её прогресс. */
+function stopBuild(state: GameState, key: string) {
+  const tile = tileOf(state, key);
+  if (!tile.build || tile.build.side === state.active) return;
+  log(state, `Огонь сорвал стройку на ${key}: ${tile.build.what === 'pontoon' ? 'понтон' : 'полевой аэродром'} придётся начинать заново.`);
+  delete tile.build;
+}
+
 const FORT_REMOVAL_ORDER = ['bunker', 'trench', 'obstacle', 'mines'] as const;
 
 /** Тяжёлый огонь по объекту и укреплениям (6.4, 7.5). */
@@ -908,12 +933,8 @@ function heavyHit(state: GameState, key: string) {
   if (tile.terrain === 'city') {
     tile.terrain = 'ruins';
     log(state, `Город ${key} превращён в руины.`);
-  } else if (tile.terrain === 'bridge') {
-    tile.terrain = 'river';
-    tile.owner = null;
-    for (const u of groundAt(state, key)) u.hp = 0;
-    log(state, `Мост ${key} взорван.`);
-    removeDead(state, 'мост взорван');
+  } else if (tile.terrain === 'bridge' || tile.terrain === 'pontoon') {
+    destroyCrossing(state, key);
   } else if (airfieldAt(state, key)) {
     strikeAirfield(state, key);
   } else if (['command', 'station'].includes(tile.terrain) && !tile.damaged) {
@@ -949,6 +970,7 @@ function resolveFire(state: GameState, action: FireAction) {
   log(state, `${prep ? 'Артподготовка. ' : ''}${names}: огонь по ${action.target}, урон ${total}.`);
   distribute(state, victims, total);
   if (target.owner) state.suppressed[action.target] = nextTurnOf(state, target.owner);
+  stopBuild(state, action.target);
 
   if (batteries.some((b) => unitDef(state, b).heavy)) heavyHit(state, action.target);
   if (batteries.some((b) => unitDef(state, b).rocket)) {
@@ -1331,6 +1353,185 @@ export function scootTargets(state: GameState, unitId: string): Set<string> {
   return out;
 }
 
+/* — Сапёры: инженерные приказы (8, 7.6) — */
+
+export interface EngineerOption {
+  task: EngineerTask;
+  at: string;
+  label: string;
+}
+
+export const ENGINEER_TASK_NAMES: Record<EngineerTask, string> = {
+  trench: 'Окоп',
+  mines: 'Мины',
+  clear: 'Разминирование',
+  blowBridge: 'Взорвать переправу',
+  pontoon: 'Понтон',
+  repair: 'Ремонт',
+  fieldAirfield: 'Полевой аэродром',
+};
+
+const REPAIRABLE: Tile['terrain'][] = ['command', 'station', 'airfield'];
+
+export function isEngineer(state: Pick<GameState, 'sides'>, u: Pick<Unit, 'side' | 'role'>): boolean {
+  return !!unitDef(state, u).traits?.includes('engineer');
+}
+
+/** Почему сапёры не могут работать (null — могут). */
+export function engineerBlock(state: GameState, u: Unit): string | null {
+  if (state.phase !== 'play') return 'Инженерные работы — только в бою';
+  if (u.side !== state.active) return 'Это не ваши сапёры';
+  if (!isEngineer(state, u)) return `${unitDef(state, u).title} — не сапёры`;
+  if (u.acted) return 'Сапёры уже действовали в этот ход';
+  if (isSuppressed(state, u.at)) return 'Клетка подавлена';
+  if (!ordersAvailable(state, [u.at])) return 'Нет приказов';
+  return null;
+}
+
+function steps(tile: Tile, what: 'pontoon' | 'airfield', side: Side): number {
+  return tile.build && tile.build.what === what && tile.build.side === side ? tile.build.done : 0;
+}
+
+/** Есть ли у стороны полевой аэродром — готовый или в стройке на другой клетке. */
+function hasFieldAirfield(state: GameState, side: Side, except: string): boolean {
+  if (state.airfields.some((a) => a.kind === 'field' && tileOf(state, a.at).owner === side)) return true;
+  return state.map.tiles.some((t) => t.build?.what === 'airfield' && t.build.side === side && coordToKey(t.coord) !== except);
+}
+
+/** Что могут сделать эти сапёры сейчас: задача, клетка и подпись для кнопки. */
+export function engineerOptions(state: GameState, unitId: string): EngineerOption[] {
+  const u = state.units.find((x) => x.id === unitId);
+  if (!u || engineerBlock(state, u)) return [];
+  const side = u.side;
+  const out: EngineerOption[] = [];
+  const here = u.at;
+  const near = neighbors(keyToCoord(here)).map(coordToKey);
+  const tile = tileOf(state, here);
+  const E = RULES.engineer;
+
+  if (!['bridge', 'pontoon'].includes(tile.terrain)) {
+    if (!tile.forts.includes('trench')) out.push({ task: 'trench', at: here, label: `Окоп на ${here}` });
+    if (!tile.forts.includes('mines')) out.push({ task: 'mines', at: here, label: `Мины на ${here} — противник их не видит` });
+  }
+
+  for (const k of [here, ...near]) {
+    const t = tileOf(state, k);
+    const adjacent = k !== here;
+    // Разминирование: чужие соседние клетки. Мин противника не видно — проверить можно любую.
+    if (adjacent && t.owner !== side && TERRAIN[t.terrain].capacity > 0) {
+      const obstacle = t.forts.includes('obstacle');
+      out.push({ task: 'clear', at: k, label: obstacle ? `Разобрать заграждение на ${k} (и снять мины, если есть)` : `Разминировать ${k}` });
+    }
+    if (adjacent && (t.terrain === 'bridge' || t.terrain === 'pontoon') && groundAt(state, k).length === 0) {
+      out.push({ task: 'blowBridge', at: k, label: `Взорвать ${t.terrain === 'bridge' ? 'мост' : 'переправу'} ${k}` });
+    }
+    if (adjacent && t.terrain === 'river') {
+      const done = steps(t, 'pontoon', side);
+      // Под носом у противника понтон не навести: рядом с рекой не должно быть его рот.
+      const contested = neighbors(keyToCoord(k)).some((c) => groundAt(state, coordToKey(c)).some((x) => x.side !== side));
+      if (!contested) out.push({ task: 'pontoon', at: k, label: `Навести понтон на ${k} · шаг ${done + 1} из ${E.pontoonSteps}` });
+      if (t.blownBridge) out.push({ task: 'repair', at: k, label: `Восстановить мост ${k}` });
+    }
+    if (t.owner === side && t.damaged && REPAIRABLE.includes(t.terrain)) {
+      out.push({ task: 'repair', at: k, label: `Починить: ${TERRAIN[t.terrain].name.toLowerCase()} ${k}` });
+    }
+    if (
+      t.owner === side &&
+      t.terrain === 'field' &&
+      groundAt(state, k).length <= TERRAIN.airfield.capacity &&
+      !hasFieldAirfield(state, side, k) &&
+      suppliedTiles(state.map, side).has(k)
+    ) {
+      const done = steps(t, 'airfield', side);
+      if (done > 0 || state.sides[side].supply >= E.fieldAirfieldCost) {
+        out.push({
+          task: 'fieldAirfield',
+          at: k,
+          label: `Полевой аэродром на ${k} · шаг ${done + 1} из ${E.fieldAirfieldSteps}${done === 0 ? ` · ${E.fieldAirfieldCost} ⛽` : ''}`,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+function resolveEngineer(state: GameState, action: { unitId: string; task: EngineerTask; at: string }) {
+  const u = findUnit(state, action.unitId);
+  const block = engineerBlock(state, u);
+  if (block) throw new Error(block);
+  if (!engineerOptions(state, u.id).some((o) => o.task === action.task && o.at === action.at)) {
+    throw new Error(`Сапёры не могут: ${ENGINEER_TASK_NAMES[action.task].toLowerCase()} на ${action.at}`);
+  }
+  const side = u.side;
+  const key = action.at;
+  const tile = tileOf(state, key);
+  const E = RULES.engineer;
+  spendOrders(state, [u.at]);
+  u.acted = true;
+
+  switch (action.task) {
+    case 'trench':
+      tile.forts.push('trench');
+      log(state, `Сапёры вырыли окоп на ${key}.`);
+      break;
+    case 'mines':
+      tile.forts.push('mines');
+      log(state, `Сапёры заминировали ${key}.`, side);
+      break;
+    case 'clear': {
+      const found = (['obstacle', 'mines'] as const).filter((f) => tile.forts.includes(f));
+      tile.forts = tile.forts.filter((f) => f !== 'obstacle' && f !== 'mines');
+      if (found.length === 0) log(state, `Сапёры проверили ${key}: мин нет.`, side);
+      else log(state, `Сапёры сняли на ${key}: ${found.map((f) => (f === 'mines' ? 'мины' : 'заграждение')).join(' и ')}.`);
+      break;
+    }
+    case 'blowBridge':
+      destroyCrossing(state, key);
+      break;
+    case 'pontoon': {
+      const done = steps(tile, 'pontoon', side) + 1;
+      if (done >= E.pontoonSteps) {
+        delete tile.build;
+        tile.terrain = 'pontoon';
+        tile.owner = side;
+        tile.blownBridge = false;
+        log(state, `${SIDE_NAMES[side]} навёл переправу на ${key}.`);
+      } else {
+        tile.build = { what: 'pontoon', side, done };
+        log(state, `Сапёры наводят понтон на ${key}: ${done} из ${E.pontoonSteps}.`);
+      }
+      break;
+    }
+    case 'repair':
+      if (tile.terrain === 'river') {
+        tile.terrain = 'bridge';
+        tile.owner = side;
+        tile.blownBridge = false;
+        delete tile.build;
+        log(state, `Сапёры восстановили мост ${key}.`);
+      } else {
+        tile.damaged = false;
+        tile.repair = 0;
+        log(state, `Сапёры починили: ${TERRAIN[tile.terrain].name.toLowerCase()} ${key}.`);
+      }
+      break;
+    case 'fieldAirfield': {
+      const done = steps(tile, 'airfield', side) + 1;
+      if (done === 1) state.sides[side].supply -= E.fieldAirfieldCost;
+      if (done >= E.fieldAirfieldSteps) {
+        delete tile.build;
+        tile.terrain = 'airfield';
+        state.airfields.push({ at: key, kind: 'field', capacity: E.fieldAirfieldCapacity });
+        log(state, `${SIDE_NAMES[side]} построил полевой аэродром на ${key}.`);
+      } else {
+        tile.build = { what: 'airfield', side, done };
+        log(state, `Сапёры строят полевой аэродром на ${key}: ${done} из ${E.fieldAirfieldSteps}${done === 1 ? ` (−${E.fieldAirfieldCost} ⛽)` : ''}.`, side);
+      }
+      break;
+    }
+  }
+}
+
 /* — Подготовка к бою (5) — */
 
 export function fortPointsUsed(state: GameState): number {
@@ -1515,6 +1716,10 @@ export function applyAction(prev: GameState, action: Action): GameState {
       resolveAttack(state, pendingAction, reaction);
       break;
     }
+
+    case 'engineer':
+      resolveEngineer(state, action);
+      break;
 
     case 'scoot': {
       if (!scootTargets(state, action.unitId).has(action.to)) throw new Error('Батарея не может сменить позицию сюда');

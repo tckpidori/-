@@ -160,6 +160,20 @@ function makeCtx(state: GameState, side: Side): Ctx {
     const value = tileValue(tileAt(view, k));
     ctx.need.set(k, threatOf(ctx, k) + (side === 'defender' ? value * 0.8 : 0) - defenseOf(ctx, k));
   }
+  // Оборона: пустые клетки берега напротив противника — там Атакующий наведёт понтон. Рота на берегу стройку запрещает.
+  if (side === 'defender') {
+    for (const k of keys) {
+      const t = tileAt(view, k);
+      if (t.terrain !== 'river') continue;
+      const around = neighbors(keyToCoord(k)).map(coordToKey);
+      if (!around.some((n) => tileAt(view, n).owner === enemy)) continue;
+      const building = t.build?.side === enemy;
+      for (const n of around) {
+        if (tileAt(view, n).owner !== side || groundOf(view, n, side).length > 0) continue;
+        ctx.need.set(n, Math.max(ctx.need.get(n) ?? 0, building ? 6 : 1.5));
+      }
+    }
+  }
   // Свой штаб: если противник в двух клетках — держать там гарнизон.
   const hq = keys.find((k) => tileAt(view, k).terrain === 'hq' && tileAt(view, k).owner === side);
   if (hq) {
@@ -277,6 +291,9 @@ function scoreFire(ctx: Ctx, ids: string[], target: string): number {
   let score = 0;
   if (v.count > 0) score += Math.min(dmg, v.count * 2) * BOT_WEIGHTS.fireDamage * Math.max(1, v.value / v.count / 1.5);
   if (heavy && (INFRASTRUCTURE.includes(t.terrain) || t.forts.some((f) => f !== 'mines'))) score += 3;
+  if (heavy && t.terrain === 'pontoon' && t.owner === ctx.enemy) score += 5;
+  // Стройка противника (понтон, полевой аэродром): огонь сбрасывает прогресс.
+  if (t.build && t.build.side === ctx.enemy) score += 3 + t.build.done * 2;
   if (v.count > 0 && neighbors(keyToCoord(target)).some((n) => tileAt(ctx.view, coordToKey(n)).owner === ctx.side)) score += 1;
   if (ctx.state.phase === 'prep') {
     // Артподготовка вслепую: по укреплениям и ключевым клеткам у линии фронта.
@@ -365,6 +382,37 @@ function scoreTactic(ctx: Ctx, cardId: string, target: string | undefined, legal
   }
 }
 
+/** Сапёры: Атакующий наводит понтоны и разбирает заграждения, Оборона минирует передовую и взрывает мосты под угрозой. */
+function scoreEngineer(ctx: Ctx, a: Extract<Action, { type: 'engineer' }>): number {
+  const t = tileAt(ctx.view, a.at);
+  const near = neighbors(keyToCoord(a.at)).map((n) => tileAt(ctx.view, coordToKey(n)));
+  const enemyNear = near.some((n) => n.owner === ctx.enemy);
+  switch (a.task) {
+    case 'repair':
+      return 4;
+    case 'trench':
+      if (!isFront(ctx.view, a.at, ctx.side)) return 0;
+      return 1.2 + Math.min(3, Math.max(0, threatOf(ctx, a.at) - defenseOf(ctx, a.at)) * 0.5);
+    case 'mines':
+      return ctx.side === 'defender' && isFront(ctx.view, a.at, ctx.side) ? 1 + tileValue(t) * 0.2 : 0;
+    case 'clear':
+      if (ctx.side !== 'attacker') return 0;
+      if (t.forts.includes('obstacle')) return 2.5;
+      return tileValue(t) >= 3 && (ctx.goals.get(a.at) ?? 9) <= 1 ? 0.8 : 0;
+    case 'blowBridge':
+      // Оборона рвёт мост, к которому вышел противник; Атакующему мосты нужны самому.
+      if (ctx.side !== 'defender') return 0;
+      return t.owner === ctx.enemy || enemyNear ? 5 : 0;
+    case 'pontoon': {
+      if (ctx.side !== 'attacker' || !enemyNear) return 0;
+      const started = t.build?.what === 'pontoon' && t.build.side === ctx.side;
+      return 2.2 + (started ? 2 : 0);
+    }
+    default:
+      return 0;
+  }
+}
+
 function actionTile(ctx: Ctx, a: Action): string {
   if (a.type === 'move' || a.type === 'attack') return unitById(ctx, a.unitIds[0]).at;
   return 'D';
@@ -391,6 +439,8 @@ export function scoreAction(ctx: Ctx, action: Action, legal: Action[]): number {
       const card = ctx.view.hand.find((c) => c.uid === action.uid)!;
       return scoreTactic(ctx, card.cardId, action.target, legal);
     }
+    case 'engineer':
+      return scoreEngineer(ctx, action);
     default:
       return 0;
   }

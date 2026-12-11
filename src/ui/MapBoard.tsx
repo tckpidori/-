@@ -73,7 +73,8 @@ export function MapBoard({ map, selected, onSelect, targets, attackTargets, fire
           const style = {
             left: `${t.coord.col * 12.5}%`,
             top: `${(MAP_SIZE - 1 - t.coord.row) * 12.5}%`,
-            '--tile-art': `url(/art/tiles/${t.terrain}.webp)`,
+            // Своей иллюстрации у понтона нет — берём мост, а клетку помечает значок.
+            '--tile-art': `url(/art/tiles/${t.terrain === 'pontoon' ? 'bridge' : t.terrain}.webp)`,
           } as CSSProperties;
           return (
             <button

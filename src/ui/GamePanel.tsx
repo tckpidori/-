@@ -7,6 +7,7 @@ import {
   airfieldProblem,
   canAttack,
   cardCost,
+  engineerOptions,
   fortPointsUsed,
   noFlying,
   objectiveStatus,
@@ -19,6 +20,7 @@ import {
   SIDE_NAMES,
   timeOf,
   unitDef,
+  type EngineerOption,
   type GameState,
 } from '../engine/game';
 import { coordToKey, distance, keyToCoord, neighbors } from '../engine/map';
@@ -70,6 +72,8 @@ export interface GamePanelProps {
   onFire: () => void;
   onSortie: () => void;
   onRebase: (to: string) => void;
+  /** Инженерный приказ выбранных сапёров. */
+  onEngineer: (unitId: string, option: EngineerOption) => void;
   onSwitchToFire: () => void;
   onToggleSupply: () => void;
   onEndTurn: () => void;
@@ -299,7 +303,7 @@ function isPlane(view: PlayerView, u: ViewUnit): boolean {
 }
 
 function TileBlock(props: GamePanelProps & { tileKey: string }) {
-  const { game, view, tileKey, unsupplied, picked, moveCount, attackCount, onToggleUnit, onRebase } = props;
+  const { game, view, tileKey, unsupplied, picked, moveCount, attackCount, onToggleUnit, onRebase, onEngineer } = props;
   const { row, col } = keyToCoord(tileKey);
   const tile = view.map.tiles[row * 8 + col];
   const def = TERRAIN[tile.terrain];
@@ -315,6 +319,8 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
   const suppressed = isSuppressed(view, tileKey);
   const single = picked.length === 1 ? units.find((u) => u.id === picked[0]) : undefined;
   const fogged = !view.visible.has(tileKey) && tile.owner !== view.viewer;
+  // Сапёры среди выбранных: их инженерные работы (первые готовые).
+  const sapper = view.phase === 'play' ? picked.map((id) => ({ id, options: engineerOptions(game, id) })).find((x) => x.options.length > 0) : undefined;
 
   return (
     <section className="gpanel__tile">
@@ -398,6 +404,24 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
               ? 'Жёлтые клетки — куда можно пойти (1 приказ), красные — кого атаковать, оранжевые — куда достанут батареи.'
               : 'Выбранной группе некуда пойти: снимите часть рот (по клику) или освободите место рядом.'}
         </p>
+      )}
+      {tile.build && (
+        <p className="gpanel__facts">
+          Стройка: {tile.build.what === 'pontoon' ? 'понтон' : 'полевой аэродром'} {tile.build.done} из {tile.build.what === 'pontoon' ? RULES.engineer.pontoonSteps : RULES.engineer.fieldAirfieldSteps} · {SIDE_NAMES[tile.build.side]}
+        </p>
+      )}
+      {sapper && (
+        <div className="engineer">
+          <h3>Инженерные работы · 1 приказ</h3>
+          <div className="engineer__list">
+            {sapper.options.map((o) => (
+              <button key={o.task + o.at} className="btn btn--ghost-dark" onClick={() => onEngineer(sapper.id, o)}>
+                {o.label}
+              </button>
+            ))}
+          </div>
+          <p className="gpanel__hint">Сапёры работают вместо движения или атаки. Понтон наводят на соседней клетке реки, если к ней не примыкают роты противника. Огонь по стройке сбрасывает её.</p>
+        </div>
       )}
       {single?.role && (
         <div className="gpanel__card">

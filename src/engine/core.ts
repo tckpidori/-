@@ -169,6 +169,8 @@ export type Action =
   /** «Смена огневой позиции»: батарея после выстрела сдвигается на 1. */
   | { type: 'scoot'; unitId: string; to: string }
   | { type: 'discard'; uid: string }
+  /** Инженерный приказ сапёров (8): задача и клетка — своя или соседняя. */
+  | { type: 'engineer'; unitId: string; task: EngineerTask; at: string }
   /* Подготовка к бою. */
   | { type: 'relocate'; unitId: string; to: string }
   | { type: 'fortify'; at: string; fort: FortId }
@@ -176,6 +178,8 @@ export type Action =
   | { type: 'autoSetup' }
   | { type: 'ready' }
   | { type: 'endTurn' };
+
+export type EngineerTask = 'trench' | 'mines' | 'clear' | 'blowBridge' | 'pontoon' | 'repair' | 'fieldAirfield';
 
 export const SIDE_NAMES: Record<Side, string> = { attacker: 'Атакующий', defender: 'Оборона' };
 

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { botAction } from '../bot/bot';
 import { CARDS } from '../data/cards';
+import { RULES } from '../data/rules';
 import { STANDARD } from '../data/scenarios/standard';
 import { TERRAIN } from '../data/terrain';
 import {
@@ -353,7 +354,7 @@ function Battle({
     if (game.phase === 'setup') {
       if (fortTool) {
         if (!targets.has(key)) {
-          setError('Укрепления — только на свои клетки и в пределах 12 очков');
+          setError(`Укрепления — только на свои клетки и в пределах ${RULES.fortificationPoints} очков`);
           return;
         }
         const has = tile.forts.includes(fortTool);
@@ -541,7 +542,7 @@ function Battle({
             const smoke = !!pv.smoke[key] && (pv.smoke[key].side === pv.viewer || pv.visible.has(key));
             return (
               <>
-                {(t.forts.length > 0 || suppressed || t.damaged || smoke) && (
+                {(t.forts.length > 0 || suppressed || t.damaged || smoke || t.build || t.terrain === 'pontoon') && (
                   <span className="tile__badges">
                     {suppressed && (
                       <span className="badge badge--suppressed" title="Подавлена">
@@ -551,6 +552,16 @@ function Battle({
                     {t.damaged && (
                       <span className="badge badge--damaged" title="Разрушен">
                         ✕
+                      </span>
+                    )}
+                    {t.terrain === 'pontoon' && (
+                      <span className="badge badge--pontoon" title="Понтонная переправа">
+                        Понтон
+                      </span>
+                    )}
+                    {t.build && (
+                      <span className="badge badge--build" title={t.build.what === 'pontoon' ? 'Сапёры наводят понтон' : 'Сапёры строят полевой аэродром'}>
+                        {t.build.what === 'pontoon' ? 'Понтон' : 'Аэр.'} {t.build.done}/{t.build.what === 'pontoon' ? RULES.engineer.pontoonSteps : RULES.engineer.fieldAirfieldSteps}
                       </span>
                     )}
                     {smoke && (
@@ -612,6 +623,7 @@ function Battle({
           sortieTarget={sortieTarget}
           onSortie={() => sortieTarget && finish({ type: 'sortie', target: sortieTarget, unitIds: planesPicked }, sortieTarget)}
           onRebase={(to) => finish({ type: 'rebase', unitIds: planesPicked, to }, to)}
+          onEngineer={(unitId, o) => finish({ type: 'engineer', unitId, task: o.task, at: o.at }, tileKey)}
           canFireAtAttack={!!attackTarget && batteries.length > 0 && fireTargets(game, batteries, pv.visible).has(attackTarget)}
           showSupply={showSupply}
           error={error}

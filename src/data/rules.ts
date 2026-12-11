@@ -22,7 +22,15 @@ export const RULES = {
     heightBonus: 1,
     reconBonus: 1,
   },
-  fortificationPoints: 12,
+  /** Сапёры (8, 7.6): шаги стройки по 1 инженерному приказу. */
+  engineer: {
+    pontoonSteps: 2,
+    fieldAirfieldSteps: 2,
+    fieldAirfieldCost: 4,
+    fieldAirfieldCapacity: 2,
+  },
+  /** Очки укреплений Обороны (в ТЗ 5 — 12; 14 — после появления сапёров, см. DECISIONS). */
+  fortificationPoints: 14,
   fortificationCost: { trench: 1, mines: 2, bunker: 3, obstacle: 1 },
   weather: [
     { id: 'clear', name: 'Ясно', chance: 0.4 },

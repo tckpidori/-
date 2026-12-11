@@ -5,6 +5,8 @@ import {
   cardCost,
   computeCombat,
   deployTargets,
+  engineerOptions,
+  isEngineer,
   fireBlock,
   fireTargets,
   isAircraft,
@@ -101,6 +103,12 @@ export function getLegalActions(state: GameState, side: Side): Action[] {
 
   // Смена позиции после выстрела.
   for (const u of own) for (const to of scootTargets(state, u.id)) out.push({ type: 'scoot', unitId: u.id, to });
+
+  // Инженерные приказы сапёров.
+  for (const u of ready) {
+    if (!isEngineer(state, u)) continue;
+    for (const o of engineerOptions(state, u.id)) out.push({ type: 'engineer', unitId: u.id, task: o.task, at: o.at });
+  }
 
   // Карты.
   const supply = state.sides[side].supply;

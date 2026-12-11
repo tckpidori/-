@@ -64,6 +64,10 @@ export interface Tile {
   damaged?: boolean;
   /** Аэродром чинится сам: сколько своих ходов осталось (ночной ход — за 2). */
   repair?: number;
+  /** Река на месте взорванного моста: сапёры могут его восстановить. */
+  blownBridge?: boolean;
+  /** Стройка сапёров: понтон или полевой аэродром, сделано шагов (по 1 инженерному приказу). */
+  build?: { what: 'pontoon' | 'airfield'; side: Side; done: number };
 }
 
 export type AirfieldKind = 'main' | 'city' | 'field';
