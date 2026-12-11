@@ -229,3 +229,8 @@
   flex-wrap: wrap;
   gap: 1.25rem;
 }
+
+.gallery__nations {
+  display: inline-flex;
+  margin-bottom: 1.5rem;
+}
