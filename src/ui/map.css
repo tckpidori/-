@@ -323,3 +323,16 @@
 
 .badge--mines { color: #ffcf6e; }
 .badge--suppressed { color: #fff; background: #b4361f; }
+
+.tile.is-fire::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  background: rgb(240 140 40 / 0.18);
+  box-shadow: inset 0 0 0 3px #ffad4d, 0 0 12px rgb(255 150 50 / 0.7);
+  pointer-events: none;
+}
+
+.badge--damaged { color: #fff; background: #5a4a3c; }

@@ -60,6 +60,8 @@ export interface Tile {
   keyPoint: boolean;
   /** Укрепления на клетке (6.6). Мины видит только владелец. */
   forts: FortId[];
+  /** КП, станция или аэродром разрушены (тяжёлый огонь, бомбардировщики). */
+  damaged?: boolean;
 }
 
 export type AirfieldKind = 'main' | 'city' | 'field';

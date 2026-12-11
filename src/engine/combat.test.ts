@@ -14,7 +14,7 @@ function empty(): GameState {
 let n = 0;
 function place(state: GameState, side: Side, role: string, at: string, hp?: number) {
   const id = `t${n++}`;
-  state.units.push({ id, role, side, at, hp: hp ?? 2, acted: false, moved: false, battered: false, revealedUntil: 0 });
+  state.units.push({ id, role, side, at, hp: hp ?? 2, acted: false, moved: false, battered: false, revealedUntil: 0, firedTurn: 0, supportedTurn: 0, reloadUntil: 0 });
   return id;
 }
 

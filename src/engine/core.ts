@@ -19,6 +19,10 @@ export interface Unit {
   battered: boolean;
   /** Вскрыт противнику до конца этого хода (номер хода, включительно). */
   revealedUntil: number;
+  /** Артиллерия: ход последнего выстрела, ход последней поддержки, перезарядка РСЗО (до хода включительно). */
+  firedTurn: number;
+  supportedTurn: number;
+  reloadUntil: number;
 }
 
 export interface SideState {
@@ -57,8 +61,16 @@ export interface AttackAction {
   occupy?: boolean;
 }
 
+export interface FireAction {
+  type: 'fire';
+  target: string;
+  /** Батареи одной клетки. */
+  unitIds: string[];
+}
+
 export type Action =
   | { type: 'move'; unitIds: string[]; to: string }
+  | FireAction
   | { type: 'deploy'; role: string; at: string }
   | AttackAction
   | { type: 'endTurn' };

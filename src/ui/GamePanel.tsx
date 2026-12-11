@@ -4,7 +4,9 @@ import { TERRAIN } from '../data/terrain';
 import {
   canAttack,
   deployTargets,
+  fireDamage,
   isSuppressed,
+  supportUnits,
   outcomeOf,
   OUTCOME_NAMES,
   SIDE_NAMES,
@@ -35,12 +37,18 @@ export interface GamePanelProps {
   deployRole: string | null;
   attackTarget: string | null;
   attackIds: string[];
+  fireTarget: string | null;
+  fireIds: string[];
+  /** По цели атаки можно и стрелять выбранными батареями. */
+  canFireAtAttack: boolean;
   showSupply: boolean;
   error: string | null;
   onToggleUnit: (unit: ViewUnit) => void;
   onToggleAttacker: (unit: ViewUnit) => void;
   onAttack: () => void;
   onCancelAttack: () => void;
+  onFire: () => void;
+  onSwitchToFire: () => void;
   onDeployRole: (role: string | null) => void;
   onToggleSupply: () => void;
   onEndTurn: () => void;
@@ -77,7 +85,9 @@ export function GamePanel(props: GamePanelProps) {
 
       {props.error && <p className="gpanel__error">{props.error}</p>}
 
-      {props.attackTarget ? (
+      {props.fireTarget ? (
+        <FireBlock {...props} target={props.fireTarget} />
+      ) : props.attackTarget ? (
         <AttackBlock {...props} target={props.attackTarget} />
       ) : (
         <>
@@ -207,7 +217,7 @@ function TileBlock({ view, tileKey, unsupplied, picked, moveCount, attackCount, 
           {view.sides[view.active].orders === 0
             ? 'Приказы закончились — завершите ход.'
             : moveCount + attackCount > 0
-              ? 'Жёлтые клетки — куда можно пойти (1 приказ), красные — кого можно атаковать.'
+              ? 'Жёлтые клетки — куда можно пойти (1 приказ), красные — кого атаковать, оранжевые — куда достанут батареи.'
               : 'Выбранной группе некуда пойти: снимите часть рот (по клику) или освободите место рядом.'}
         </p>
       )}
@@ -225,14 +235,26 @@ function TileBlock({ view, tileKey, unsupplied, picked, moveCount, attackCount, 
   );
 }
 
-function AttackBlock({ game, view, target, attackIds, onToggleAttacker, onAttack, onCancelAttack }: GamePanelProps & { target: string }) {
+function AttackBlock({
+  game,
+  view,
+  target,
+  attackIds,
+  canFireAtAttack,
+  onToggleAttacker,
+  onAttack,
+  onCancelAttack,
+  onSwitchToFire,
+}: GamePanelProps & { target: string }) {
   const side = view.active;
   const adj = new Set(neighbors(keyToCoord(target)).map(coordToKey));
   const candidates = view.units.filter(
     (u) => u.side === side && u.role && adj.has(u.at) && !u.acted && !isSuppressed(view, u.at) && canAttack(game, { side, role: u.role }),
   );
   const defenders = view.units.filter((u) => u.at === target && u.side !== side);
-  const p = attackIds.length > 0 ? previewCombat(view, attackIds, target) : null;
+  const support = supportUnits(game, side, target);
+  const ownSupport = support.reduce((sum, b) => sum + (unitDef(game, b).support ?? 0), 0);
+  const p = attackIds.length > 0 ? previewCombat(view, attackIds, target, ownSupport) : null;
   const sources = new Set(candidates.filter((u) => attackIds.includes(u.id)).map((u) => u.at)).size;
   const best = p ? outcomeOf(p.attack - p.defenseMin) : null;
   const worst = p ? outcomeOf(p.attack - p.defenseMax) : null;
@@ -279,6 +301,12 @@ function AttackBlock({ game, view, target, attackIds, onToggleAttacker, onAttack
           <p className="forecast__result">
             {best === worst ? OUTCOME_NAMES[best!] : `от «${OUTCOME_NAMES[worst!]}» до «${OUTCOME_NAMES[best!]}»`}
           </p>
+          {p.attackSupport > 0 && (
+            <p className="forecast__note">
+              В атаке поддержка своих батарей: +{p.attackSupport} ({support.map((b) => unitDef(game, b).title).join(', ')}).
+            </p>
+          )}
+          {p.enemySupportMax > 0 && <p className="forecast__note">Видимые батареи противника могут добавить обороне до +{p.enemySupportMax}.</p>}
           {p.unknown > 0 && <p className="forecast__note">Скрытых рот: {p.unknown}. Это может быть и макет, и Pak 40.</p>}
         </div>
       )}
@@ -286,6 +314,82 @@ function AttackBlock({ game, view, target, attackIds, onToggleAttacker, onAttack
       <div className="gpanel__actions">
         <button className="btn btn--attack" disabled={attackIds.length === 0} onClick={onAttack}>
           Атаковать · {sources} приказ.
+        </button>
+        <button className="btn" onClick={onCancelAttack}>
+          Отмена
+        </button>
+      </div>
+      {canFireAtAttack && (
+        <button className="btn btn--link" onClick={onSwitchToFire}>
+          Вместо атаки — огонь выбранными батареями
+        </button>
+      )}
+    </section>
+  );
+}
+
+function FireBlock({ game, view, target, fireIds, onFire, onCancelAttack }: GamePanelProps & { target: string }) {
+  const { row, col } = keyToCoord(target);
+  const tile = view.map.tiles[row * 8 + col];
+  const terrain = TERRAIN[tile.terrain];
+  const batteries = game.units.filter((u) => fireIds.includes(u.id));
+  const total = batteries.reduce((sum, b) => sum + fireDamage(game, b, tile), 0);
+  const heavy = batteries.some((b) => unitDef(game, b).heavy);
+  const rocket = batteries.some((b) => unitDef(game, b).rocket);
+  const enemies = view.units.filter((u) => u.at === target && u.side !== view.active);
+  const effects: string[] = [];
+  if (tile.owner) effects.push('клетка подавлена на следующий ход противника');
+  if (heavy) {
+    if (tile.terrain === 'city') effects.push('город станет руинами (навсегда)');
+    if (tile.terrain === 'bridge') effects.push('мост будет взорван');
+    if (['command', 'station', 'airfield'].includes(tile.terrain) && !tile.damaged) effects.push(`${terrain.name.toLowerCase()} будет разрушен`);
+    const fort = (['bunker', 'trench', 'obstacle'] as FortId[]).find((f) => tile.forts.includes(f));
+    if (fort) effects.push(`снимет укрепление: ${FORT_NAMES[fort]}`);
+  }
+  if (rocket) effects.push('+1 урона соседним клеткам противника; батарея пропустит следующий ход');
+  effects.push('батарея будет вскрыта до конца следующего хода противника');
+
+  return (
+    <section className="gpanel__attack">
+      <h2 className="panel__title">Огонь по {target}</h2>
+      <p className="gpanel__facts">
+        {terrain.name}
+        {terrain.cover > 0 && ` · укрытие −${terrain.cover}`}
+        {tile.forts.length > 0 && ` · ${tile.forts.map((f) => FORT_NAMES[f]).join(', ')}`}
+      </p>
+      <h3>Батареи</h3>
+      <ul className="gpanel__units">
+        {batteries.map((b) => (
+          <li key={b.id}>
+            <UnitRow
+              view={view}
+              unit={view.units.find((v) => v.id === b.id)!}
+              picked
+              disabled
+              note={`огонь ${unitDef(game, b).fire}, дальность ${unitDef(game, b).range}`}
+              onClick={() => {}}
+            />
+          </li>
+        ))}
+      </ul>
+      <div className="forecast forecast--fire">
+        <div className="forecast__nums">
+          <span>
+            <b>{total}</b> урона
+          </span>
+          <span className="forecast__vs">
+            {enemies.length > 0 ? `по ${enemies.length} рот${enemies.length === 1 ? 'е' : 'ам'}, сначала по самой дорогой` : 'на клетке не видно противника'}
+          </span>
+        </div>
+        <ul className="forecast__effects">
+          {effects.map((e) => (
+            <li key={e}>{e}</li>
+          ))}
+        </ul>
+      </div>
+      <div className="gpanel__actions">
+        <button className="btn btn--attack" onClick={onFire}>
+          Огонь · 1 приказ
         </button>
         <button className="btn" onClick={onCancelAttack}>
           Отмена

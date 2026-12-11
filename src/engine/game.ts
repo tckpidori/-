@@ -2,7 +2,7 @@ import { RULES } from '../data/rules';
 import { STANDARD, type ScenarioDef } from '../data/scenarios/standard';
 import { TERRAIN } from '../data/terrain';
 import { nationalUnit, type NationId } from '../data/nations';
-import { coordToKey, keyToCoord, neighbors, parseScenarioMap, tileAt } from './map';
+import { coordToKey, distance, keyToCoord, neighbors, parseScenarioMap, tileAt } from './map';
 import { rearRow, suppliedTiles } from './supply';
 import type { Side, Tile, UnitDef } from './types';
 import {
@@ -17,10 +17,11 @@ import {
   unitsAt,
   type Action,
   type AttackAction,
+  type FireAction,
   type GameState,
   type Unit,
 } from './core';
-import { seesFully } from './vision';
+import { seesFully, visibleTiles as visibleTilesOf } from './vision';
 
 export * from './core';
 
@@ -32,7 +33,7 @@ function reveal(state: GameState, unit: Unit) {
 export function ordersFor(state: GameState, side: Side): number {
   const supplied = suppliedTiles(state.map, side);
   const posts = state.map.tiles.filter(
-    (t) => t.owner === side && t.terrain === 'command' && supplied.has(coordToKey(t.coord)),
+    (t) => t.owner === side && t.terrain === 'command' && !t.damaged && supplied.has(coordToKey(t.coord)),
   ).length;
   return RULES.baseOrders + posts * RULES.ordersPerCommandPost;
 }
@@ -41,7 +42,7 @@ export function incomeFor(state: GameState, side: Side, scenario: ScenarioDef = 
   const supplied = suppliedTiles(state.map, side);
   let income = scenario.income[side];
   for (const t of state.map.tiles) {
-    if (t.owner === side && supplied.has(coordToKey(t.coord))) income += TERRAIN[t.terrain].income;
+    if (t.owner === side && !t.damaged && supplied.has(coordToKey(t.coord))) income += TERRAIN[t.terrain].income;
   }
   return income;
 }
@@ -91,6 +92,9 @@ function addUnit(state: GameState, side: Side, role: string, at: string, acted: 
     moved: false,
     battered: false,
     revealedUntil: 0,
+    firedTurn: 0,
+    supportedTurn: 0,
+    reloadUntil: 0,
   };
   state.units.push(unit);
   return unit;
@@ -193,6 +197,7 @@ function checkReady(state: GameState, u: Unit) {
   if (u.side !== state.active) throw new Error('Это не ваши юниты');
   if (u.acted) throw new Error(`${unitDef(state, u).title} уже действовал в этот ход`);
   if (isSuppressed(state, u.at)) throw new Error(`Клетка ${u.at} подавлена: юниты на ней в этот ход не действуют`);
+  if (u.reloadUntil >= state.turn) throw new Error(`${unitDef(state, u).title} перезаряжается и пропускает ход`);
 }
 
 function groupFor(state: GameState, unitIds: string[]): Unit[] {
@@ -378,6 +383,8 @@ function attackGroup(state: GameState, action: AttackAction): { units: Unit[]; s
 export interface CombatResult {
   attack: number;
   defense: number;
+  attackSupport: number;
+  defenseSupport: number;
   diff: number;
   outcome: CombatOutcome;
 }
@@ -390,18 +397,26 @@ function resolveAttack(state: GameState, action: AttackAction) {
   const defenders = unitsAt(state, action.target).filter((u) => u.side === enemy);
   const vehicles = hasKind(state, units, 'vehicle');
 
-  const attack = units.reduce((sum, u) => sum + unitAttackValue(state, u, target, supplied[side].has(u.at)), 0);
-  const defense = defenseValue(state, defenders, target, vehicles, supplied[enemy].has(action.target));
+  const ownSupport = supportUnits(state, side, action.target);
+  const enemySupport = supportUnits(state, enemy, action.target);
+  const supportSum = (list: Unit[]) => list.reduce((sum, b) => sum + (unitDef(state, b).support ?? 0), 0);
+  const attack = units.reduce((sum, u) => sum + unitAttackValue(state, u, target, supplied[side].has(u.at)), 0) + supportSum(ownSupport);
+  const defense = defenseValue(state, defenders, target, vehicles, supplied[enemy].has(action.target)) + supportSum(enemySupport);
   const diff = attack - defense;
   const outcome = defenders.every((d) => unitDef(state, d).kind === 'decoy') ? 'rout' : outcomeOf(diff);
 
   state.sides[side].orders -= sources.length;
-  for (const u of [...units, ...defenders]) reveal(state, u);
+  for (const b of [...ownSupport, ...enemySupport]) b.supportedTurn = state.turn;
+  for (const u of [...units, ...defenders, ...ownSupport, ...enemySupport]) reveal(state, u);
   for (const u of units) {
     u.acted = true;
   }
   const names = units.map((u) => unitDef(state, u).title).join(', ');
-  log(state, `${names} атакуют ${action.target}: атака ${attack} против ${defense} — ${OUTCOME_NAMES[outcome]}.`);
+  const supportNote = (list: Unit[]) => (list.length ? ` (поддержка ${supportSum(list)})` : '');
+  log(
+    state,
+    `${names} атакуют ${action.target}: атака ${attack}${supportNote(ownSupport)} против ${defense}${supportNote(enemySupport)} — ${OUTCOME_NAMES[outcome]}.`,
+  );
 
   if (outcome === 'routedAttack' || outcome === 'repelled') {
     const loss = outcome === 'routedAttack' ? 2 : 1;
@@ -474,9 +489,13 @@ export function computeCombat(state: GameState, action: AttackAction): CombatRes
   const { units, target } = attackGroup(state, action);
   const ownSupply = suppliedTiles(state.map, side);
   const defenders = unitsAt(state, action.target).filter((u) => u.side === enemy);
-  const attack = units.reduce((sum, u) => sum + unitAttackValue(state, u, target, ownSupply.has(u.at)), 0);
-  const defense = defenseValue(state, defenders, target, hasKind(state, units, 'vehicle'), suppliedTiles(state.map, enemy).has(action.target));
-  return { attack, defense, diff: attack - defense, outcome: outcomeOf(attack - defense) };
+  const support = (list: Unit[]) => list.reduce((sum, b) => sum + (unitDef(state, b).support ?? 0), 0);
+  const attackSupport = support(supportUnits(state, side, action.target));
+  const defenseSupport = support(supportUnits(state, enemy, action.target));
+  const attack = units.reduce((sum, u) => sum + unitAttackValue(state, u, target, ownSupply.has(u.at)), 0) + attackSupport;
+  const defense =
+    defenseValue(state, defenders, target, hasKind(state, units, 'vehicle'), suppliedTiles(state.map, enemy).has(action.target)) + defenseSupport;
+  return { attack, defense, diff: attack - defense, outcome: outcomeOf(attack - defense), attackSupport, defenseSupport };
 }
 
 /** Клетки противника, которые выбранные юниты могут атаковать. */
@@ -492,6 +511,153 @@ export function attackTargets(state: GameState, unitIds: string[]): Set<string> 
     }
   }
   return out;
+}
+
+
+/* — Артиллерия (3.2, 6.4) — */
+
+/** Объекты, положение которых известно всем: их можно обстреливать вне обзора. */
+export const INFRASTRUCTURE: Tile['terrain'][] = ['airfield', 'bridge', 'command', 'station'];
+
+function isBattery(state: Pick<GameState, 'sides'>, u: Pick<Unit, 'side' | 'role'>): boolean {
+  return unitDef(state, u).kind === 'artillery';
+}
+
+/** Начало последнего хода стороны (включая текущий). */
+function lastTurnStart(state: GameState, side: Side): number {
+  return side === state.active ? state.turn : state.turn - 1;
+}
+
+/** Почему батарея не может стрелять (или null, если может). */
+export function fireBlock(state: GameState, u: Unit): string | null {
+  const title = unitDef(state, u).title;
+  if (!isBattery(state, u)) return `${title} — не артиллерия`;
+  if (u.side !== state.active) return 'Это не ваша батарея';
+  if (u.moved) return `${title} двигалась в этот ход и не стреляет`;
+  if (u.acted) return `${title} уже действовала в этот ход`;
+  if (isSuppressed(state, u.at)) return `Клетка ${u.at} подавлена`;
+  if (u.reloadUntil >= state.turn) return `${title} перезаряжается`;
+  if (!suppliedTiles(state.map, u.side).has(u.at) && u.firedTurn > 0 && u.firedTurn === state.turn - 2) {
+    return `${title} без снабжения: стреляет через ход`;
+  }
+  return null;
+}
+
+/** Клетки, по которым могут ударить выбранные батареи (все должны дотягиваться). */
+export function fireTargets(state: GameState, unitIds: string[], visible?: Set<string>): Set<string> {
+  const out = new Set<string>();
+  const batteries = unitIds.map((id) => state.units.find((u) => u.id === id)).filter((u): u is Unit => !!u && isBattery(state, u));
+  if (batteries.length === 0 || batteries.some((b) => fireBlock(state, b)) || state.sides[state.active].orders < 1) return out;
+  if (new Set(batteries.map((b) => b.at)).size > 1) return out;
+  const seen = visible ?? visibleTilesOf(state, state.active);
+  const from = keyToCoord(batteries[0].at);
+  const range = Math.min(...batteries.map((b) => unitDef(state, b).range ?? 0));
+  for (const t of state.map.tiles) {
+    const key = coordToKey(t.coord);
+    if (t.owner === state.active || TERRAIN[t.terrain].capacity === 0) continue;
+    if (distance(from, t.coord) > range) continue;
+    if (seen.has(key) || INFRASTRUCTURE.includes(t.terrain)) out.add(key);
+  }
+  return out;
+}
+
+/** Урон одной батареи по клетке: огонь − укрытие (местность, окоп, ДОТ), минимум 1. */
+export function fireDamage(state: Pick<GameState, 'sides'>, battery: Pick<Unit, 'side' | 'role'>, target: Tile): number {
+  const fire = unitDef(state, battery).fire ?? 0;
+  const cover = TERRAIN[target.terrain].cover + (target.forts.includes('trench') ? 1 : 0) + (target.forts.includes('bunker') ? 1 : 0);
+  return Math.max(1, fire - cover);
+}
+
+/** Распределить урон по 1 очку по кругу, начиная с самого дорогого юнита. */
+function distribute(state: GameState, units: Unit[], amount: number) {
+  const order = [...units].sort((a, b) => unitDef(state, b).cost - unitDef(state, a).cost || a.id.localeCompare(b.id));
+  let left = amount;
+  while (left > 0 && order.some((u) => u.hp > 0)) {
+    for (const u of order) {
+      if (left === 0) break;
+      if (u.hp <= 0) continue;
+      damage(state, u, 1);
+      left -= 1;
+    }
+  }
+}
+
+const FORT_REMOVAL_ORDER = ['bunker', 'trench', 'obstacle', 'mines'] as const;
+
+/** Тяжёлый огонь по объекту и укреплениям (6.4, 7.5). */
+function heavyHit(state: GameState, key: string) {
+  const tile = tileOf(state, key);
+  const fort = FORT_REMOVAL_ORDER.find((f) => tile.forts.includes(f));
+  if (fort) {
+    tile.forts = tile.forts.filter((f) => f !== fort);
+    const names = { bunker: 'ДОТ', trench: 'окоп', obstacle: 'заграждение', mines: 'мины' };
+    log(state, `На ${key} разрушено: ${names[fort]}.`);
+  }
+  if (tile.terrain === 'city') {
+    tile.terrain = 'ruins';
+    log(state, `Город ${key} превращён в руины.`);
+  } else if (tile.terrain === 'bridge') {
+    tile.terrain = 'river';
+    tile.owner = null;
+    for (const u of unitsAt(state, key)) u.hp = 0;
+    log(state, `Мост ${key} взорван.`);
+    removeDead(state, 'мост взорван');
+  } else if (['command', 'station', 'airfield'].includes(tile.terrain) && !tile.damaged) {
+    tile.damaged = true;
+    log(state, `${TERRAIN[tile.terrain].name} ${key} разрушен.`);
+  }
+}
+
+function resolveFire(state: GameState, action: FireAction) {
+  const side = state.active;
+  const batteries = action.unitIds.map((id) => findUnit(state, id));
+  if (batteries.length === 0) throw new Error('Не выбраны батареи');
+  for (const b of batteries) {
+    const block = fireBlock(state, b);
+    if (block) throw new Error(block);
+  }
+  if (!fireTargets(state, action.unitIds).has(action.target)) throw new Error(`Батареи не могут стрелять по ${action.target}`);
+
+  const target = tileOf(state, action.target);
+  const victims = unitsAt(state, action.target).filter((u) => u.side !== side);
+  let total = 0;
+  for (const b of batteries) total += fireDamage(state, b, target);
+  state.sides[side].orders -= 1;
+  for (const b of batteries) {
+    b.acted = true;
+    b.firedTurn = state.turn;
+    reveal(state, b);
+    if (unitDef(state, b).rocket) b.reloadUntil = nextTurnOf(state, side);
+  }
+  const names = batteries.map((b) => unitDef(state, b).title).join(', ');
+  log(state, `${names}: огонь по ${action.target}, урон ${total}.`);
+  distribute(state, victims, total);
+  if (target.owner) state.suppressed[action.target] = nextTurnOf(state, target.owner);
+
+  if (batteries.some((b) => unitDef(state, b).heavy)) heavyHit(state, action.target);
+  if (batteries.some((b) => unitDef(state, b).rocket)) {
+    for (const n of neighbors(keyToCoord(action.target))) {
+      const nk = coordToKey(n);
+      if (tileOf(state, nk).owner !== enemyOf(side)) continue;
+      const near = unitsAt(state, nk).filter((u) => u.side !== side);
+      if (near.length > 0) distribute(state, near, 1);
+    }
+  }
+  removeDead(state, 'артогонь');
+}
+
+/** Батареи стороны, которые могут поддержать бой на клетке (6.3, шаг 3). */
+export function supportUnits(state: GameState, side: Side, target: string): Unit[] {
+  const t = keyToCoord(target);
+  return state.units.filter((u) => {
+    if (u.side !== side || !isBattery(state, u)) return false;
+    const def = unitDef(state, u);
+    if (!def.support) return false;
+    if (u.moved || u.firedTurn === state.turn) return false;
+    if (u.supportedTurn >= Math.max(1, lastTurnStart(state, side))) return false;
+    if (isSuppressed(state, u.at) || u.reloadUntil >= state.turn) return false;
+    return distance(keyToCoord(u.at), t) <= (def.range ?? 0);
+  });
 }
 
 /* — Макеты — */
@@ -549,6 +715,10 @@ export function applyAction(prev: GameState, action: Action): GameState {
 
     case 'attack':
       resolveAttack(state, action);
+      break;
+
+    case 'fire':
+      resolveFire(state, action);
       break;
 
     case 'endTurn': {

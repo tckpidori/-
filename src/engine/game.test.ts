@@ -6,7 +6,7 @@ import { suppliedTiles } from './supply';
 import type { Side } from './types';
 
 function place(state: GameState, side: Side, role: string, at: string) {
-  state.units.push({ id: `t${state.units.length}`, role, side, at, hp: 2, acted: false, moved: false, battered: false, revealedUntil: 0 });
+  state.units.push({ id: `t${state.units.length}`, role, side, at, hp: 2, acted: false, moved: false, battered: false, revealedUntil: 0, firedTurn: 0, supportedTurn: 0, reloadUntil: 0 });
   return state.units[state.units.length - 1].id;
 }
 

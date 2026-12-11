@@ -5,6 +5,8 @@ import {
   attackTargets,
   canAttack,
   deployTargets,
+  fireBlock,
+  fireTargets,
   isSuppressed,
   moveTargets,
   newGame,
@@ -35,6 +37,7 @@ export function App() {
   const [deployRole, setDeployRole] = useState<string | null>(null);
   const [attackTarget, setAttackTarget] = useState<string | null>(null);
   const [attackIds, setAttackIds] = useState<string[]>([]);
+  const [fireTarget, setFireTarget] = useState<string | null>(null);
   const [showSupply, setShowSupply] = useState(false);
   const [handover, setHandover] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -59,18 +62,32 @@ export function App() {
     [game, pv],
   );
 
+  // Готовые батареи среди выбранных: они стреляют все вместе по одной цели.
+  const batteries = useMemo(
+    () => picked.filter((id) => {
+      const u = game.units.find((x) => x.id === id);
+      return u && fireBlock(game, u) === null;
+    }),
+    [game, picked],
+  );
+  const fires = useMemo(() => {
+    if (deployRole || attackTarget || fireTarget || batteries.length === 0) return new Set<string>();
+    return fireTargets(game, batteries, pv.visible);
+  }, [game, batteries, deployRole, attackTarget, fireTarget, pv]);
+
   const targets = useMemo(() => {
-    if (attackTarget) return new Set<string>();
+    if (attackTarget || fireTarget) return new Set<string>();
     if (deployRole) return deployTargets(game, game.active, deployRole);
     if (picked.length > 0 && game.sides[game.active].orders > 0) return moveTargets(game, picked);
     return new Set<string>();
-  }, [game, picked, deployRole, attackTarget]);
+  }, [game, picked, deployRole, attackTarget, fireTarget]);
 
   const attacks = useMemo(() => {
     if (deployRole || picked.length === 0) return new Set<string>();
     if (attackTarget) return new Set([attackTarget]);
+    if (fireTarget) return new Set<string>();
     return attackTargets(game, picked);
-  }, [game, picked, deployRole, attackTarget]);
+  }, [game, picked, deployRole, attackTarget, fireTarget]);
 
   function act(action: Action) {
     try {
@@ -88,17 +105,22 @@ export function App() {
     setDeployRole(null);
     setAttackTarget(null);
     setAttackIds([]);
+    setFireTarget(null);
   }
 
   function onSelect(tile: Tile) {
     const key = coordToKey(tile.coord);
-    if (attackTarget) return;
+    if (attackTarget || fireTarget) return;
     if (attacks.has(key)) {
       setAttackTarget(key);
       setAttackIds(picked.filter((id) => {
         const u = game.units.find((x) => x.id === id);
         return u && canAttack(game, u) && neighbors(keyToCoord(key)).some((n) => coordToKey(n) === u.at);
       }));
+      return;
+    }
+    if (fires.has(key)) {
+      setFireTarget(key);
       return;
     }
     if (targets.has(key)) {
@@ -133,6 +155,15 @@ export function App() {
     }
   }
 
+  function onFire() {
+    if (!fireTarget) return;
+    if (act({ type: 'fire', target: fireTarget, unitIds: batteries })) {
+      const target = fireTarget;
+      resetSelection();
+      setTileKey(target);
+    }
+  }
+
   function onEndTurn() {
     if (act({ type: 'endTurn' })) {
       resetSelection();
@@ -162,10 +193,11 @@ export function App() {
         <main className="board">
           <MapBoard
             map={pv.map}
-            selected={attackTarget ?? tileKey}
+            selected={fireTarget ?? attackTarget ?? tileKey}
             onSelect={onSelect}
             targets={targets}
             attackTargets={attacks}
+            fireTargets={fireTarget ? new Set([fireTarget]) : fires}
             hatched={showSupply ? unsupplied : undefined}
             fogged={fogged}
             renderContent={(key) => {
@@ -174,9 +206,10 @@ export function App() {
               const suppressed = isSuppressed(pv, key);
               return (
                 <>
-                  {(t.forts.length > 0 || suppressed) && (
+                  {(t.forts.length > 0 || suppressed || t.damaged) && (
                     <span className="tile__badges">
                       {suppressed && <span className="badge badge--suppressed" title="Подавлена">!</span>}
+                      {t.damaged && <span className="badge badge--damaged" title="Разрушен">✕</span>}
                       {t.forts.map((f) => (
                         <span key={f} className={`badge badge--${f}`}>
                           {FORT_BADGES[f]}
@@ -206,12 +239,22 @@ export function App() {
             deployRole={deployRole}
             attackTarget={attackTarget}
             attackIds={attackIds}
+            fireTarget={fireTarget}
+            fireIds={batteries}
+            canFireAtAttack={!!attackTarget && batteries.length > 0 && fireTargets(game, batteries, pv.visible).has(attackTarget)}
             showSupply={showSupply}
             error={error}
             onToggleUnit={onToggleUnit}
             onToggleAttacker={(u) => setAttackIds((ids) => (ids.includes(u.id) ? ids.filter((id) => id !== u.id) : [...ids, u.id]))}
             onAttack={onAttack}
             onCancelAttack={() => {
+              setAttackTarget(null);
+              setAttackIds([]);
+              setFireTarget(null);
+            }}
+            onFire={onFire}
+            onSwitchToFire={() => {
+              setFireTarget(attackTarget);
               setAttackTarget(null);
               setAttackIds([]);
             }}

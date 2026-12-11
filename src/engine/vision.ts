@@ -133,6 +133,10 @@ export function getPlayerView(state: GameState, viewer: Side): PlayerView {
 
 export interface CombatPreview {
   attack: number;
+  /** Поддержка своей артиллерии (уже в attack). */
+  attackSupport: number;
+  /** Видимые батареи противника в дальности: могут добавить до стольких очков (уже в defenseMax). */
+  enemySupportMax: number;
   defenseMin: number;
   defenseMax: number;
   /** Сколько защитников скрыто рубашкой. */
@@ -159,7 +163,7 @@ function suppliedByMap(map: GameMap, side: Side): Set<string> {
   return out;
 }
 
-export function previewCombat(view: PlayerView, unitIds: string[], target: string): CombatPreview {
+export function previewCombat(view: PlayerView, unitIds: string[], target: string, ownSupport = 0): CombatPreview {
   const side = view.viewer;
   const enemy = enemyOf(side);
   const targetTile = view.map.tiles[keyToCoord(target).row * 8 + keyToCoord(target).col];
@@ -201,7 +205,16 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
   if (targetTile.forts.includes('trench')) fort += 1;
   if (targetTile.forts.includes('bunker')) fort += 2;
   const unsupplied = suppliedByMap(view.map, enemy).has(target) ? 0 : 1;
+  attack += ownSupport;
+  let enemySupportMax = 0;
+  for (const u of view.units) {
+    if (u.side !== enemy || !u.role || u.at === target) continue;
+    const def = unitDef(view, { side: enemy, role: u.role });
+    if (def.kind === 'artillery' && def.support && distance(keyToCoord(u.at), keyToCoord(target)) <= (def.range ?? 0)) {
+      enemySupportMax += def.support;
+    }
+  }
   const min = known + (holds ? terrain.defenseBonus : 0) + fort - unsupplied;
-  const max = known + unknown * worst + (holds || unknown > 0 ? terrain.defenseBonus : 0) + fort - unsupplied;
-  return { attack, defenseMin: Math.max(0, min), defenseMax: Math.max(0, max), unknown };
+  const max = known + unknown * worst + (holds || unknown > 0 ? terrain.defenseBonus : 0) + fort - unsupplied + enemySupportMax;
+  return { attack, attackSupport: ownSupport, enemySupportMax, defenseMin: Math.max(0, min), defenseMax: Math.max(0, max), unknown };
 }

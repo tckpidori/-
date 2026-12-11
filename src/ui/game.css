@@ -360,3 +360,29 @@
   padding: 0.7rem 1.6rem;
   background: var(--gold);
 }
+
+.forecast--fire { --tone: #c4632a; }
+
+.forecast__effects {
+  margin: 0.45rem 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+
+.btn--link {
+  margin-top: 0.5rem;
+  padding: 0.3rem 0;
+  font-size: 0.85rem;
+  color: #a5491f;
+  background: none;
+  text-decoration: underline;
+}
+
+.forecast__nums {
+  flex-wrap: wrap;
+}
+
+.forecast__nums > span:not(.forecast__vs) {
+  white-space: nowrap;
+}
