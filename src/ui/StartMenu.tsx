@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { NATIONS } from '../data/nations';
+import { PHASE_NAMES } from '../data/rules';
 import { STANDARD } from '../data/scenarios/standard';
-import type { NewGameOptions } from '../engine/game';
+import { SIDE_NAMES, timeOf, type GameState, type NewGameOptions } from '../engine/game';
 import type { Side } from '../engine/types';
+import { loadText, type LoadedGame } from './saves';
 
 export type Bots = Record<Side, boolean>;
 
@@ -20,6 +22,24 @@ const DURATIONS: { days: number | null; label: string; note: string }[] = [
   { days: null, label: 'Без лимита', note: 'до штаба или слома духа' },
 ];
 
+export function modeLabel(bots: Bots): string {
+  return MODES.find((m) => m.bots.attacker === bots.attacker && m.bots.defender === bots.defender)!.label;
+}
+
+/** «Сутки 3 из 15, день · ходит Оборона» — кратко, где остановилась партия. */
+export function describeGame(state: GameState): string {
+  if (state.phase === 'setup') return `Подготовка к бою · расставляет ${SIDE_NAMES[state.active]}`;
+  if (state.phase === 'prep') return 'Подготовка к бою · артподготовка';
+  const { day, part } = timeOf(state);
+  return `Сутки ${day}${state.days !== null ? ` из ${state.days}` : ''}, ${PHASE_NAMES[part].toLowerCase()} · ходит ${SIDE_NAMES[state.active]}`;
+}
+
+function savedTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+}
+
 function randomSeed() {
   return Math.floor(Math.random() * 900000) + 100000;
 }
@@ -30,8 +50,30 @@ function initialSeed() {
   return Number.isInteger(fromUrl) && fromUrl > 0 ? fromUrl : randomSeed();
 }
 
-export function StartMenu({ onStart }: { onStart: (options: NewGameOptions, bots: Bots) => void }) {
+export function StartMenu({
+  onStart,
+  saved,
+  onResume,
+}: {
+  onStart: (options: NewGameOptions, bots: Bots) => void;
+  /** Автосейв незаконченной партии, если есть. */
+  saved: LoadedGame | null;
+  onResume: (game: LoadedGame) => void;
+}) {
   const [mode, setMode] = useState('attacker');
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  async function onFile(file: File | undefined) {
+    if (!file) return;
+    try {
+      onResume(loadText(await file.text()));
+    } catch (e) {
+      setLoadError((e as Error).message);
+    }
+    if (fileInput.current) fileInput.current.value = '';
+  }
+
   const [days, setDays] = useState<number | null>(STANDARD.days);
   const [setup, setSetup] = useState(true);
   const [seed, setSeed] = useState(initialSeed);
@@ -39,6 +81,39 @@ export function StartMenu({ onStart }: { onStart: (options: NewGameOptions, bots
   return (
     <main className="menu">
       <section className="menu__box">
+        <div className="menu__saves">
+          {saved && (
+            <div className="menu__resume">
+              <div>
+                <b>Незаконченная партия</b>
+                <small>
+                  {describeGame(saved.state)} · {modeLabel(saved.bots)} · сид {saved.state.seed}
+                  {savedTime(saved.savedAt) && ` · сохранено ${savedTime(saved.savedAt)}`}
+                </small>
+              </div>
+              <button className="btn" onClick={() => onResume(saved)}>
+                Продолжить
+              </button>
+            </div>
+          )}
+          <p className="menu__load">
+            <button className="btn btn--link" onClick={() => fileInput.current?.click()}>
+              Загрузить партию из файла…
+            </button>
+            <input
+              ref={fileInput}
+              type="file"
+              accept=".json,application/json"
+              hidden
+              onChange={(e) => {
+                setLoadError(null);
+                void onFile(e.target.files?.[0]);
+              }}
+            />
+            {loadError && <span className="menu__error">{loadError}</span>}
+          </p>
+        </div>
+
         <p className="menu__kicker">Сценарий «{STANDARD.name}»</p>
         <h2 className="menu__title">Новая партия</h2>
         <p className="menu__sides">

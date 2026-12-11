@@ -40,11 +40,14 @@ import { CardGallery } from './CardGallery';
 import { Hand } from './Hand';
 import { StartMenu, type Bots } from './StartMenu';
 import { Handover, ReactionDialog, VictoryDialog } from './Dialogs';
+import { Rules } from './Rules';
+import { clearAutosave, downloadSave, readAutosave, readHintsOn, writeAutosave, writeHintsOn, type LoadedGame } from './saves';
 import './app.css';
 import './game.css';
 import './stage6.css';
+import './stage8.css';
 
-type View = 'map' | 'cards';
+type View = 'map' | 'cards' | 'rules';
 
 const FORT_BADGES = { trench: 'Ок', bunker: 'ДОТ', mines: 'Мн', obstacle: 'Заг' } as const;
 
@@ -53,11 +56,29 @@ export function App() {
   const [game, setGame] = useState<GameState | null>(null);
   const [bots, setBots] = useState<Bots>({ attacker: false, defender: true });
   const [gameNo, setGameNo] = useState(0);
+  const [resumed, setResumed] = useState(false);
+  const [hints, setHints] = useState(readHintsOn);
+  // Автосейв перечитываем при каждом возврате в меню.
+  const saved = useMemo(() => (game ? null : readAutosave()), [game]);
 
   function start(options: NewGameOptions, mode: Bots) {
     setGame(newGame(options));
     setBots(mode);
+    setResumed(false);
     setGameNo((n) => n + 1);
+  }
+
+  function resume(loaded: LoadedGame) {
+    setGame(loaded.state);
+    setBots(loaded.bots);
+    setResumed(true);
+    setGameNo((n) => n + 1);
+    setView('map');
+  }
+
+  function toggleHints() {
+    writeHintsOn(!hints);
+    setHints(!hints);
   }
 
   return (
@@ -70,6 +91,9 @@ export function App() {
           </button>
           <button className={view === 'cards' ? 'is-active' : ''} onClick={() => setView('cards')} aria-current={view === 'cards'}>
             Карточки
+          </button>
+          <button className={view === 'rules' ? 'is-active' : ''} onClick={() => setView('rules')} aria-current={view === 'rules'}>
+            Правила
           </button>
         </nav>
         <p className="topbar__scenario">
@@ -85,14 +109,19 @@ export function App() {
         </p>
       </header>
 
-      {view === 'cards' ? (
+      {view === 'cards' && (
         <main>
           <CardGallery />
         </main>
-      ) : game ? (
-        <Battle key={gameNo} initial={game} bots={bots} onMenu={() => setGame(null)} />
+      )}
+      {view === 'rules' && <Rules />}
+      {/* Бой не размонтируется при просмотре карточек и правил — партия и выделение сохраняются. */}
+      {game ? (
+        <div className="battle" hidden={view !== 'map'}>
+          <Battle key={gameNo} initial={game} bots={bots} resumed={resumed} hints={hints} onHints={toggleHints} onMenu={() => setGame(null)} />
+        </div>
       ) : (
-        <StartMenu onStart={start} />
+        view === 'map' && <StartMenu onStart={start} saved={saved} onResume={resume} />
       )}
     </div>
   );
@@ -104,7 +133,22 @@ const SPEEDS = [
   { id: 'fast', label: 'Быстро', delay: 60 },
 ] as const;
 
-function Battle({ initial, bots, onMenu }: { initial: GameState; bots: Bots; onMenu: () => void }) {
+function Battle({
+  initial,
+  bots,
+  resumed,
+  hints,
+  onHints,
+  onMenu,
+}: {
+  initial: GameState;
+  bots: Bots;
+  /** Партия загружена из сохранения. */
+  resumed: boolean;
+  hints: boolean;
+  onHints: () => void;
+  onMenu: () => void;
+}) {
   const [game, setGame] = useState<GameState>(initial);
   const hotseat = !bots.attacker && !bots.defender;
   const watching = bots.attacker && bots.defender;
@@ -119,11 +163,13 @@ function Battle({ initial, bots, onMenu }: { initial: GameState; bots: Bots; onM
   const [fireTarget, setFireTarget] = useState<string | null>(null);
   const [sortieTarget, setSortieTarget] = useState<string | null>(null);
   const [showSupply, setShowSupply] = useState(false);
-  const [handover, setHandover] = useState<{ title: string; text: string } | null>(() =>
-    initial.phase === 'setup' && hotseat
+  const [handover, setHandover] = useState<{ title: string; text: string } | null>(() => {
+    if (!hotseat || initial.winner || initial.pending) return null;
+    if (resumed) return { title: `Партия продолжается: ${SIDE_NAMES[initial.active]}`, text: 'Экран — той стороне, чей ход. Сопернику не смотреть.' };
+    return initial.phase === 'setup'
       ? { title: 'Подготовка: Оборона', text: 'Оборона расставляет силы и укрепления. Атакующий не смотрит на экран.' }
-      : null,
-  );
+      : null;
+  });
   const [reactReady, setReactReady] = useState(false);
   const [winnerSeen, setWinnerSeen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -134,6 +180,12 @@ function Battle({ initial, bots, onMenu }: { initial: GameState; bots: Bots; onM
   // Экран — того, кто решает; против бота — всегда человека; бот против бота — ходящей стороны.
   const viewer = hotseat || watching ? (watching ? game.active : actor) : bots.attacker ? 'defender' : 'attacker';
   const pv = useMemo(() => getPlayerView(game, viewer), [game, viewer]);
+
+  // Автосейв после каждого действия; законченная партия из автосейва убирается.
+  useEffect(() => {
+    if (game.winner) clearAutosave();
+    else writeAutosave(game, bots);
+  }, [game, bots]);
 
   // Ход бота: по одному действию с паузой, чтобы было видно, что он делает.
   useEffect(() => {
@@ -436,12 +488,18 @@ function Battle({ initial, bots, onMenu }: { initial: GameState; bots: Bots; onM
 
   return (
     <>
-      {!hotseat && (
-        <div className="botbar" role="status">
-          <span className={`botbar__who botbar__who--${actor}`}>
-            {game.winner ? 'Партия окончена' : botTurn ? `Ходит бот: ${SIDE_NAMES[actor]}` : `Ваш ход: ${SIDE_NAMES[actor]}`}
-          </span>
-          {watching && <span className="botbar__note">Карта — глазами ходящей стороны</span>}
+      <div className="botbar" role="status">
+        <span className={`botbar__who botbar__who--${actor}`}>
+          {game.winner
+            ? 'Партия окончена'
+            : botTurn
+              ? `Ходит бот: ${SIDE_NAMES[actor]}`
+              : hotseat
+                ? `Ход: ${SIDE_NAMES[actor]}`
+                : `Ваш ход: ${SIDE_NAMES[actor]}`}
+        </span>
+        {watching && <span className="botbar__note">Карта — глазами ходящей стороны</span>}
+        {!hotseat && (
           <span className="botbar__speed" role="group" aria-label="Скорость бота">
             {SPEEDS.map((x) => (
               <button key={x.id} className={speed === x.id ? 'is-active' : ''} onClick={() => setSpeed(x.id)} aria-pressed={speed === x.id}>
@@ -452,9 +510,17 @@ function Battle({ initial, bots, onMenu }: { initial: GameState; bots: Bots; onM
               {paused ? 'Продолжить' : 'Пауза'}
             </button>
           </span>
-        </div>
-      )}
-      <main className={`board${botTurn ? ' is-bot-turn' : ''}`}>
+        )}
+        <span className="botbar__tools">
+          <button onClick={onHints} aria-pressed={hints} title="Подсказки в правой панели: что делать сейчас и на что обратить внимание">
+            Подсказки {hints ? 'вкл' : 'выкл'}
+          </button>
+          <button onClick={() => downloadSave(game, bots)} title="Скачать партию файлом JSON — её можно загрузить в меню">
+            Сохранить в файл
+          </button>
+        </span>
+      </div>
+      <main className={`board${botTurn ? ' is-bot-turn' : ''}${hints ? '' : ' hints-off'}`}>
         <MapBoard
           map={pv.map}
           selected={sortieTarget ?? fireTarget ?? attackTarget ?? tileKey}

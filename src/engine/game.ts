@@ -172,7 +172,8 @@ function addUnit(state: GameState, side: Side, role: string, at: string, acted: 
 }
 
 function log(state: GameState, text: string, only?: Side) {
-  state.log.push(only ? { text, only } : { text });
+  const round = state.phase === 'setup' || state.phase === 'prep' ? 0 : state.round;
+  state.log.push(only ? { text, round, only } : { text, round });
 }
 
 function startTurn(state: GameState) {
@@ -1547,7 +1548,12 @@ export function applyAction(prev: GameState, action: Action): GameState {
         if (o.city >= o.cityNeed && o.heights >= 1) win(state, 'attacker', 'взяты город и высота');
         state.round += 1;
       }
-      if (endsNight && !state.winner) nightPhase(state);
+      if (endsNight && !state.winner) {
+        // Ночная фаза идёт после ночного раунда — её записи относятся к ночи, а не к новому утру.
+        const from = state.log.length;
+        nightPhase(state);
+        for (const e of state.log.slice(from)) e.round = state.round - 1;
+      }
       checkInstantVictory(state);
       if (side === 'defender' && state.days !== null && state.round > state.days * RULES.roundsPerDay) {
         win(state, 'defender', 'Оборона продержалась до конца срока');

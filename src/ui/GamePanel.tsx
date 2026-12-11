@@ -27,6 +27,7 @@ import { previewCombat, type PlayerView, type ViewUnit } from '../engine/vision'
 import { UnitCard, type UnitStatus } from './UnitCard';
 import { WEATHER_NAMES, WEATHER_NOTES } from '../engine/random';
 import { cardInfo } from './Hand';
+import { LogBlock } from './Log';
 
 export const FORT_NAMES: Record<FortId, string> = {
   trench: 'Окоп',
@@ -181,20 +182,65 @@ export function GamePanel(props: GamePanelProps) {
           ) : tileKey ? (
             <TileBlock {...props} tileKey={tileKey} />
           ) : (
-            view.phase === 'play' && <p className="panel__empty">Нажмите на клетку со своими ротами, чтобы отдать приказ, или на карту в руке внизу.</p>
+            view.phase === 'play' && !props.locked && <Advice {...props} />
           )}
         </>
       )}
 
-      <ol className="gpanel__log">
-        {view.log
-          .slice(-7)
-          .reverse()
-          .map((e, i) => (
-            <li key={view.log.length - i}>{e.text}</li>
-          ))}
-      </ol>
+      <LogBlock log={view.log} />
     </aside>
+  );
+}
+
+/** Что делать сейчас и на что обратить внимание — когда ничего не выбрано. */
+function Advice({ game, view, unsupplied }: GamePanelProps) {
+  const side = view.active;
+  const orders = view.sides[side].orders + view.flankOrders;
+  const supply = view.sides[side].supply;
+  const affordable = view.hand.filter((c) => CARDS[c.cardId].type !== 'reaction' && cardCost(game, side, c) <= supply).length;
+  const { day, part } = timeOf(view);
+  const o = objectiveStatus(game);
+
+  const main =
+    orders > 0
+      ? `Нажмите на клетку со своими ротами, чтобы отдать приказ (осталось ${orders}), или выберите карту в руке внизу.`
+      : affordable > 0
+        ? 'Приказы закончились. Можно ещё сыграть карты из руки за ⛽ — или завершайте ход.'
+        : 'Приказы закончились, карт по карману нет — завершайте ход.';
+
+  const tips: string[] = [];
+  const cut = [...new Set(view.units.filter((u) => u.side === side && unsupplied.has(u.at)).map((u) => u.at))].sort();
+  if (cut.length > 0) {
+    tips.push(`Без снабжения: ${cut.join(', ')}. Там −1 к атаке и обороне, а ночью роты теряют по 1 HP — пробейте путь к своим или отходите.`);
+  }
+  if (part === 2) tips.push('Ночь: атаки −1, обзор 1, авиация не летает. После хода Обороны — ночная фаза.');
+  else if (noFlying(view)) tips.push(`${WEATHER_NAMES[view.weather]}: авиация сегодня не летает.`);
+  if (side === 'attacker' && part >= 1 && game.capturesToday === 0) {
+    tips.push('За эти сутки ещё ни одного захвата: если так и останется, ночью −1 боевого духа («наступление выдыхается»).');
+  }
+  if (view.days !== null) {
+    const left = view.days - day + 1;
+    const done = o.city >= o.cityNeed && o.heights >= 1;
+    if (left <= 3 && !done) {
+      tips.push(
+        side === 'attacker'
+          ? `Осталось суток: ${left}. Нужно держать ${o.cityNeed} клетки города (сейчас ${o.city}) и высоту (${o.heights}).`
+          : `Осталось суток: ${left}. Удержите город — и победа ваша.`,
+      );
+    }
+  }
+  if (view.morale[side] <= 8) tips.push(`Боевой дух ${view.morale[side]}: при 0 — поражение. Берегите роты.`);
+  if (view.hand.length > RULES.handLimit) tips.push(`В руке больше ${RULES.handLimit} карт — в конце хода старые лишние сбросятся.`);
+
+  return (
+    <div className="advice gpanel__hint">
+      <p className="advice__main">{main}</p>
+      {tips.slice(0, 3).map((t) => (
+        <p key={t} className="advice__tip">
+          {t}
+        </p>
+      ))}
+    </div>
   );
 }
 

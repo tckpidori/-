@@ -1,0 +1,224 @@
+/* — Этап 8: сохранения, журнал, подсказки, правила — */
+
+.battle:not([hidden]) {
+  display: contents;
+}
+
+/* Меню: продолжить и загрузить */
+
+.menu__saves {
+  margin: 0 0 1.2rem;
+  padding: 0 0 1rem;
+  border-bottom: 1px solid #ddd6c4;
+}
+
+.menu__resume {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.6rem;
+  padding: 0.7rem 0.8rem;
+  background: #fbf0cf;
+  border: 2px solid var(--gold);
+  border-radius: 0.55rem;
+}
+
+.menu__resume b {
+  display: block;
+}
+
+.menu__resume small {
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+
+.menu__resume .btn {
+  flex: none;
+  color: #1b1b14;
+  background: var(--gold);
+}
+
+.menu__load {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.8rem;
+  align-items: center;
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.menu__load .btn--link {
+  margin: 0;
+}
+
+.menu__error {
+  color: #a8321f;
+  font-weight: 500;
+}
+
+/* Полоса над картой: инструменты справа */
+
+.botbar__tools {
+  display: flex;
+  gap: 0.35rem;
+  margin-left: auto;
+}
+
+.botbar__speed + .botbar__tools {
+  margin-left: 0;
+}
+
+.botbar__tools button {
+  padding: 0.3rem 0.75rem;
+  color: var(--text-on-felt);
+  background: rgb(0 0 0 / 0.25);
+  border: 1px solid var(--felt-line);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.botbar__tools button:hover {
+  border-color: var(--gold);
+}
+
+.botbar__tools button[aria-pressed='true'] {
+  color: #1b1b14;
+  background: var(--gold);
+  border-color: var(--gold);
+}
+
+/* Подсказки */
+
+.hints-off .gpanel__hint {
+  display: none;
+}
+
+.advice {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.5rem 0 0;
+  padding: 0.6rem 0.7rem;
+  background: #fbf3dc;
+  border-left: 3px solid var(--gold);
+  border-radius: 0.35rem;
+}
+
+.advice p {
+  margin: 0;
+}
+
+.advice__main {
+  color: var(--ink);
+  font-size: 0.85rem;
+}
+
+.advice__tip {
+  font-size: 0.78rem;
+}
+
+/* Журнал */
+
+.log {
+  margin-top: 0.8rem;
+  border-top: 1px solid #ddd6c4;
+}
+
+.log__head {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  width: 100%;
+  padding: 0.55rem 0 0.3rem;
+  font: inherit;
+  font-weight: 700;
+  color: var(--ink);
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.log__head small {
+  font-weight: 400;
+  color: var(--ink-soft);
+}
+
+.log__chevron {
+  margin-left: auto;
+  color: var(--ink-soft);
+}
+
+.log ol {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: var(--ink-soft);
+}
+
+.log__all {
+  max-height: 22rem;
+  overflow-y: auto;
+  padding-right: 0.3rem;
+}
+
+.log__group + .log__group {
+  margin-top: 0.6rem;
+}
+
+.log__round {
+  position: sticky;
+  top: 0;
+  margin: 0 0 0.25rem;
+  padding: 0.15rem 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+  background: var(--panel);
+}
+
+/* Правила */
+
+.rules {
+  display: grid;
+  place-items: start center;
+  padding-top: 1rem;
+}
+
+.rules__box {
+  width: min(48rem, 100%);
+  padding: 1.6rem 1.8rem 1.4rem;
+  color: var(--ink);
+  background: var(--panel);
+  border-radius: 1rem;
+  box-shadow: 0 1.4rem 2.6rem -1.2rem rgb(0 0 0 / 0.7);
+}
+
+.rules section {
+  margin-bottom: 1rem;
+}
+
+.rules h3 {
+  margin: 0 0 0.3rem;
+  font: 600 1.05rem / 1.2 'Oswald', var(--font);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.rules p,
+.rules li {
+  margin: 0 0 0.4rem;
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+
+.rules ul {
+  margin: 0.2rem 0 0;
+  padding-left: 1.2rem;
+}
