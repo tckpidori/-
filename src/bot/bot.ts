@@ -3,6 +3,7 @@ import { TERRAIN } from '../data/terrain';
 import {
   computeCombat,
   enemyOf,
+  fortBlock,
   fireDamage,
   INFRASTRUCTURE,
   isNight,
@@ -159,6 +160,12 @@ function makeCtx(state: GameState, side: Side): Ctx {
     const value = tileValue(tileAt(view, k));
     ctx.need.set(k, threatOf(ctx, k) + (side === 'defender' ? value * 0.8 : 0) - defenseOf(ctx, k));
   }
+  // Свой штаб: если противник в двух клетках — держать там гарнизон.
+  const hq = keys.find((k) => tileAt(view, k).terrain === 'hq' && tileAt(view, k).owner === side);
+  if (hq) {
+    const gap = Math.min(...view.map.tiles.filter((t) => t.owner === enemy).map((t) => distance(t.coord, keyToCoord(hq))));
+    if (gap <= 3) ctx.need.set(hq, Math.max(ctx.need.get(hq) ?? 0, (gap <= 2 ? 10 : 6) - defenseOf(ctx, hq)));
+  }
   return ctx;
 }
 
@@ -201,6 +208,7 @@ function scoreMove(ctx: Ctx, ids: string[], to: string): number {
     score += (before - after) * w.advance * Math.max(1, power / 3);
   } else {
     const needTo = ctx.need.get(to);
+    if (ctx.need.has(from) && tileAt(ctx.view, from).terrain === 'hq') score -= 6;
     if (needTo !== undefined) {
       const added = defs.reduce((s, d) => s + d.defense, 0);
       score += Math.min(Math.max(needTo, 0), added) * w.reinforce;
@@ -326,7 +334,7 @@ function deployScore(ctx: Ctx, role: string, at: string, cost: number): number {
   const d = field.get(at) ?? 9;
   score -= d * 0.4;
   if (def.kind === 'artillery' && isFront(ctx.view, at, ctx.side)) score -= 3;
-  if (ctx.side === 'defender') score += Math.max(0, ctx.need.get(at) ?? 0) * 0.3;
+  score += Math.max(0, ctx.need.get(at) ?? 0) * (tileAt(ctx.view, at).terrain === 'hq' ? 0.8 : ctx.side === 'defender' ? 0.3 : 0);
   return score;
 }
 
@@ -414,6 +422,33 @@ function chooseReaction(state: GameState, legal: Action[]): Action {
   return best.action;
 }
 
+/* — Подготовка: свободные очки укреплений — */
+
+const FORT_PICK: { fort: 'bunker' | 'trench' | 'mines' | 'obstacle'; score: (t: Tile, front: boolean, nearFront: boolean) => number }[] = [
+  { fort: 'bunker', score: (t, front) => (t.keyPoint ? 5 : 0) + (front ? 2 : 0) },
+  { fort: 'trench', score: (t, front, near) => (front ? 4 : near ? 1.5 : 0) + (t.keyPoint ? 1 : 0) },
+  { fort: 'mines', score: (t, front) => (front && TERRAIN[t.terrain].capacity > 0 ? 1 : 0) },
+];
+
+function setupAction(state: GameState): Action {
+  if (state.active !== 'defender') return { type: 'ready' };
+  const view = getPlayerView(state, 'defender');
+  let best: { at: string; fort: (typeof FORT_PICK)[number]['fort']; score: number } | null = null;
+  for (const t of view.map.tiles) {
+    const at = coordToKey(t.coord);
+    if (t.owner !== 'defender') continue;
+    // «Передний край» до начала боя — клетки у реки и у позиций Атакующего.
+    const front = isFront(view, at, 'defender') || neighbors(t.coord).some((n) => tileAt(view, coordToKey(n)).terrain === 'river');
+    const near = !front && neighbors(t.coord).some((n) => isFront(view, coordToKey(n), 'defender'));
+    for (const f of FORT_PICK) {
+      if (fortBlock(state, at, f.fort)) continue;
+      const score = f.score(t, front, near);
+      if (score > 0 && (!best || score > best.score)) best = { at, fort: f.fort, score };
+    }
+  }
+  return best ? { type: 'fortify', at: best.at, fort: best.fort } : { type: 'ready' };
+}
+
 /* — Выбор действия — */
 
 /** Следующее действие бота за сторону, которой сейчас решать (ходящая или отвечающая на атаку). */
@@ -421,7 +456,7 @@ export function botAction(state: GameState): Action {
   const side: Side = state.pending ? enemyOf(state.active) : state.active;
   const legal = getLegalActions(state, side);
   if (state.pending) return chooseReaction(state, legal);
-  if (state.phase === 'setup') return { type: 'ready' };
+  if (state.phase === 'setup') return setupAction(state);
 
   const ctx = makeCtx(state, side);
   let best: Action | null = null;

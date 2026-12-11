@@ -93,17 +93,24 @@ describe('время, эшелоны, боевой дух', () => {
     expect(next.morale.attacker).toBe(41);
   });
 
-  it('уничтоженный юнит −1 боевого духа, макет — нет', () => {
+  it('каждые 2 потерянных юнита −1 боевого духа, макет не считается', () => {
     const s = empty();
     const a = place(s, 'attacker', 'mediumtank', 'E3');
     place(s, 'defender', 'decoy', 'F3', 1);
     const d = place(s, 'defender', 'recon', 'G3', 1);
     tileOf(s, 'G3').terrain = 'field';
     let next = applyAction(s, { type: 'attack', target: 'F3', unitIds: [a] });
-    expect(next.morale.defender).toBe(40);
+    expect(next.stats.lost.defender).toBe(0);
     const b = place(next, 'attacker', 'mediumtank', 'G2');
     next = applyAction(next, { type: 'attack', target: 'G3', unitIds: [b] });
     expect(hpOf(next, d)).toBeUndefined();
+    expect(next.stats.lost.defender).toBe(1);
+    expect(next.morale.defender).toBe(40); // первая потеря — ещё без штрафа
+    const e = place(next, 'defender', 'recon', 'H3', 1);
+    tileOf(next, 'H3').terrain = 'field';
+    const c = place(next, 'attacker', 'mediumtank', 'H2');
+    next = applyAction(next, { type: 'attack', target: 'H3', unitIds: [c] });
+    expect(hpOf(next, e)).toBeUndefined();
     expect(next.morale.defender).toBe(39);
   });
 });
@@ -154,6 +161,7 @@ describe('условия победы', () => {
   it('боевой дух ≤ 0 — поражение', () => {
     const s = empty();
     s.morale.defender = 1;
+    s.stats.lost.defender = 1; // вторая потеря снимет очко
     const a = place(s, 'attacker', 'mediumtank', 'E3');
     place(s, 'defender', 'recon', 'F3', 1);
     tileOf(s, 'F3').terrain = 'field';

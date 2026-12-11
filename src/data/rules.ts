@@ -7,6 +7,8 @@ export const RULES = {
   drawPerTurn: 2,
   supplyCap: 15,
   startMorale: 40,
+  /** Сколько потерянных юнитов стоят 1 боевого духа (в ТЗ 10.1 — 1; 2 — по итогам симуляции, см. DECISIONS). */
+  unitsPerMoralePoint: 2,
   roundsPerDay: 3,
   /** Пороги исхода наземного боя по разнице атака − оборона. */
   combat: {

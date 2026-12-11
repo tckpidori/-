@@ -370,8 +370,10 @@ function removeDead(state: GameState, reason: string) {
   state.units = state.units.filter((u) => u.hp > 0);
   for (const side of ['attacker', 'defender'] as Side[]) {
     const lost = dead.filter((u) => u.side === side && unitDef(state, u).kind !== 'decoy').length;
-    if (lost > 0) state.morale[side] -= lost;
+    const per = RULES.unitsPerMoralePoint;
+    const before = Math.floor(state.stats.lost[side] / per);
     state.stats.lost[side] += lost;
+    state.morale[side] -= Math.floor(state.stats.lost[side] / per) - before;
     if (CAULDRON_REASONS.includes(reason)) state.stats.cauldron += lost;
   }
 }
