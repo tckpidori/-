@@ -1,0 +1,228 @@
+/* — Панель хода — */
+
+.gpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.gpanel__turn {
+  --side: var(--side-attacker);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.15rem 0.75rem;
+  align-items: center;
+  margin: -1rem -1rem 0;
+  padding: 0.9rem 1rem;
+  color: #fff;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--side) 85%, black), color-mix(in srgb, var(--side) 55%, black));
+  border-radius: 0.9rem 0.9rem 0 0;
+}
+
+.gpanel__turn--defender {
+  --side: var(--side-defender);
+}
+
+.gpanel__time {
+  margin: 0;
+  font-size: 0.8rem;
+  opacity: 0.85;
+}
+
+.gpanel__side {
+  grid-column: 1;
+  margin: 0;
+  font-weight: 700;
+  font-size: 1.1rem;
+}
+
+.gpanel__side span {
+  font-weight: 400;
+  opacity: 0.85;
+}
+
+.gpanel__res {
+  grid-column: 1;
+  display: flex;
+  gap: 1rem;
+  font-size: 0.9rem;
+}
+
+.gpanel__res b {
+  font: 600 1.35rem / 1 'Oswald', var(--font);
+}
+
+.gpanel__end {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+  padding: 0.55rem 0.9rem;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-weight: 700;
+  color: var(--ink);
+  background: var(--gold);
+  cursor: pointer;
+}
+
+.gpanel__end:hover {
+  filter: brightness(1.08);
+}
+
+.gpanel__error {
+  margin: 0;
+  padding: 0.5rem 0.7rem;
+  font-size: 0.85rem;
+  color: #7a1b12;
+  background: #f6d9d2;
+  border-radius: 0.5rem;
+}
+
+.gpanel__toggle {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.gpanel__facts {
+  margin: 0.6rem 0 0;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+}
+
+.gpanel__hint {
+  margin: 0.5rem 0 0;
+  font-size: 0.8rem;
+  color: #6b5413;
+}
+
+.gpanel__units {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.7rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.urow {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  width: 100%;
+  padding: 0.3rem 0.5rem 0.3rem 0.3rem;
+  border: 2px solid transparent;
+  border-radius: 0.55rem;
+  font: inherit;
+  text-align: left;
+  color: var(--ink);
+  background: #e8e3d4;
+  cursor: pointer;
+}
+
+.urow:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.urow.is-picked {
+  border-color: var(--gold);
+  background: #fbf0cf;
+}
+
+.urow__thumb {
+  flex: none;
+  width: 2.2rem;
+  height: 2.6rem;
+  border-radius: 0.3rem;
+  background: #1c1a17 center 55% / cover;
+  box-shadow: 0 0 0 2px var(--side-attacker);
+}
+
+.urow--defender .urow__thumb {
+  box-shadow: 0 0 0 2px var(--side-defender);
+}
+
+.urow__name {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  font: 600 1rem / 1.1 'Oswald', var(--font);
+}
+
+.urow__name small {
+  font: 400 0.75rem var(--font);
+  color: var(--ink-soft);
+}
+
+.urow__hp {
+  font: 600 0.95rem 'Oswald', var(--font);
+  color: var(--ink-soft);
+}
+
+.gpanel__card {
+  display: flex;
+  justify-content: center;
+  margin-top: 0.8rem;
+}
+
+.gpanel__deploy h3 {
+  margin: 0 0 0.45rem;
+  font-size: 0.95rem;
+}
+
+.gpanel__deploy-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.3rem;
+}
+
+.dbtn {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  padding: 0.3rem 0.45rem;
+  border: 2px solid transparent;
+  border-radius: 0.45rem;
+  font: 500 0.78rem / 1.1 var(--font);
+  text-align: left;
+  color: var(--ink);
+  background: #e8e3d4;
+  cursor: pointer;
+}
+
+.dbtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.dbtn.is-active {
+  border-color: var(--gold);
+  background: #fbf0cf;
+}
+
+.dbtn__cost {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 50%;
+  font: 600 0.8rem 'Oswald', var(--font);
+  color: #fff;
+  background: #3b352b;
+}
+
+.gpanel__log {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0.7rem 0 0;
+  list-style: none;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: var(--ink-soft);
+  border-top: 1px solid #ddd6c4;
+}

@@ -12,6 +12,8 @@ export interface ScenarioDef {
   income: Record<Side, number>;
   startSupply: Record<Side, number>;
   startForces: Record<Side, { ground: Record<string, number>; air: Record<string, Record<string, number>> }>;
+  /** Стартовая расстановка наземных сил: клетка → роли. Должна совпадать со startForces. */
+  startLayout: Record<Side, Record<string, string[]>>;
   echelons: { day: number; side: Side; units: Record<string, number> }[];
 }
 
@@ -54,6 +56,30 @@ export const STANDARD: ScenarioDef = {
     defender: {
       ground: { rifle: 7, atgun: 2, aagun: 1, sapper: 1, recon: 1, mediumtank: 1, mortar: 1, divgun: 2 },
       air: { F8: { fighter: 1 }, F6: { attackplane: 1 } },
+    },
+  },
+  startLayout: {
+    attacker: {
+      C3: ['rifle', 'assault', 'mediumtank'],
+      D3: ['rifle', 'sapper'],
+      E3: ['assault', 'mediumtank', 'recon'],
+      B2: ['rifle', 'lighttank'],
+      F2: ['rifle', 'sapper'],
+      C2: ['mortar', 'mortar'],
+      D2: ['divgun'],
+    },
+    defender: {
+      B4: ['rifle'],
+      G4: ['rifle'],
+      B3: ['rifle', 'atgun'],
+      F3: ['rifle', 'recon'],
+      G3: ['rifle', 'sapper'],
+      B5: ['mortar'],
+      C5: ['rifle', 'atgun'],
+      D5: ['rifle', 'mediumtank'],
+      E5: ['aagun'],
+      E6: ['divgun'],
+      G5: ['divgun'],
     },
   },
   echelons: [

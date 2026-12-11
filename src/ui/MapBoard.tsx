@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { GameMap } from '../engine/map';
 import { coordToKey, inBounds, MAP_SIZE, neighbors, tileAt } from '../engine/map';
 import type { Side, Tile } from '../engine/types';
@@ -46,9 +46,15 @@ export interface MapBoardProps {
   map: GameMap;
   selected?: string | null;
   onSelect?: (tile: Tile) => void;
+  /** Клетки, куда можно пойти или выложить юнит. */
+  targets?: Set<string>;
+  /** Клетки без снабжения (оверлей котлов). */
+  hatched?: Set<string>;
+  /** Что нарисовать поверх клетки (юниты). */
+  renderContent?: (key: string) => ReactNode;
 }
 
-export function MapBoard({ map, selected, onSelect }: MapBoardProps) {
+export function MapBoard({ map, selected, onSelect, targets, hatched, renderContent }: MapBoardProps) {
   const edges = frontEdges(map);
   return (
     <div className="board-frame">
@@ -59,20 +65,30 @@ export function MapBoard({ map, selected, onSelect }: MapBoardProps) {
           const style = {
             left: `${t.coord.col * 12.5}%`,
             top: `${(MAP_SIZE - 1 - t.coord.row) * 12.5}%`,
-            backgroundImage: `url(/art/tiles/${t.terrain}.webp)`,
-          };
+            '--tile-art': `url(/art/tiles/${t.terrain}.webp)`,
+          } as CSSProperties;
           return (
             <button
               key={key}
               type="button"
               role="gridcell"
-              className={`tile tile--${t.terrain}${t.owner ? ` tile--${t.owner}` : ''}${selected === key ? ' is-selected' : ''}`}
+              className={[
+                'tile',
+                `tile--${t.terrain}`,
+                t.owner ? `tile--${t.owner}` : '',
+                selected === key ? 'is-selected' : '',
+                targets?.has(key) ? 'is-target' : '',
+                hatched?.has(key) ? 'is-unsupplied' : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
               style={style}
               onClick={() => onSelect?.(t)}
               aria-label={`${key}, ${def.name}${t.keyPoint ? ', ключевая точка' : ''}`}
               aria-pressed={selected === key}
             >
               {t.keyPoint && <span className="tile__objective" title="Ключевая точка" />}
+              {renderContent?.(key)}
             </button>
           );
         })}
