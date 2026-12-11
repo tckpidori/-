@@ -52,6 +52,8 @@ export interface MapBoardProps {
   attackTargets?: Set<string>;
   /** Клетки, куда достают выбранные батареи. */
   fireTargets?: Set<string>;
+  /** Клетки, куда долетят выбранные самолёты. */
+  airTargets?: Set<string>;
   /** Клетки без снабжения (оверлей котлов). */
   hatched?: Set<string>;
   /** Клетки вне обзора. */
@@ -60,7 +62,7 @@ export interface MapBoardProps {
   renderContent?: (key: string) => ReactNode;
 }
 
-export function MapBoard({ map, selected, onSelect, targets, attackTargets, fireTargets, hatched, fogged, renderContent }: MapBoardProps) {
+export function MapBoard({ map, selected, onSelect, targets, attackTargets, fireTargets, airTargets, hatched, fogged, renderContent }: MapBoardProps) {
   const edges = frontEdges(map);
   return (
     <div className="board-frame">
@@ -84,7 +86,7 @@ export function MapBoard({ map, selected, onSelect, targets, attackTargets, fire
                 t.owner ? `tile--${t.owner}` : '',
                 selected === key ? 'is-selected' : '',
                 targets?.has(key) ? 'is-target' : '',
-                attackTargets?.has(key) ? 'is-attack' : fireTargets?.has(key) ? 'is-fire' : '',
+                attackTargets?.has(key) ? 'is-attack' : fireTargets?.has(key) ? 'is-fire' : airTargets?.has(key) ? 'is-air' : '',
                 fogged?.has(key) ? 'is-fogged' : '',
                 hatched?.has(key) ? 'is-unsupplied' : '',
               ]

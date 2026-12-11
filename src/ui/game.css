@@ -386,3 +386,38 @@
 .forecast__nums > span:not(.forecast__vs) {
   white-space: nowrap;
 }
+
+.gpanel__air {
+  margin-top: 0.8rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid #ddd6c4;
+}
+
+.gpanel__air h3 {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.gpanel__ok {
+  margin: 0.4rem 0 0;
+  font-size: 0.8rem;
+  color: #3e7d32;
+}
+
+.gpanel__rebase {
+  display: grid;
+  gap: 0.35rem;
+  margin-top: 0.5rem;
+}
+
+.forecast--air { --tone: #2f7fb8; }
+
+.forecast__effects--first {
+  margin-top: 0;
+  font-size: 0.85rem;
+  color: var(--ink);
+}
+
+.btn--air {
+  background: #2f7fb8;
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { STANDARD } from '../data/scenarios/standard';
-import { applyAction, deployTargets, incomeFor, moveTargets, newGame, ordersFor, unitsAt, type GameState } from './game';
+import { applyAction, deployTargets, isAircraft, incomeFor, moveTargets, newGame, ordersFor, unitsAt, type GameState } from './game';
 import { keyToCoord, tileAt } from './map';
 import { suppliedTiles } from './supply';
 import type { Side } from './types';
@@ -21,8 +21,15 @@ describe('стартовая расстановка', () => {
     const s = newGame();
     for (const side of ['attacker', 'defender'] as Side[]) {
       const counts: Record<string, number> = {};
-      for (const u of s.units.filter((x) => x.side === side)) counts[u.role] = (counts[u.role] ?? 0) + 1;
+      const air: Record<string, Record<string, number>> = {};
+      for (const u of s.units.filter((x) => x.side === side)) {
+        if (isAircraft(s, u)) {
+          air[u.at] ??= {};
+          air[u.at][u.role] = (air[u.at][u.role] ?? 0) + 1;
+        } else counts[u.role] = (counts[u.role] ?? 0) + 1;
+      }
       expect(counts).toEqual(STANDARD.startForces[side].ground);
+      expect(air).toEqual(STANDARD.startForces[side].air);
     }
   });
 

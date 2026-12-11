@@ -7,6 +7,8 @@ import {
   deployTargets,
   fireBlock,
   fireTargets,
+  isAircraft,
+  sortieTargets,
   isSuppressed,
   moveTargets,
   newGame,
@@ -38,6 +40,7 @@ export function App() {
   const [attackTarget, setAttackTarget] = useState<string | null>(null);
   const [attackIds, setAttackIds] = useState<string[]>([]);
   const [fireTarget, setFireTarget] = useState<string | null>(null);
+  const [sortieTarget, setSortieTarget] = useState<string | null>(null);
   const [showSupply, setShowSupply] = useState(false);
   const [handover, setHandover] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -70,24 +73,35 @@ export function App() {
     }),
     [game, picked],
   );
+  const planesPicked = useMemo(() => picked.filter((id) => {
+    const u = game.units.find((x) => x.id === id);
+    return u && isAircraft(game, u);
+  }), [game, picked]);
+  const sorties = useMemo(() => {
+    if (sortieTarget) return new Set([sortieTarget]);
+    if (planesPicked.length === 0 || deployRole) return new Set<string>();
+    return sortieTargets(game, planesPicked, pv.visible);
+  }, [game, planesPicked, deployRole, sortieTarget, pv]);
+  const busy = !!(attackTarget || fireTarget || sortieTarget);
+
   const fires = useMemo(() => {
-    if (deployRole || attackTarget || fireTarget || batteries.length === 0) return new Set<string>();
+    if (deployRole || busy || batteries.length === 0) return new Set<string>();
     return fireTargets(game, batteries, pv.visible);
-  }, [game, batteries, deployRole, attackTarget, fireTarget, pv]);
+  }, [game, batteries, deployRole, busy, pv]);
 
   const targets = useMemo(() => {
-    if (attackTarget || fireTarget) return new Set<string>();
+    if (busy || planesPicked.length > 0) return new Set<string>();
     if (deployRole) return deployTargets(game, game.active, deployRole);
     if (picked.length > 0 && game.sides[game.active].orders > 0) return moveTargets(game, picked);
     return new Set<string>();
-  }, [game, picked, deployRole, attackTarget, fireTarget]);
+  }, [game, picked, deployRole, busy, planesPicked]);
 
   const attacks = useMemo(() => {
     if (deployRole || picked.length === 0) return new Set<string>();
     if (attackTarget) return new Set([attackTarget]);
-    if (fireTarget) return new Set<string>();
+    if (busy) return new Set<string>();
     return attackTargets(game, picked);
-  }, [game, picked, deployRole, attackTarget, fireTarget]);
+  }, [game, picked, deployRole, attackTarget, busy]);
 
   function act(action: Action) {
     try {
@@ -106,11 +120,16 @@ export function App() {
     setAttackTarget(null);
     setAttackIds([]);
     setFireTarget(null);
+    setSortieTarget(null);
   }
 
   function onSelect(tile: Tile) {
     const key = coordToKey(tile.coord);
-    if (attackTarget || fireTarget) return;
+    if (busy) return;
+    if (sorties.has(key)) {
+      setSortieTarget(key);
+      return;
+    }
     if (attacks.has(key)) {
       setAttackTarget(key);
       setAttackIds(picked.filter((id) => {
@@ -135,15 +154,41 @@ export function App() {
     setTileKey(key);
     // Свои готовые роты на клетке выбираются сразу все — лишние можно снять кликом в панели.
     if (!isSuppressed(game, key)) {
-      setPicked(pv.units.filter((u) => u.at === key && u.side === game.active && !u.acted).map((u) => u.id));
+      setPicked(
+        pv.units
+          .filter((u) => u.at === key && u.side === game.active && !u.acted && u.role && !isAircraft(game, { side: u.side, role: u.role }))
+          .map((u) => u.id),
+      );
     }
   }
 
   function onToggleUnit(unit: ViewUnit) {
     setDeployRole(null);
+    const plane = (id: string) => {
+      const u = game.units.find((x) => x.id === id);
+      return !!u && isAircraft(game, u);
+    };
     setPicked((p) =>
-      p.includes(unit.id) ? p.filter((id) => id !== unit.id) : [...p.filter((id) => game.units.find((u) => u.id === id)?.at === unit.at), unit.id],
+      p.includes(unit.id)
+        ? p.filter((id) => id !== unit.id)
+        : [...p.filter((id) => game.units.find((u) => u.id === id)?.at === unit.at && plane(id) === plane(unit.id)), unit.id],
     );
+  }
+
+  function onSortie() {
+    if (!sortieTarget) return;
+    if (act({ type: 'sortie', target: sortieTarget, unitIds: planesPicked })) {
+      const target = sortieTarget;
+      resetSelection();
+      setTileKey(target);
+    }
+  }
+
+  function onRebase(to: string) {
+    if (act({ type: 'rebase', unitIds: planesPicked, to })) {
+      resetSelection();
+      setTileKey(to);
+    }
   }
 
   function onAttack() {
@@ -193,15 +238,19 @@ export function App() {
         <main className="board">
           <MapBoard
             map={pv.map}
-            selected={fireTarget ?? attackTarget ?? tileKey}
+            selected={sortieTarget ?? fireTarget ?? attackTarget ?? tileKey}
             onSelect={onSelect}
             targets={targets}
             attackTargets={attacks}
             fireTargets={fireTarget ? new Set([fireTarget]) : fires}
+            airTargets={sorties}
             hatched={showSupply ? unsupplied : undefined}
             fogged={fogged}
             renderContent={(key) => {
-              const units = pv.units.filter((u) => u.at === key);
+              const here = pv.units.filter((u) => u.at === key);
+              const isPlaneV = (u: ViewUnit) => !!u.role && isAircraft(game, { side: u.side, role: u.role });
+              const units = here.filter((u) => !isPlaneV(u));
+              const planes = here.filter(isPlaneV);
               const t = pv.map.tiles[keyToCoord(key).row * 8 + keyToCoord(key).col];
               const suppressed = isSuppressed(pv, key);
               return (
@@ -214,6 +263,13 @@ export function App() {
                         <span key={f} className={`badge badge--${f}`}>
                           {FORT_BADGES[f]}
                         </span>
+                      ))}
+                    </span>
+                  )}
+                  {planes.length > 0 && (
+                    <span className="tile__air">
+                      {planes.map((u) => (
+                        <UnitToken key={u.id} sides={pv.sides} unit={u} picked={picked.includes(u.id)} air />
                       ))}
                     </span>
                   )}
@@ -241,6 +297,9 @@ export function App() {
             attackIds={attackIds}
             fireTarget={fireTarget}
             fireIds={batteries}
+            sortieTarget={sortieTarget}
+            onSortie={onSortie}
+            onRebase={onRebase}
             canFireAtAttack={!!attackTarget && batteries.length > 0 && fireTargets(game, batteries, pv.visible).has(attackTarget)}
             showSupply={showSupply}
             error={error}
@@ -251,6 +310,7 @@ export function App() {
               setAttackTarget(null);
               setAttackIds([]);
               setFireTarget(null);
+              setSortieTarget(null);
             }}
             onFire={onFire}
             onSwitchToFire={() => {

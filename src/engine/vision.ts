@@ -27,16 +27,23 @@ export function sightOf(state: GameState, unit: Unit): number {
 /** Клетки в обзоре стороны. */
 export function visibleTiles(state: GameState, side: Side): Set<string> {
   const out = new Set<string>();
-  const eyes = state.units.filter((u) => u.side === side && unitDef(state, u).kind !== 'decoy');
+  const eyes = state.units.filter((u) => u.side === side && !['decoy', 'aircraft'].includes(unitDef(state, u).kind));
   for (const t of state.map.tiles) {
     const key = coordToKey(t.coord);
     if (eyes.some((u) => distance(keyToCoord(u.at), t.coord) <= sightOf(state, u))) out.add(key);
   }
+  for (const k of reconTiles(state, side)) out.add(k);
   return out;
+}
+
+/** Клетки, открытые своими самолётами-разведчиками. */
+export function reconTiles(state: Pick<GameState, 'recon' | 'turn'>, side: Side): Set<string> {
+  return new Set(state.recon.filter((r) => r.side === side && r.until >= state.turn).flatMap((r) => r.tiles));
 }
 
 /** Закрытая клетка вскрыта для стороны: рядом её разведка или её юнит на соседней высоте. */
 function tileExposed(state: GameState, key: string, by: Side): boolean {
+  if (reconTiles(state, by).has(key)) return true;
   const c = keyToCoord(key);
   const adjacent = new Set(neighbors(c).map(coordToKey));
   return state.units.some((u) => {
@@ -71,6 +78,8 @@ export interface ViewUnit {
   moved: boolean;
   battered: boolean;
   revealed: boolean;
+  /** Свой самолёт на заправке или батарея на перезарядке. */
+  reloading: boolean;
 }
 
 export interface PlayerView {
@@ -80,6 +89,7 @@ export interface PlayerView {
   turn: number;
   sides: GameState['sides'];
   suppressed: GameState['suppressed'];
+  airfields: GameState['airfields'];
   map: GameMap;
   units: ViewUnit[];
   visible: Set<string>;
@@ -105,8 +115,9 @@ export function getPlayerView(state: GameState, viewer: Side): PlayerView {
             moved: u.side === viewer && u.moved,
             battered: u.battered,
             revealed: isRevealed(state, u),
+            reloading: u.reloadUntil >= state.turn,
           }
-        : { id: u.id, side: u.side, at: u.at, role: null, hp: null, acted: false, moved: false, battered: false, revealed: false },
+        : { id: u.id, side: u.side, at: u.at, role: null, hp: null, acted: false, moved: false, battered: false, revealed: false, reloading: false },
     );
   }
   const map: GameMap = {
@@ -122,6 +133,7 @@ export function getPlayerView(state: GameState, viewer: Side): PlayerView {
     turn: state.turn,
     sides: structuredClone(state.sides),
     suppressed: { ...state.suppressed },
+    airfields: structuredClone(state.airfields),
     map,
     units,
     visible,
@@ -184,7 +196,9 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
     attack += Math.max(0, v);
   }
 
-  const defenders = view.units.filter((u) => u.at === target && u.side === enemy);
+  const defenders = view.units.filter(
+    (u) => u.at === target && u.side === enemy && !(u.role && unitDef(view, { side: enemy, role: u.role }).kind === 'aircraft'),
+  );
   let known = 0;
   let holds = false;
   let unknown = 0;

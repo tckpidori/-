@@ -62,6 +62,8 @@ export interface Tile {
   forts: FortId[];
   /** КП, станция или аэродром разрушены (тяжёлый огонь, бомбардировщики). */
   damaged?: boolean;
+  /** Аэродром чинится сам: сколько своих ходов осталось (ночной ход — за 2). */
+  repair?: number;
 }
 
 export type AirfieldKind = 'main' | 'city' | 'field';

@@ -48,6 +48,9 @@ export interface GameState {
   /** Сквозной номер хода с 1 (каждый ход любой стороны). */
   turn: number;
   active: Side;
+  airfields: AirfieldState[];
+  /** Квадраты, открытые самолётами-разведчиками. */
+  recon: ReconSquare[];
   /** Подавленные клетки: клетка → номер хода, до которого включительно действует подавление. */
   suppressed: Record<string, number>;
   log: LogEntry[];
@@ -61,6 +64,27 @@ export interface AttackAction {
   occupy?: boolean;
 }
 
+export interface AirfieldState {
+  at: string;
+  kind: 'main' | 'city' | 'field';
+  capacity: number;
+  cityTiles?: string[];
+}
+
+export interface ReconSquare {
+  side: Side;
+  tiles: string[];
+  /** До конца этого хода включительно. */
+  until: number;
+}
+
+export interface SortieAction {
+  type: 'sortie';
+  /** Самолёты одного аэродрома: ударные и истребители сопровождения. */
+  unitIds: string[];
+  target: string;
+}
+
 export interface FireAction {
   type: 'fire';
   target: string;
@@ -71,6 +95,8 @@ export interface FireAction {
 export type Action =
   | { type: 'move'; unitIds: string[]; to: string }
   | FireAction
+  | SortieAction
+  | { type: 'rebase'; unitIds: string[]; to: string }
   | { type: 'deploy'; role: string; at: string }
   | AttackAction
   | { type: 'endTurn' };

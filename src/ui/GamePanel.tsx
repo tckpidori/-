@@ -2,7 +2,11 @@ import { NATIONS, ROSTERS } from '../data/nations';
 import { PHASE_NAMES } from '../data/rules';
 import { TERRAIN } from '../data/terrain';
 import {
+  airfieldAt,
+  airfieldProblem,
   canAttack,
+  isNight,
+  rebaseTargets,
   deployTargets,
   fireDamage,
   isSuppressed,
@@ -14,7 +18,7 @@ import {
   unitDef,
   type GameState,
 } from '../engine/game';
-import { keyToCoord, neighbors, coordToKey } from '../engine/map';
+import { coordToKey, distance, keyToCoord, neighbors } from '../engine/map';
 import type { FortId } from '../engine/types';
 import { previewCombat, type PlayerView, type ViewUnit } from '../engine/vision';
 import { UnitCard, type UnitStatus } from './UnitCard';
@@ -39,6 +43,7 @@ export interface GamePanelProps {
   attackIds: string[];
   fireTarget: string | null;
   fireIds: string[];
+  sortieTarget: string | null;
   /** По цели атаки можно и стрелять выбранными батареями. */
   canFireAtAttack: boolean;
   showSupply: boolean;
@@ -48,6 +53,8 @@ export interface GamePanelProps {
   onAttack: () => void;
   onCancelAttack: () => void;
   onFire: () => void;
+  onSortie: () => void;
+  onRebase: (to: string) => void;
   onSwitchToFire: () => void;
   onDeployRole: (role: string | null) => void;
   onToggleSupply: () => void;
@@ -85,7 +92,9 @@ export function GamePanel(props: GamePanelProps) {
 
       {props.error && <p className="gpanel__error">{props.error}</p>}
 
-      {props.fireTarget ? (
+      {props.sortieTarget ? (
+        <SortieBlock {...props} target={props.sortieTarget} />
+      ) : props.fireTarget ? (
         <FireBlock {...props} target={props.fireTarget} />
       ) : props.attackTarget ? (
         <AttackBlock {...props} target={props.attackTarget} />
@@ -166,11 +175,23 @@ function UnitRow({
   );
 }
 
-function TileBlock({ view, tileKey, unsupplied, picked, moveCount, attackCount, onToggleUnit }: GamePanelProps & { tileKey: string }) {
+function isPlane(view: PlayerView, u: ViewUnit): boolean {
+  return !!u.role && unitDef(view, { side: u.side, role: u.role }).kind === 'aircraft';
+}
+
+function TileBlock(props: GamePanelProps & { tileKey: string }) {
+  const { game, view, tileKey, unsupplied, picked, moveCount, attackCount, onToggleUnit, onRebase } = props;
   const { row, col } = keyToCoord(tileKey);
   const tile = view.map.tiles[row * 8 + col];
   const def = TERRAIN[tile.terrain];
-  const units = view.units.filter((u) => u.at === tileKey);
+  const all = view.units.filter((u) => u.at === tileKey);
+  const units = all.filter((u) => !isPlane(view, u));
+  const planes = all.filter((u) => isPlane(view, u));
+  const af = airfieldAt(game, tileKey);
+  const ownAf = af && tile.owner === view.active;
+  const problem = ownAf ? airfieldProblem(game, af, view.active) : null;
+  const pickedPlanes = picked.filter((id) => planes.some((p) => p.id === id));
+  const rebase = pickedPlanes.length > 0 ? [...rebaseTargets(game, pickedPlanes)] : [];
   const isSupplied = !unsupplied.has(tileKey);
   const suppressed = isSuppressed(view, tileKey);
   const single = picked.length === 1 ? units.find((u) => u.id === picked[0]) : undefined;
@@ -212,7 +233,42 @@ function TileBlock({ view, tileKey, unsupplied, picked, moveCount, attackCount, 
           })}
         </ul>
       )}
-      {picked.length > 0 && (
+      {af && (
+        <div className="gpanel__air">
+          <h3>
+            {af.kind === 'city' ? 'Городской аэродром' : 'Аэродром'} · самолётов {planes.length}/{af.capacity}
+          </h3>
+          {ownAf && <p className={problem ? 'gpanel__warn' : 'gpanel__ok'}>{problem ? `Не работает: ${problem}` : 'Работает: можно взлетать и выкладывать самолёты.'}</p>}
+          {planes.length > 0 && (
+            <ul className="gpanel__units">
+              {planes.map((u) => {
+                const own = u.side === view.active;
+                const note = !own ? 'противник' : u.reloading ? 'на заправке' : u.acted ? 'уже действовал' : isNight(view) ? 'ночью не летает' : 'готов к вылету';
+                return (
+                  <li key={u.id}>
+                    <UnitRow view={view} unit={u} picked={picked.includes(u.id)} disabled={!own || u.acted || u.reloading} note={note} onClick={() => onToggleUnit(u)} />
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {rebase.length > 0 && (
+            <div className="gpanel__rebase">
+              {rebase.map((to) => (
+                <button key={to} className="btn" onClick={() => onRebase(to)}>
+                  Перебазировать на {to} · 1 приказ
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {pickedPlanes.length > 0 && (
+        <p className="gpanel__hint">
+          Голубые клетки — куда долетят выбранные самолёты. Истребители летят сопровождением вместе с ударными.
+        </p>
+      )}
+      {picked.length > 0 && pickedPlanes.length === 0 && (
         <p className="gpanel__hint">
           {view.sides[view.active].orders === 0
             ? 'Приказы закончились — завершите ход.'
@@ -402,7 +458,7 @@ function FireBlock({ game, view, target, fireIds, onFire, onCancelAttack }: Game
 function DeployBlock({ game, view, deployRole, onDeployRole }: GamePanelProps) {
   const side = view.active;
   const nation = view.sides[side].nation;
-  const roles = Object.keys(ROSTERS[nation]).filter((role) => unitDef(view, { side, role }).kind !== 'aircraft');
+  const roles = Object.keys(ROSTERS[nation]);
   return (
     <section className="gpanel__deploy">
       <h3>Резерв</h3>
@@ -428,9 +484,74 @@ function DeployBlock({ game, view, deployRole, onDeployRole }: GamePanelProps) {
         <p className="gpanel__hint">
           {deployRole === 'decoy'
             ? 'Макет ставится только на закрытую местность: лес, деревню, город.'
+            : unitDef(view, { side: view.active, role: deployRole }).kind === 'aircraft'
+              ? 'Самолёт — на свой работающий аэродром со свободным местом. В этот ход он не летает.'
             : 'Выберите подсвеченную клетку: тыл, КП, станция или клетка без соседства с противником.'}
         </p>
       )}
+    </section>
+  );
+}
+
+function SortieBlock({ view, target, picked, onSortie, onCancelAttack }: GamePanelProps & { target: string }) {
+  const side = view.active;
+  const enemy = side === 'attacker' ? 'defender' : 'attacker';
+  const { row, col } = keyToCoord(target);
+  const tile = view.map.tiles[row * 8 + col];
+  const terrain = TERRAIN[tile.terrain];
+  const planes = view.units.filter((u) => picked.includes(u.id));
+  const roles = planes.map((p) => unitDef(view, { side, role: p.role! }));
+  const escorts = roles.filter((r) => r.airRole === 'fighter').length;
+  const tc = keyToCoord(target);
+  // Только то, что видно: истребители противника на видимых аэродромах в радиусе и зенитки рядом с целью.
+  const enemyFighters = view.units.filter((u) => {
+    if (u.side !== enemy || !u.role) return false;
+    const d = unitDef(view, { side: enemy, role: u.role });
+    return d.airRole === 'fighter' && distance(keyToCoord(u.at), tc) <= (d.radius ?? 0);
+  });
+  const near = new Set([target, ...neighbors(tc).map(coordToKey)]);
+  const flak = view.units.filter((u) => u.side === enemy && u.role && near.has(u.at) && unitDef(view, { side: enemy, role: u.role }).traits?.includes('antiair'));
+  const enemies = view.units.filter((u) => u.at === target && u.side === enemy && !isPlane(view, u));
+  const cover = terrain.cover + (tile.forts.includes('trench') ? 1 : 0) + (tile.forts.includes('bunker') ? 1 : 0);
+  const object = ['airfield', 'bridge', 'command', 'station'].includes(tile.terrain);
+  const lines = roles.map((r) => {
+    if (r.airRole === 'fighter') return `${r.title}: сопровождение, примет бой с перехватчиками`;
+    if (r.airRole === 'recon') return `${r.title}: откроет квадрат 2×2 от ${target} вправо и вверх`;
+    if (r.airRole === 'bomber' && object) return `${r.title}: разрушит объект (${terrain.name.toLowerCase()}) + 2 урона ротам`;
+    const vehicles = enemies.some((u) => u.role && unitDef(view, { side: enemy, role: u.role }).kind === 'vehicle');
+    const dmg = Math.max(1, (r.strike ?? 0) + (r.airRole === 'attack' && vehicles ? 2 : 0) - cover);
+    return `${r.title}: ${dmg} урона${r.airRole === 'attack' && vehicles ? ', сначала по технике' : ''}`;
+  });
+
+  return (
+    <section className="gpanel__attack">
+      <h2 className="panel__title">Вылет на {target}</h2>
+      <p className="gpanel__facts">
+        {terrain.name}
+        {cover > 0 && ` · укрытие −${cover}`}
+      </p>
+      <div className="forecast forecast--air">
+        <ul className="forecast__effects forecast__effects--first">
+          {lines.map((l, i) => (
+            <li key={i}>{l}</li>
+          ))}
+        </ul>
+        <p className="forecast__note">
+          {enemyFighters.length > 0
+            ? `Видно истребителей противника в радиусе: ${enemyFighters.length}. Сопровождение: ${escorts}.`
+            : 'Истребителей противника рядом не видно — но они могут стоять вне обзора.'}
+        </p>
+        {flak.length > 0 && <p className="forecast__note">Зенитки у цели: {flak.length} — каждая бьёт по 1 каждому ударному самолёту.</p>}
+        <p className="forecast__note">После вылета все самолёты уходят на заправку и пропускают свой следующий ход.</p>
+      </div>
+      <div className="gpanel__actions">
+        <button className="btn btn--attack btn--air" onClick={onSortie}>
+          Вылет · 1 приказ
+        </button>
+        <button className="btn" onClick={onCancelAttack}>
+          Отмена
+        </button>
+      </div>
     </section>
   );
 }

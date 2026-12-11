@@ -336,3 +336,40 @@
 }
 
 .badge--damaged { color: #fff; background: #5a4a3c; }
+
+.tile.is-air::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  background: rgb(80 180 240 / 0.2);
+  box-shadow: inset 0 0 0 3px #7fd0ff, 0 0 12px rgb(110 200 255 / 0.75);
+  pointer-events: none;
+}
+
+/* Самолёты на аэродроме — маленькие круглые жетоны сверху. */
+.tile__air {
+  position: absolute;
+  top: 6%;
+  right: 6%;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px;
+  max-width: 70%;
+  pointer-events: none;
+}
+
+.token--air {
+  flex: 0 0 auto;
+  width: clamp(14px, 1.7vw, 22px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background-position: center 45%;
+}
+
+.token--air .token__hp {
+  display: none;
+}

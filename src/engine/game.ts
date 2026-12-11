@@ -14,10 +14,11 @@ import {
   tileOf,
   timeOf,
   unitDef,
-  unitsAt,
   type Action,
   type AttackAction,
+  type AirfieldState,
   type FireAction,
+  type SortieAction,
   type GameState,
   type Unit,
 } from './core';
@@ -28,6 +29,15 @@ export * from './core';
 /** Вскрыть юнит до конца следующего хода его противника. */
 function reveal(state: GameState, unit: Unit) {
   unit.revealedUntil = Math.max(unit.revealedUntil, nextTurnOf(state, enemyOf(unit.side)));
+}
+
+/** Наземные юниты на клетке (самолёты стоят на аэродроме отдельно и места не занимают). */
+export function groundAt(state: Pick<GameState, 'units' | 'sides'>, key: string): Unit[] {
+  return state.units.filter((u) => u.at === key && unitDef(state, u).kind !== 'aircraft');
+}
+
+export function isAircraft(state: Pick<GameState, 'sides'>, u: Pick<Unit, 'side' | 'role'>): boolean {
+  return unitDef(state, u).kind === 'aircraft';
 }
 
 export function ordersFor(state: GameState, side: Side): number {
@@ -67,12 +77,19 @@ export function newGame(options: NewGameOptions = {}): GameState {
     round: 1,
     turn: 1,
     active: 'attacker',
+    airfields: scenario.airfields.map(({ at, kind, capacity, cityTiles }) => ({ at, kind, capacity, cityTiles })),
+    recon: [],
     suppressed: {},
     log: [],
   };
   for (const side of ['attacker', 'defender'] as Side[]) {
     for (const [at, roles] of Object.entries(scenario.startLayout[side])) {
       for (const role of roles) addUnit(state, side, role, at, false);
+    }
+    for (const [at, planes] of Object.entries(scenario.startForces[side].air)) {
+      for (const [role, count] of Object.entries(planes)) {
+        for (let i = 0; i < count; i++) addUnit(state, side, role, at, false);
+      }
     }
   }
   for (const [at, forts] of Object.entries(scenario.fortifications)) tileOf(state, at).forts.push(...forts);
@@ -169,7 +186,7 @@ function canEnterTerrain(state: GameState, group: Pick<Unit, 'side' | 'role'>[],
   if (def.vehicleAccess === 'no') return false;
   if (tile.forts.includes('obstacle') && tile.owner !== group[0].side) return false;
   if (def.vehicleAccess === 'withInfantry') {
-    const present = unitsAt(state, coordToKey(tile.coord)).filter((u) => u.side === group[0].side);
+    const present = groundAt(state, coordToKey(tile.coord)).filter((u) => u.side === group[0].side);
     return hasKind(state, group, 'infantry') || hasKind(state, present, 'infantry');
   }
   return true;
@@ -182,7 +199,7 @@ function stopsGroup(state: GameState, group: Unit[], tile: Tile): boolean {
 }
 
 function freeCapacity(state: GameState, key: string): number {
-  return TERRAIN[tileOf(state, key).terrain].capacity - unitsAt(state, key).length;
+  return TERRAIN[tileOf(state, key).terrain].capacity - groundAt(state, key).length;
 }
 
 /* — Выбор юнитов — */
@@ -239,7 +256,7 @@ export function moveTargets(state: GameState, unitIds: string[]): Set<string> {
       const tile = tileAt(state.map, n);
       if (!canEnterTerrain(state, group, tile)) continue;
       const own = tile.owner === side;
-      if (!own && unitsAt(state, nk).some((u) => u.side !== side)) continue;
+      if (!own && groundAt(state, nk).some((u) => u.side !== side)) continue;
       seen.set(nk, used + 1);
       if (freeCapacity(state, nk) >= group.length) reached.add(nk);
       if (own && !stopsGroup(state, group, tile)) queue.push(nk);
@@ -261,8 +278,10 @@ function enterEnemyTile(state: GameState, group: Unit[], key: string) {
     }
   }
   tile.forts = tile.forts.filter((f) => f !== 'mines' && f !== 'obstacle');
+  const loser = tile.owner;
   tile.owner = side;
   removeDead(state, 'подрыв на минах');
+  if (loser && airfieldAt(state, key)) airfieldCaptured(state, key, loser);
 }
 
 /* — Выкладка (5.3) — */
@@ -270,7 +289,10 @@ function enterEnemyTile(state: GameState, group: Unit[], key: string) {
 export function deployTargets(state: GameState, side: Side, role: string): Set<string> {
   const def = nationalUnit(state.sides[side].nation, role);
   const out = new Set<string>();
-  if (def.kind === 'aircraft') return out;
+  if (def.kind === 'aircraft') {
+    for (const af of state.airfields) if (airfieldWorks(state, af, side) && airRoom(state, af) > 0) out.add(af.at);
+    return out;
+  }
   const supplied = suppliedTiles(state.map, side);
   const probe = [{ side, role }];
   for (const t of state.map.tiles) {
@@ -357,7 +379,7 @@ function attackGroup(state: GameState, action: AttackAction): { units: Unit[]; s
   const target = tileOf(state, action.target);
   const side = state.active;
   if (target.owner === side) throw new Error('Нельзя атаковать свою клетку');
-  if (!unitsAt(state, action.target).some((u) => u.side !== side)) {
+  if (!groundAt(state, action.target).some((u) => u.side !== side)) {
     throw new Error('На клетке нет противника — займите её движением');
   }
   if (action.unitIds.length === 0) throw new Error('Не выбраны юниты');
@@ -394,7 +416,7 @@ function resolveAttack(state: GameState, action: AttackAction) {
   const enemy = enemyOf(side);
   const { units, sources, target } = attackGroup(state, action);
   const supplied = { [side]: suppliedTiles(state.map, side), [enemy]: suppliedTiles(state.map, enemy) } as Record<Side, Set<string>>;
-  const defenders = unitsAt(state, action.target).filter((u) => u.side === enemy);
+  const defenders = groundAt(state, action.target).filter((u) => u.side === enemy);
   const vehicles = hasKind(state, units, 'vehicle');
 
   const ownSupport = supportUnits(state, side, action.target);
@@ -488,7 +510,7 @@ export function computeCombat(state: GameState, action: AttackAction): CombatRes
   const enemy = enemyOf(side);
   const { units, target } = attackGroup(state, action);
   const ownSupply = suppliedTiles(state.map, side);
-  const defenders = unitsAt(state, action.target).filter((u) => u.side === enemy);
+  const defenders = groundAt(state, action.target).filter((u) => u.side === enemy);
   const support = (list: Unit[]) => list.reduce((sum, b) => sum + (unitDef(state, b).support ?? 0), 0);
   const attackSupport = support(supportUnits(state, side, action.target));
   const defenseSupport = support(supportUnits(state, enemy, action.target));
@@ -507,7 +529,7 @@ export function attackTargets(state: GameState, unitIds: string[]): Set<string> 
   for (const u of ready) {
     for (const n of neighbors(keyToCoord(u.at))) {
       const key = coordToKey(n);
-      if (unitsAt(state, key).some((x) => x.side !== state.active)) out.add(key);
+      if (groundAt(state, key).some((x) => x.side !== state.active)) out.add(key);
     }
   }
   return out;
@@ -599,10 +621,12 @@ function heavyHit(state: GameState, key: string) {
   } else if (tile.terrain === 'bridge') {
     tile.terrain = 'river';
     tile.owner = null;
-    for (const u of unitsAt(state, key)) u.hp = 0;
+    for (const u of groundAt(state, key)) u.hp = 0;
     log(state, `Мост ${key} взорван.`);
     removeDead(state, 'мост взорван');
-  } else if (['command', 'station', 'airfield'].includes(tile.terrain) && !tile.damaged) {
+  } else if (airfieldAt(state, key)) {
+    strikeAirfield(state, key);
+  } else if (['command', 'station'].includes(tile.terrain) && !tile.damaged) {
     tile.damaged = true;
     log(state, `${TERRAIN[tile.terrain].name} ${key} разрушен.`);
   }
@@ -619,7 +643,7 @@ function resolveFire(state: GameState, action: FireAction) {
   if (!fireTargets(state, action.unitIds).has(action.target)) throw new Error(`Батареи не могут стрелять по ${action.target}`);
 
   const target = tileOf(state, action.target);
-  const victims = unitsAt(state, action.target).filter((u) => u.side !== side);
+  const victims = groundAt(state, action.target).filter((u) => u.side !== side);
   let total = 0;
   for (const b of batteries) total += fireDamage(state, b, target);
   state.sides[side].orders -= 1;
@@ -639,7 +663,7 @@ function resolveFire(state: GameState, action: FireAction) {
     for (const n of neighbors(keyToCoord(action.target))) {
       const nk = coordToKey(n);
       if (tileOf(state, nk).owner !== enemyOf(side)) continue;
-      const near = unitsAt(state, nk).filter((u) => u.side !== side);
+      const near = groundAt(state, nk).filter((u) => u.side !== side);
       if (near.length > 0) distribute(state, near, 1);
     }
   }
@@ -658,6 +682,272 @@ export function supportUnits(state: GameState, side: Side, target: string): Unit
     if (isSuppressed(state, u.at) || u.reloadUntil >= state.turn) return false;
     return distance(keyToCoord(u.at), t) <= (def.range ?? 0);
   });
+}
+
+
+/* — Авиация и аэродромы (раздел 7) — */
+
+export function airfieldAt(state: Pick<GameState, 'airfields'>, key: string): AirfieldState | undefined {
+  return state.airfields.find((a) => a.at === key);
+}
+
+export function planesAt(state: Pick<GameState, 'units' | 'sides'>, key: string): Unit[] {
+  return state.units.filter((u) => u.at === key && isAircraft(state, u));
+}
+
+export function airRoom(state: GameState, af: AirfieldState): number {
+  return af.capacity - planesAt(state, af.at).length;
+}
+
+/** Самолёт готов: не на заправке и ещё не действовал. */
+export function planeReady(state: Pick<GameState, 'turn'>, u: Unit): boolean {
+  return !u.acted && u.reloadUntil < state.turn;
+}
+
+/**
+  Работает ли аэродром у стороны (7.1): свой, снабжён, цел;
+  городской — только пока сторона держит не меньше 3 из 4 клеток города.
+*/
+export function airfieldWorks(state: GameState, af: AirfieldState, side: Side): boolean {
+  const tile = tileOf(state, af.at);
+  if (tile.owner !== side || tile.damaged) return false;
+  if (!suppliedTiles(state.map, side).has(af.at)) return false;
+  if (af.kind === 'city') {
+    const held = (af.cityTiles ?? []).filter((k) => tileOf(state, k).owner === side).length;
+    if (held < 3) return false;
+  }
+  return true;
+}
+
+/** Почему аэродром не работает (для подсказок). */
+export function airfieldProblem(state: GameState, af: AirfieldState, side: Side): string | null {
+  const tile = tileOf(state, af.at);
+  if (tile.owner !== side) return 'чужой';
+  if (tile.damaged) return `повреждён, ремонт ещё ${tile.repair ?? 0} ход.`;
+  if (!suppliedTiles(state.map, side).has(af.at)) return 'без снабжения';
+  if (af.kind === 'city' && !airfieldWorks(state, af, side)) return 'город потерян: нужно держать 3 из 4 клеток';
+  return null;
+}
+
+function damageAirfield(state: GameState, key: string) {
+  const tile = tileOf(state, key);
+  tile.damaged = true;
+  tile.repair = 2;
+}
+
+/** Налёт на аэродром (бомбардировщики, тяжёлые гаубицы): повреждён, самолёты −1, на заправке −2. */
+function strikeAirfield(state: GameState, key: string) {
+  damageAirfield(state, key);
+  for (const p of planesAt(state, key)) damage(state, p, p.reloadUntil >= state.turn ? 2 : 1);
+  log(state, `Аэродром ${key} повреждён, самолёты на земле под ударом.`);
+  removeDead(state, 'налёт на аэродром');
+}
+
+/** Захват аэродрома: самолёты прежнего владельца перебазируются, кому нет места — уничтожены. */
+function airfieldCaptured(state: GameState, key: string, loser: Side) {
+  damageAirfield(state, key);
+  const planes = planesAt(state, key).sort((a, b) => unitDef(state, b).cost - unitDef(state, a).cost);
+  for (const p of planes) {
+    const dest = state.airfields.find((a) => a.at !== key && airfieldWorks(state, a, loser) && airRoom(state, a) > 0);
+    if (dest) {
+      p.at = dest.at;
+      p.reloadUntil = nextTurnOf(state, loser);
+      log(state, `${unitDef(state, p).title} перебазируется с захваченного ${key} на ${dest.at}.`);
+    } else {
+      p.hp = 0;
+    }
+  }
+  log(state, `Аэродром ${key} захвачен.`);
+  removeDead(state, 'аэродром захвачен, перелететь некуда');
+}
+
+/** Самостоятельный ремонт аэродромов в конце хода владельца. */
+function repairAirfields(state: GameState, side: Side) {
+  for (const af of state.airfields) {
+    const tile = tileOf(state, af.at);
+    if (tile.owner !== side || !tile.damaged) continue;
+    tile.repair = (tile.repair ?? 2) - (isNight(state) ? 2 : 1);
+    if (tile.repair <= 0) {
+      tile.damaged = false;
+      tile.repair = 0;
+      log(state, `Аэродром ${af.at} отремонтирован.`, side);
+    }
+  }
+}
+
+function airGroup(state: GameState, unitIds: string[]): Unit[] {
+  if (unitIds.length === 0) throw new Error('Не выбраны самолёты');
+  const group = unitIds.map((id) => findUnit(state, id));
+  for (const u of group) {
+    if (!isAircraft(state, u)) throw new Error(`${unitDef(state, u).title} — не самолёт`);
+    if (u.side !== state.active) throw new Error('Это не ваши самолёты');
+    if (u.at !== group[0].at) throw new Error('Вылетают самолёты одного аэродрома');
+    if (u.reloadUntil >= state.turn) throw new Error(`${unitDef(state, u).title} на заправке`);
+    if (u.acted) throw new Error(`${unitDef(state, u).title} уже действовал в этот ход`);
+  }
+  return group;
+}
+
+/** Клетки, куда могут вылететь выбранные самолёты. */
+export function sortieTargets(state: GameState, unitIds: string[], visible?: Set<string>): Set<string> {
+  const out = new Set<string>();
+  let group: Unit[];
+  try {
+    group = airGroup(state, unitIds);
+  } catch {
+    return out;
+  }
+  const side = state.active;
+  if (isNight(state) || state.sides[side].orders < 1) return out;
+  const af = airfieldAt(state, group[0].at);
+  if (!af || !airfieldWorks(state, af, side)) return out;
+  const roles = group.map((u) => unitDef(state, u).airRole);
+  if (roles.every((r) => r === 'fighter')) return out;
+  const seen = visible ?? visibleTilesOf(state, side);
+  const from = keyToCoord(af.at);
+  const radius = Math.min(...group.map((u) => unitDef(state, u).radius ?? 0));
+  for (const t of state.map.tiles) {
+    const key = coordToKey(t.coord);
+    if (t.owner === side || distance(from, t.coord) > radius) continue;
+    const ok =
+      seen.has(key) ||
+      roles.includes('recon') ||
+      (roles.includes('bomber') && (INFRASTRUCTURE.includes(t.terrain) || !!airfieldAt(state, key)));
+    if (ok) out.add(key);
+  }
+  return out;
+}
+
+/** Истребители противника, которые могут перехватить налёт на клетку. */
+export function interceptors(state: GameState, side: Side, target: string): Unit[] {
+  if (isNight(state)) return [];
+  const t = keyToCoord(target);
+  return state.units.filter((u) => {
+    if (u.side !== side || !isAircraft(state, u) || unitDef(state, u).airRole !== 'fighter') return false;
+    if (u.reloadUntil >= state.turn) return false;
+    const af = airfieldAt(state, u.at);
+    if (!af || !airfieldWorks(state, af, side)) return false;
+    return distance(keyToCoord(af.at), t) <= (unitDef(state, u).radius ?? 0);
+  });
+}
+
+function mostExpensive(state: GameState, list: Unit[]): Unit | undefined {
+  return list.filter((u) => u.hp > 0).sort((a, b) => unitDef(state, b).cost - unitDef(state, a).cost)[0];
+}
+
+function resolveSortie(state: GameState, action: SortieAction) {
+  const side = state.active;
+  const enemy = enemyOf(side);
+  if (isNight(state)) throw new Error('Ночью авиация не летает');
+  const group = airGroup(state, action.unitIds);
+  if (!sortieTargets(state, action.unitIds).has(action.target)) throw new Error(`Самолёты не могут лететь на ${action.target}`);
+  state.sides[side].orders -= 1;
+
+  const escorts = group.filter((u) => unitDef(state, u).airRole === 'fighter');
+  const strikers = group.filter((u) => unitDef(state, u).airRole !== 'fighter');
+  const names = group.map((u) => unitDef(state, u).title).join(', ');
+  log(state, `Вылет: ${names} → ${action.target}.`);
+
+  // 1. Перехват.
+  const enemyFighters = interceptors(state, enemy, action.target);
+  enemyFighters.forEach((f, i) => {
+    f.reloadUntil = nextTurnOf(state, enemy);
+    const escort = escorts[i];
+    const power = unitDef(state, f).strike ?? 2;
+    if (escort) {
+      damage(state, f, unitDef(state, escort).strike ?? 2);
+      damage(state, escort, power);
+      log(state, `Воздушный бой над ${action.target}: ${unitDef(state, f).title} против ${unitDef(state, escort).title}.`);
+    } else {
+      const victim = mostExpensive(state, strikers);
+      if (victim) {
+        damage(state, victim, power);
+        log(state, `${unitDef(state, f).title} перехватывает ${unitDef(state, victim).title}.`);
+      }
+    }
+  });
+
+  // 2. ПВО у цели и рядом.
+  const near = new Set([action.target, ...neighbors(keyToCoord(action.target)).map(coordToKey)]);
+  const flak = state.units.filter((u) => u.side === enemy && near.has(u.at) && unitDef(state, u).traits?.includes('antiair'));
+  for (const _ of flak) for (const p of strikers) if (p.hp > 0) damage(state, p, 1);
+  if (flak.length) log(state, `Зенитки бьют по самолётам: ${flak.length} × 1 урона каждому ударному.`);
+
+  // 3. Удар выживших.
+  const target = tileOf(state, action.target);
+  const victims = groundAt(state, action.target).filter((u) => u.side === enemy);
+  const cover = TERRAIN[target.terrain].cover + (target.forts.includes('trench') ? 1 : 0) + (target.forts.includes('bunker') ? 1 : 0);
+  let struck = false;
+  for (const p of strikers) {
+    if (p.hp <= 0) continue;
+    const def = unitDef(state, p);
+    if (def.airRole === 'recon') {
+      const c = keyToCoord(action.target);
+      const square = [c, { col: c.col + 1, row: c.row }, { col: c.col, row: c.row + 1 }, { col: c.col + 1, row: c.row + 1 }]
+        .filter((x) => x.col < 8 && x.row < 8)
+        .map(coordToKey);
+      state.recon.push({ side, tiles: square, until: nextTurnOf(state, enemy) });
+      log(state, `Разведчик открыл ${square.join(', ')}.`, side);
+      continue;
+    }
+    struck = true;
+    if (def.airRole === 'bomber' && (INFRASTRUCTURE.includes(target.terrain) || airfieldAt(state, action.target))) {
+      distribute(state, victims, Math.max(1, 2 - cover));
+      heavyHit(state, action.target);
+      continue;
+    }
+    const vehicles = victims.filter((u) => unitDef(state, u).kind === 'vehicle');
+    const bonus = def.airRole === 'attack' && vehicles.length > 0 ? 2 : 0;
+    const dmg = Math.max(1, (def.strike ?? 0) + bonus - cover);
+    // Штурмовики бьют сначала по технике.
+    if (def.airRole === 'attack' && vehicles.length > 0) {
+      const rest = victims.filter((u) => !vehicles.includes(u));
+      const left = Math.max(0, dmg - vehicles.reduce((sum, v) => sum + v.hp, 0));
+      distribute(state, vehicles, dmg);
+      if (left > 0) distribute(state, rest, left);
+    } else {
+      distribute(state, victims, dmg);
+    }
+  }
+  if (struck && target.owner) state.suppressed[action.target] = nextTurnOf(state, target.owner);
+
+  // 4. Все вылетавшие уходят на заправку.
+  for (const p of group) {
+    p.acted = true;
+    p.reloadUntil = nextTurnOf(state, side);
+  }
+  removeDead(state, 'авиаудар и воздушный бой');
+}
+
+/** Куда можно перебазировать самолёты. */
+export function rebaseTargets(state: GameState, unitIds: string[]): Set<string> {
+  const out = new Set<string>();
+  let group: Unit[];
+  try {
+    group = airGroup(state, unitIds);
+  } catch {
+    return out;
+  }
+  if (state.sides[state.active].orders < 1) return out;
+  if (tileOf(state, group[0].at).damaged) return out;
+  for (const af of state.airfields) {
+    if (af.at === group[0].at) continue;
+    if (airfieldWorks(state, af, state.active) && airRoom(state, af) >= group.length) out.add(af.at);
+  }
+  return out;
+}
+
+function resolveRebase(state: GameState, unitIds: string[], to: string) {
+  const group = airGroup(state, unitIds);
+  if (!rebaseTargets(state, unitIds).has(to)) throw new Error(`Нельзя перебазироваться на ${to}`);
+  const from = group[0].at;
+  for (const p of group) {
+    p.at = to;
+    p.acted = true;
+    p.reloadUntil = nextTurnOf(state, state.active);
+  }
+  state.sides[state.active].orders -= 1;
+  log(state, `Перебазирование ${from} → ${to}: ${group.map((p) => unitDef(state, p).title).join(', ')}.`, state.active);
 }
 
 /* — Макеты — */
@@ -721,7 +1011,16 @@ export function applyAction(prev: GameState, action: Action): GameState {
       resolveFire(state, action);
       break;
 
+    case 'sortie':
+      resolveSortie(state, action);
+      break;
+
+    case 'rebase':
+      resolveRebase(state, action.unitIds, action.to);
+      break;
+
     case 'endTurn': {
+      repairAirfields(state, side);
       const endsNight = side === 'defender' && isNight(state);
       if (side === 'defender') state.round += 1;
       if (endsNight) nightPhase(state);
