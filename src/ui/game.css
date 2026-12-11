@@ -226,3 +226,137 @@
   color: var(--ink-soft);
   border-top: 1px solid #ddd6c4;
 }
+
+.gpanel__forts {
+  margin: 0.35rem 0 0;
+  font-weight: 500;
+  font-size: 0.85rem;
+  color: #6b5413;
+}
+
+.gpanel__warn {
+  margin: 0.45rem 0 0;
+  padding: 0.35rem 0.55rem;
+  font-size: 0.8rem;
+  color: #7a1b12;
+  background: #f6d9d2;
+  border-radius: 0.45rem;
+}
+
+.gpanel__warn--fog {
+  color: var(--ink-soft);
+  background: #e8e3d4;
+}
+
+.urow__thumb--back {
+  background: repeating-linear-gradient(45deg, #3a332a 0 3px, #26211b 3px 7px);
+}
+
+.gpanel__attack h3 {
+  margin: 0.9rem 0 0;
+  font-size: 0.9rem;
+}
+
+.gpanel__attack .gpanel__units {
+  margin-top: 0.4rem;
+}
+
+.forecast {
+  --tone: #6b5413;
+  margin-top: 0.9rem;
+  padding: 0.7rem 0.8rem;
+  border-left: 4px solid var(--tone);
+  border-radius: 0.5rem;
+  background: #ede7d6;
+}
+
+.forecast--routedAttack,
+.forecast--repelled { --tone: #b4361f; }
+.forecast--broken { --tone: #c7902a; }
+.forecast--rout { --tone: #3e7d32; }
+
+.forecast__nums {
+  display: flex;
+  gap: 0.6rem;
+  align-items: baseline;
+  font-size: 0.85rem;
+}
+
+.forecast__nums b {
+  font: 600 1.6rem / 1 'Oswald', var(--font);
+}
+
+.forecast__vs {
+  color: var(--ink-soft);
+}
+
+.forecast__result {
+  margin: 0.35rem 0 0;
+  font-weight: 700;
+  color: var(--tone);
+}
+
+.forecast__note {
+  margin: 0.3rem 0 0;
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+}
+
+.gpanel__actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.9rem;
+}
+
+.btn {
+  padding: 0.5rem 0.9rem;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ink);
+  background: #e0d9c6;
+  cursor: pointer;
+}
+
+.btn--attack {
+  flex: 1;
+  color: #fff;
+  background: #b4361f;
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Передача хода (два игрока за одним экраном) */
+.handover {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: rgb(14 20 17 / 0.94);
+}
+
+.handover__box {
+  max-width: 26rem;
+  padding: 2rem;
+  text-align: center;
+}
+
+.handover__box h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.8rem;
+}
+
+.handover__box p {
+  margin: 0 0 1.5rem;
+  color: var(--muted-on-felt);
+}
+
+.handover__box .btn {
+  padding: 0.7rem 1.6rem;
+  background: var(--gold);
+}

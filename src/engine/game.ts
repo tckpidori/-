@@ -2,64 +2,31 @@ import { RULES } from '../data/rules';
 import { STANDARD, type ScenarioDef } from '../data/scenarios/standard';
 import { TERRAIN } from '../data/terrain';
 import { nationalUnit, type NationId } from '../data/nations';
-import { coordToKey, keyToCoord, neighbors, parseScenarioMap, tileAt, type GameMap } from './map';
+import { coordToKey, keyToCoord, neighbors, parseScenarioMap, tileAt } from './map';
 import { rearRow, suppliedTiles } from './supply';
 import type { Side, Tile, UnitDef } from './types';
+import {
+  enemyOf,
+  isNight,
+  isSuppressed,
+  nextTurnOf,
+  SIDE_NAMES,
+  tileOf,
+  timeOf,
+  unitDef,
+  unitsAt,
+  type Action,
+  type AttackAction,
+  type GameState,
+  type Unit,
+} from './core';
+import { seesFully } from './vision';
 
-export interface Unit {
-  id: string;
-  role: string;
-  side: Side;
-  /** Клетка, например "D5". */
-  at: string;
-  hp: number;
-  /** Уже действовал в этот ход (движение, атака, выстрел…). */
-  acted: boolean;
-  /** Двигался в этот ход (артиллерия после движения не стреляет). */
-  moved: boolean;
-  battered: boolean;
-}
+export * from './core';
 
-export interface SideState {
-  nation: NationId;
-  supply: number;
-  orders: number;
-}
-
-export interface GameState {
-  scenario: string;
-  map: GameMap;
-  units: Unit[];
-  nextUnit: number;
-  sides: Record<Side, SideState>;
-  /** Раунд с 1: ход Атакующего + ход Обороны. */
-  round: number;
-  active: Side;
-  log: string[];
-}
-
-export type Action =
-  | { type: 'move'; unitIds: string[]; to: string }
-  | { type: 'deploy'; role: string; at: string }
-  | { type: 'endTurn' };
-
-export const SIDE_NAMES: Record<Side, string> = { attacker: 'Атакующий', defender: 'Оборона' };
-
-export function enemyOf(side: Side): Side {
-  return side === 'attacker' ? 'defender' : 'attacker';
-}
-
-export function unitDef(state: GameState, unit: Pick<Unit, 'side' | 'role'>): UnitDef & { title: string } {
-  return nationalUnit(state.sides[unit.side].nation, unit.role);
-}
-
-export function unitsAt(state: GameState, key: string): Unit[] {
-  return state.units.filter((u) => u.at === key);
-}
-
-/** Время: сутки с 1, часть суток 0 — утро, 1 — день, 2 — ночь. */
-export function timeOf(state: Pick<GameState, 'round'>): { day: number; part: number } {
-  return { day: Math.floor((state.round - 1) / RULES.roundsPerDay) + 1, part: (state.round - 1) % RULES.roundsPerDay };
+/** Вскрыть юнит до конца следующего хода его противника. */
+function reveal(state: GameState, unit: Unit) {
+  unit.revealedUntil = Math.max(unit.revealedUntil, nextTurnOf(state, enemyOf(unit.side)));
 }
 
 export function ordersFor(state: GameState, side: Side): number {
@@ -97,7 +64,9 @@ export function newGame(options: NewGameOptions = {}): GameState {
       defender: { nation: nations.defender, supply: scenario.startSupply.defender, orders: 0 },
     },
     round: 1,
+    turn: 1,
     active: 'attacker',
+    suppressed: {},
     log: [],
   };
   for (const side of ['attacker', 'defender'] as Side[]) {
@@ -105,15 +74,30 @@ export function newGame(options: NewGameOptions = {}): GameState {
       for (const role of roles) addUnit(state, side, role, at, false);
     }
   }
+  for (const [at, forts] of Object.entries(scenario.fortifications)) tileOf(state, at).forts.push(...forts);
   startTurn(state, scenario);
   return state;
 }
 
 function addUnit(state: GameState, side: Side, role: string, at: string, acted: boolean): Unit {
   const def = nationalUnit(state.sides[side].nation, role);
-  const unit: Unit = { id: `u${state.nextUnit++}`, role, side, at, hp: def.hp, acted, moved: false, battered: false };
+  const unit: Unit = {
+    id: `u${state.nextUnit++}`,
+    role,
+    side,
+    at,
+    hp: def.hp,
+    acted,
+    moved: false,
+    battered: false,
+    revealedUntil: 0,
+  };
   state.units.push(unit);
   return unit;
+}
+
+function log(state: GameState, text: string, only?: Side) {
+  state.log.push(only ? { text, only } : { text });
 }
 
 function startTurn(state: GameState, scenario: ScenarioDef = STANDARD) {
@@ -130,24 +114,58 @@ function startTurn(state: GameState, scenario: ScenarioDef = STANDARD) {
   s.orders = ordersFor(state, side);
   const { day, part } = timeOf(state);
   const parts = ['утро', 'день', 'ночь'];
-  state.log.push(`Сутки ${day}, ${parts[part]}. Ходит ${SIDE_NAMES[side]}: +${income} ⛽, приказов ${s.orders}.`);
+  log(state, `Сутки ${day}, ${parts[part]}. Ходит ${SIDE_NAMES[side]}: +${income} ⛽, приказов ${s.orders}.`, side);
 }
 
-/* — Правила местности для группы — */
+/**
+  Ночная фаза (9.1), пункты 1–2: «потрёпан» снимается в спокойном тылу,
+  юниты без снабжения теряют 1 HP. Боевой дух и погода — этап 6.
+*/
+function nightPhase(state: GameState) {
+  const supplied = { attacker: suppliedTiles(state.map, 'attacker'), defender: suppliedTiles(state.map, 'defender') };
+  for (const u of [...state.units]) {
+    const ok = supplied[u.side].has(u.at);
+    if (ok) {
+      const quiet = neighbors(keyToCoord(u.at)).every((n) => tileAt(state.map, n).owner !== enemyOf(u.side));
+      if (quiet) u.battered = false;
+    } else {
+      damage(state, u, 1);
+    }
+  }
+  removeDead(state, 'без снабжения');
+}
 
-function hasKind(state: GameState, units: Unit[], kind: UnitDef['kind']): boolean {
+/* — Урон и потери — */
+
+function damage(state: GameState, unit: Unit, amount: number) {
+  // Макет убирается от любого урона.
+  unit.hp = unitDef(state, unit).kind === 'decoy' ? 0 : unit.hp - amount;
+}
+
+function removeDead(state: GameState, reason: string) {
+  const dead = state.units.filter((u) => u.hp <= 0);
+  for (const u of dead) {
+    const def = unitDef(state, u);
+    log(state, def.kind === 'decoy' ? `Макет на ${u.at} раскрыт и убран.` : `Потеря: ${def.title} (${SIDE_NAMES[u.side]}) на ${u.at} — ${reason}.`);
+  }
+  state.units = state.units.filter((u) => u.hp > 0);
+}
+
+/* — Правила местности — */
+
+function hasKind(state: GameState, units: Pick<Unit, 'side' | 'role'>[], kind: UnitDef['kind']): boolean {
   return units.some((u) => unitDef(state, u).kind === kind);
 }
 
 /** Может ли группа войти на клетку (без учёта владельца и вместимости). */
-function canEnterTerrain(state: GameState, group: Unit[], tile: Tile): boolean {
+function canEnterTerrain(state: GameState, group: Pick<Unit, 'side' | 'role'>[], tile: Tile): boolean {
   const def = TERRAIN[tile.terrain];
   if (def.capacity === 0) return false;
   if (!hasKind(state, group, 'vehicle')) return true;
   if (def.vehicleAccess === 'no') return false;
+  if (tile.forts.includes('obstacle') && tile.owner !== group[0].side) return false;
   if (def.vehicleAccess === 'withInfantry') {
-    const key = coordToKey(tile.coord);
-    const present = unitsAt(state, key).filter((u) => u.side === group[0].side);
+    const present = unitsAt(state, coordToKey(tile.coord)).filter((u) => u.side === group[0].side);
     return hasKind(state, group, 'infantry') || hasKind(state, present, 'infantry');
   }
   return true;
@@ -160,28 +178,34 @@ function stopsGroup(state: GameState, group: Unit[], tile: Tile): boolean {
 }
 
 function freeCapacity(state: GameState, key: string): number {
-  const tile = tileAt(state.map, keyToCoord(key));
-  return TERRAIN[tile.terrain].capacity - unitsAt(state, key).length;
+  return TERRAIN[tileOf(state, key).terrain].capacity - unitsAt(state, key).length;
 }
 
-/* — Движение — */
+/* — Выбор юнитов — */
+
+function findUnit(state: GameState, id: string): Unit {
+  const u = state.units.find((x) => x.id === id);
+  if (!u) throw new Error(`Нет юнита ${id}`);
+  return u;
+}
+
+function checkReady(state: GameState, u: Unit) {
+  if (u.side !== state.active) throw new Error('Это не ваши юниты');
+  if (u.acted) throw new Error(`${unitDef(state, u).title} уже действовал в этот ход`);
+  if (isSuppressed(state, u.at)) throw new Error(`Клетка ${u.at} подавлена: юниты на ней в этот ход не действуют`);
+}
 
 function groupFor(state: GameState, unitIds: string[]): Unit[] {
   if (unitIds.length === 0) throw new Error('Не выбраны юниты');
-  const group = unitIds.map((id) => {
-    const u = state.units.find((x) => x.id === id);
-    if (!u) throw new Error(`Нет юнита ${id}`);
-    return u;
-  });
-  const side = group[0].side;
-  const at = group[0].at;
+  const group = unitIds.map((id) => findUnit(state, id));
   for (const u of group) {
-    if (u.side !== state.active || u.side !== side) throw new Error('Это не ваши юниты');
-    if (u.at !== at) throw new Error('Вместе двигаются только юниты одной клетки');
-    if (u.acted) throw new Error(`${unitDef(state, u).title} уже действовал в этот ход`);
+    checkReady(state, u);
+    if (u.at !== group[0].at) throw new Error('Вместе двигаются только юниты одной клетки');
   }
   return group;
 }
+
+/* — Движение — */
 
 /**
   Клетки, куда группа может дойти за один приказ.
@@ -219,6 +243,23 @@ export function moveTargets(state: GameState, unitIds: string[]): Set<string> {
   return reached;
 }
 
+/** Захват клетки: мины срабатывают (сапёры снимают их без потерь), заграждение убирается. */
+function enterEnemyTile(state: GameState, group: Unit[], key: string) {
+  const tile = tileOf(state, key);
+  const side = group[0].side;
+  if (tile.forts.includes('mines')) {
+    if (group.some((u) => unitDef(state, u).traits?.includes('engineer'))) {
+      log(state, `Сапёры сняли мины на ${key}.`);
+    } else {
+      for (const u of group) damage(state, u, 1);
+      log(state, `Мины на ${key}: каждый вошедший юнит −1 HP.`);
+    }
+  }
+  tile.forts = tile.forts.filter((f) => f !== 'mines' && f !== 'obstacle');
+  tile.owner = side;
+  removeDead(state, 'подрыв на минах');
+}
+
 /* — Выкладка (5.3) — */
 
 export function deployTargets(state: GameState, side: Side, role: string): Set<string> {
@@ -226,17 +267,241 @@ export function deployTargets(state: GameState, side: Side, role: string): Set<s
   const out = new Set<string>();
   if (def.kind === 'aircraft') return out;
   const supplied = suppliedTiles(state.map, side);
-  const probe = [{ side, role } as Unit];
+  const probe = [{ side, role }];
   for (const t of state.map.tiles) {
     const key = coordToKey(t.coord);
     if (t.owner !== side || !supplied.has(key)) continue;
     if (freeCapacity(state, key) < 1) continue;
     if (!canEnterTerrain(state, probe, t)) continue;
+    // Макет — только на закрытую местность, рубашкой вверх.
+    if (def.kind === 'decoy' && !TERRAIN[t.terrain].closed) continue;
     const rear = t.coord.row === rearRow(side) || t.terrain === 'hq' || t.terrain === 'station' || t.terrain === 'command';
     const quiet = neighbors(t.coord).every((n) => tileAt(state.map, n).owner !== enemyOf(side));
     if (rear || quiet) out.add(key);
   }
   return out;
+}
+
+/* — Наземный бой (6.3) — */
+
+export type CombatOutcome = 'routedAttack' | 'repelled' | 'broken' | 'rout';
+
+export const OUTCOME_NAMES: Record<CombatOutcome, string> = {
+  routedAttack: 'атака разбита',
+  repelled: 'атака отбита',
+  broken: 'оборона сломлена',
+  rout: 'разгром',
+};
+
+export function outcomeOf(diff: number): CombatOutcome {
+  if (diff <= RULES.combat.routedAttackAt) return 'routedAttack';
+  if (diff <= 0) return 'repelled';
+  if (diff < RULES.combat.rout) return 'broken';
+  return 'rout';
+}
+
+/** Может ли юнит идти в наземную атаку. */
+export function canAttack(state: Pick<GameState, 'sides'>, unit: Pick<Unit, 'side' | 'role'>): boolean {
+  const def = unitDef(state, unit);
+  return def.attack !== null && (def.kind === 'infantry' || def.kind === 'vehicle');
+}
+
+/** Вклад одного атакующего юнита с модификаторами (минимум 0). */
+export function unitAttackValue(
+  state: Pick<GameState, 'sides' | 'round'>,
+  unit: Pick<Unit, 'side' | 'role' | 'battered'>,
+  target: Tile,
+  supplied: boolean,
+): number {
+  const def = unitDef(state, unit);
+  let v = def.attack ?? 0;
+  const terrain = TERRAIN[target.terrain];
+  if (def.kind === 'vehicle') v += terrain.vehicleAttackMod;
+  if (def.traits?.includes('assault') && ['city', 'ruins', 'village'].includes(target.terrain)) v += 2;
+  if (unit.battered) v -= 1;
+  if (!supplied) v -= 1;
+  if (isNight(state)) v -= 1;
+  return Math.max(0, v);
+}
+
+/** Оборона клетки по известному составу защитников. */
+export function defenseValue(
+  state: Pick<GameState, 'sides'>,
+  defenders: Pick<Unit, 'side' | 'role'>[],
+  target: Tile,
+  vehiclesAttack: boolean,
+  supplied: boolean,
+): number {
+  let v = 0;
+  let holds = false;
+  for (const d of defenders) {
+    const def = unitDef(state, d);
+    v += def.defense;
+    if (def.kind === 'infantry' || def.kind === 'gun') holds = true;
+    if (vehiclesAttack && def.traits?.includes('antitank')) v += 3;
+  }
+  if (holds) v += TERRAIN[target.terrain].defenseBonus;
+  if (target.forts.includes('trench')) v += 1;
+  if (target.forts.includes('bunker')) v += 2;
+  if (!supplied) v -= 1;
+  return Math.max(0, v);
+}
+
+/** Проверка атаки; возвращает участников и клетки-источники. */
+function attackGroup(state: GameState, action: AttackAction): { units: Unit[]; sources: string[]; target: Tile } {
+  const target = tileOf(state, action.target);
+  const side = state.active;
+  if (target.owner === side) throw new Error('Нельзя атаковать свою клетку');
+  if (!unitsAt(state, action.target).some((u) => u.side !== side)) {
+    throw new Error('На клетке нет противника — займите её движением');
+  }
+  if (action.unitIds.length === 0) throw new Error('Не выбраны юниты');
+  const units = action.unitIds.map((id) => findUnit(state, id));
+  const targetCoord = keyToCoord(action.target);
+  for (const u of units) {
+    checkReady(state, u);
+    if (!canAttack(state, u)) throw new Error(`${unitDef(state, u).title} не ходит в атаку`);
+    if (!neighbors(targetCoord).some((n) => coordToKey(n) === u.at)) {
+      throw new Error(`${unitDef(state, u).title} не стоит рядом с ${action.target}`);
+    }
+  }
+  if (target.terrain === 'city' || target.terrain === 'ruins') {
+    if (hasKind(state, units, 'vehicle') && !hasKind(state, units, 'infantry')) {
+      throw new Error('Техника атакует город только вместе с пехотой');
+    }
+  }
+  const sources = [...new Set(units.map((u) => u.at))];
+  if (state.sides[side].orders < sources.length) throw new Error(`Нужно приказов: ${sources.length}`);
+  return { units, sources, target };
+}
+
+export interface CombatResult {
+  attack: number;
+  defense: number;
+  diff: number;
+  outcome: CombatOutcome;
+}
+
+function resolveAttack(state: GameState, action: AttackAction) {
+  const side = state.active;
+  const enemy = enemyOf(side);
+  const { units, sources, target } = attackGroup(state, action);
+  const supplied = { [side]: suppliedTiles(state.map, side), [enemy]: suppliedTiles(state.map, enemy) } as Record<Side, Set<string>>;
+  const defenders = unitsAt(state, action.target).filter((u) => u.side === enemy);
+  const vehicles = hasKind(state, units, 'vehicle');
+
+  const attack = units.reduce((sum, u) => sum + unitAttackValue(state, u, target, supplied[side].has(u.at)), 0);
+  const defense = defenseValue(state, defenders, target, vehicles, supplied[enemy].has(action.target));
+  const diff = attack - defense;
+  const outcome = defenders.every((d) => unitDef(state, d).kind === 'decoy') ? 'rout' : outcomeOf(diff);
+
+  state.sides[side].orders -= sources.length;
+  for (const u of [...units, ...defenders]) reveal(state, u);
+  for (const u of units) {
+    u.acted = true;
+  }
+  const names = units.map((u) => unitDef(state, u).title).join(', ');
+  log(state, `${names} атакуют ${action.target}: атака ${attack} против ${defense} — ${OUTCOME_NAMES[outcome]}.`);
+
+  if (outcome === 'routedAttack' || outcome === 'repelled') {
+    const loss = outcome === 'routedAttack' ? 2 : 1;
+    for (const u of units) {
+      damage(state, u, loss);
+      u.battered = true;
+    }
+    for (const s of sources) state.suppressed[s] = nextTurnOf(state, side);
+    removeDead(state, 'атака отбита');
+    return;
+  }
+
+  // Оборона сломлена или разгром.
+  const loss = outcome === 'rout' ? 2 : 1;
+  for (const d of defenders) {
+    damage(state, d, loss);
+    if (outcome === 'broken') d.battered = true;
+  }
+  removeDead(state, 'бой');
+  for (const u of units) u.battered = true;
+  retreat(state, defenders.filter((d) => d.hp > 0), action.target, supplied[enemy]);
+
+  if (action.occupy === false) return;
+  const entering: Unit[] = [];
+  let room = freeCapacity(state, action.target);
+  // Сначала пехота: без неё техника в город не войдёт.
+  const order = [...units].sort((a, b) => Number(unitDef(state, a).kind === 'vehicle') - Number(unitDef(state, b).kind === 'vehicle'));
+  for (const u of order) {
+    if (room === 0 || u.hp <= 0) continue;
+    if (!canEnterTerrain(state, [...entering, u], target)) continue;
+    entering.push(u);
+    room -= 1;
+  }
+  if (entering.length === 0) return;
+  for (const u of entering) {
+    u.at = action.target;
+    u.moved = true;
+  }
+  enterEnemyTile(state, entering, action.target);
+  log(state, `${SIDE_NAMES[side]} занимает ${action.target}.`);
+}
+
+/**
+  Отступление (6.3): на соседнюю свою клетку со свободным местом,
+  предпочтительно снабжённую; некуда — юнит уничтожен (котёл).
+*/
+function retreat(state: GameState, units: Unit[], from: string, supplied: Set<string>) {
+  for (const u of units) {
+    const options = neighbors(keyToCoord(from))
+      .map(coordToKey)
+      .filter((k) => {
+        const t = tileOf(state, k);
+        return t.owner === u.side && freeCapacity(state, k) > 0 && canEnterTerrain(state, [u], t);
+      })
+      .sort((a, b) => Number(supplied.has(b)) - Number(supplied.has(a)) || freeCapacity(state, b) - freeCapacity(state, a));
+    if (options.length === 0) {
+      u.hp = 0;
+      continue;
+    }
+    u.at = options[0];
+    log(state, `${unitDef(state, u).title} отступает на ${options[0]}.`, u.side);
+  }
+  removeDead(state, 'некуда отступить');
+}
+
+/** Расчёт боя по полной информации (для тестов и движка). */
+export function computeCombat(state: GameState, action: AttackAction): CombatResult {
+  const side = state.active;
+  const enemy = enemyOf(side);
+  const { units, target } = attackGroup(state, action);
+  const ownSupply = suppliedTiles(state.map, side);
+  const defenders = unitsAt(state, action.target).filter((u) => u.side === enemy);
+  const attack = units.reduce((sum, u) => sum + unitAttackValue(state, u, target, ownSupply.has(u.at)), 0);
+  const defense = defenseValue(state, defenders, target, hasKind(state, units, 'vehicle'), suppliedTiles(state.map, enemy).has(action.target));
+  return { attack, defense, diff: attack - defense, outcome: outcomeOf(attack - defense) };
+}
+
+/** Клетки противника, которые выбранные юниты могут атаковать. */
+export function attackTargets(state: GameState, unitIds: string[]): Set<string> {
+  const out = new Set<string>();
+  const units = unitIds.map((id) => state.units.find((u) => u.id === id)).filter((u): u is Unit => !!u);
+  const ready = units.filter((u) => u.side === state.active && !u.acted && !isSuppressed(state, u.at) && canAttack(state, u));
+  if (ready.length === 0 || state.sides[state.active].orders < 1) return out;
+  for (const u of ready) {
+    for (const n of neighbors(keyToCoord(u.at))) {
+      const key = coordToKey(n);
+      if (unitsAt(state, key).some((x) => x.side !== state.active)) out.add(key);
+    }
+  }
+  return out;
+}
+
+/* — Макеты — */
+
+/** Убирает макеты, которые противник видит открыто (вскрытие убирает макет). */
+function purgeDecoys(state: GameState, seenBy: (unit: Unit) => boolean) {
+  for (const u of state.units) {
+    if (unitDef(state, u).kind === 'decoy' && seenBy(u)) u.hp = 0;
+  }
+  removeDead(state, 'раскрыт');
 }
 
 /* — Применение действий — */
@@ -249,11 +514,10 @@ export function applyAction(prev: GameState, action: Action): GameState {
   switch (action.type) {
     case 'move': {
       if (s.orders < 1) throw new Error('Нет приказов');
-      const targets = moveTargets(state, action.unitIds);
-      if (!targets.has(action.to)) throw new Error(`Нельзя дойти до ${action.to}`);
       const group = groupFor(state, action.unitIds);
+      if (!moveTargets(state, action.unitIds).has(action.to)) throw new Error(`Нельзя дойти до ${action.to}`);
       const from = group[0].at;
-      const tile = tileAt(state.map, keyToCoord(action.to));
+      const tile = tileOf(state, action.to);
       for (const u of group) {
         u.at = action.to;
         u.acted = true;
@@ -262,12 +526,13 @@ export function applyAction(prev: GameState, action: Action): GameState {
       s.orders -= 1;
       const names = group.map((u) => unitDef(state, u).title).join(', ');
       if (tile.owner !== side) {
-        tile.owner = side;
-        state.log.push(`${names}: ${from} → ${action.to}, клетка захвачена.`);
+        log(state, `${SIDE_NAMES[side]} занимает ${action.to}.`);
+        log(state, `${names}: ${from} → ${action.to}.`, side);
+        enterEnemyTile(state, group, action.to);
       } else {
-        state.log.push(`${names}: ${from} → ${action.to}.`);
+        log(state, `${names}: ${from} → ${action.to}.`, side);
       }
-      return state;
+      break;
     }
 
     case 'deploy': {
@@ -278,15 +543,25 @@ export function applyAction(prev: GameState, action: Action): GameState {
       }
       s.supply -= def.cost;
       addUnit(state, side, action.role, action.at, true);
-      state.log.push(`${SIDE_NAMES[side]} выкладывает ${def.title} на ${action.at} (−${def.cost} ⛽).`);
-      return state;
+      log(state, `Выложен ${def.title} на ${action.at} (−${def.cost} ⛽).`, side);
+      break;
     }
 
+    case 'attack':
+      resolveAttack(state, action);
+      break;
+
     case 'endTurn': {
+      const endsNight = side === 'defender' && isNight(state);
       if (side === 'defender') state.round += 1;
+      if (endsNight) nightPhase(state);
+      state.turn += 1;
       state.active = enemyOf(side);
       startTurn(state);
-      return state;
+      break;
     }
   }
+
+  purgeDecoys(state, (u) => seesFully(state, u, enemyOf(u.side)));
+  return state;
 }

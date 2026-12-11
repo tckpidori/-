@@ -1,9 +1,21 @@
 import { useMemo, useState } from 'react';
 import { STANDARD } from '../data/scenarios/standard';
-import { applyAction, deployTargets, moveTargets, newGame, unitsAt, type Action, type GameState, type Unit } from '../engine/game';
+import {
+  applyAction,
+  attackTargets,
+  canAttack,
+  deployTargets,
+  isSuppressed,
+  moveTargets,
+  newGame,
+  SIDE_NAMES,
+  type Action,
+  type GameState,
+} from '../engine/game';
+import { coordToKey, keyToCoord, neighbors } from '../engine/map';
 import { suppliedTiles } from '../engine/supply';
 import type { Tile } from '../engine/types';
-import { coordToKey } from '../engine/map';
+import { getPlayerView, type ViewUnit } from '../engine/vision';
 import { MapBoard } from './MapBoard';
 import { GamePanel } from './GamePanel';
 import { UnitToken } from './UnitToken';
@@ -13,14 +25,22 @@ import './game.css';
 
 type View = 'map' | 'cards';
 
+const FORT_BADGES = { trench: 'Ок', bunker: 'ДОТ', mines: 'Мн', obstacle: 'Заг' } as const;
+
 export function App() {
   const [view, setView] = useState<View>('map');
   const [game, setGame] = useState<GameState>(() => newGame());
   const [tileKey, setTileKey] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [deployRole, setDeployRole] = useState<string | null>(null);
+  const [attackTarget, setAttackTarget] = useState<string | null>(null);
+  const [attackIds, setAttackIds] = useState<string[]>([]);
   const [showSupply, setShowSupply] = useState(false);
+  const [handover, setHandover] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // UI показывает только то, что видит ходящая сторона.
+  const pv = useMemo(() => getPlayerView(game, game.active), [game]);
 
   const unsupplied = useMemo(() => {
     const out = new Set<string>();
@@ -34,11 +54,23 @@ export function App() {
     return out;
   }, [game]);
 
+  const fogged = useMemo(
+    () => new Set(game.map.tiles.map((t) => coordToKey(t.coord)).filter((k) => !pv.visible.has(k))),
+    [game, pv],
+  );
+
   const targets = useMemo(() => {
+    if (attackTarget) return new Set<string>();
     if (deployRole) return deployTargets(game, game.active, deployRole);
     if (picked.length > 0 && game.sides[game.active].orders > 0) return moveTargets(game, picked);
     return new Set<string>();
-  }, [game, picked, deployRole]);
+  }, [game, picked, deployRole, attackTarget]);
+
+  const attacks = useMemo(() => {
+    if (deployRole || picked.length === 0) return new Set<string>();
+    if (attackTarget) return new Set([attackTarget]);
+    return attackTargets(game, picked);
+  }, [game, picked, deployRole, attackTarget]);
 
   function act(action: Action) {
     try {
@@ -51,33 +83,61 @@ export function App() {
     }
   }
 
+  function resetSelection() {
+    setPicked([]);
+    setDeployRole(null);
+    setAttackTarget(null);
+    setAttackIds([]);
+  }
+
   function onSelect(tile: Tile) {
     const key = coordToKey(tile.coord);
+    if (attackTarget) return;
+    if (attacks.has(key)) {
+      setAttackTarget(key);
+      setAttackIds(picked.filter((id) => {
+        const u = game.units.find((x) => x.id === id);
+        return u && canAttack(game, u) && neighbors(keyToCoord(key)).some((n) => coordToKey(n) === u.at);
+      }));
+      return;
+    }
     if (targets.has(key)) {
       const ok = deployRole ? act({ type: 'deploy', role: deployRole, at: key }) : act({ type: 'move', unitIds: picked, to: key });
       if (ok) {
-        setDeployRole(null);
-        setPicked([]);
+        resetSelection();
         setTileKey(key);
       }
       return;
     }
-    setDeployRole(null);
+    resetSelection();
     setTileKey(key);
-    // Свои готовые роты на клетке выбираются сразу все — их можно снять кликом в панели.
-    setPicked(unitsAt(game, key).filter((u) => u.side === game.active && !u.acted).map((u) => u.id));
+    // Свои готовые роты на клетке выбираются сразу все — лишние можно снять кликом в панели.
+    if (!isSuppressed(game, key)) {
+      setPicked(pv.units.filter((u) => u.at === key && u.side === game.active && !u.acted).map((u) => u.id));
+    }
   }
 
-  function onToggleUnit(unit: Unit) {
+  function onToggleUnit(unit: ViewUnit) {
     setDeployRole(null);
-    setPicked((p) => (p.includes(unit.id) ? p.filter((id) => id !== unit.id) : [...p.filter((id) => game.units.find((u) => u.id === id)?.at === unit.at), unit.id]));
+    setPicked((p) =>
+      p.includes(unit.id) ? p.filter((id) => id !== unit.id) : [...p.filter((id) => game.units.find((u) => u.id === id)?.at === unit.at), unit.id],
+    );
+  }
+
+  function onAttack() {
+    if (!attackTarget) return;
+    if (act({ type: 'attack', target: attackTarget, unitIds: attackIds })) {
+      const target = attackTarget;
+      resetSelection();
+      setTileKey(target);
+    }
   }
 
   function onEndTurn() {
     if (act({ type: 'endTurn' })) {
-      setPicked([]);
-      setDeployRole(null);
+      resetSelection();
       setTileKey(null);
+      setHandover(true);
     }
   }
 
@@ -101,36 +161,63 @@ export function App() {
       {view === 'map' ? (
         <main className="board">
           <MapBoard
-            map={game.map}
-            selected={tileKey}
+            map={pv.map}
+            selected={attackTarget ?? tileKey}
             onSelect={onSelect}
             targets={targets}
+            attackTargets={attacks}
             hatched={showSupply ? unsupplied : undefined}
+            fogged={fogged}
             renderContent={(key) => {
-              const units = unitsAt(game, key);
-              if (units.length === 0) return null;
+              const units = pv.units.filter((u) => u.at === key);
+              const t = pv.map.tiles[keyToCoord(key).row * 8 + keyToCoord(key).col];
+              const suppressed = isSuppressed(pv, key);
               return (
-                <span className="tile__units">
-                  {units.map((u) => (
-                    <UnitToken key={u.id} game={game} unit={u} picked={picked.includes(u.id)} />
-                  ))}
-                </span>
+                <>
+                  {(t.forts.length > 0 || suppressed) && (
+                    <span className="tile__badges">
+                      {suppressed && <span className="badge badge--suppressed" title="Подавлена">!</span>}
+                      {t.forts.map((f) => (
+                        <span key={f} className={`badge badge--${f}`}>
+                          {FORT_BADGES[f]}
+                        </span>
+                      ))}
+                    </span>
+                  )}
+                  {units.length > 0 && (
+                    <span className="tile__units">
+                      {units.map((u) => (
+                        <UnitToken key={u.id} sides={pv.sides} unit={u} picked={picked.includes(u.id) || attackIds.includes(u.id)} />
+                      ))}
+                    </span>
+                  )}
+                </>
               );
             }}
           />
           <GamePanel
             game={game}
+            view={pv}
             tileKey={tileKey}
             unsupplied={unsupplied}
             picked={picked}
             moveCount={deployRole ? 0 : targets.size}
+            attackCount={attacks.size}
             deployRole={deployRole}
+            attackTarget={attackTarget}
+            attackIds={attackIds}
             showSupply={showSupply}
             error={error}
             onToggleUnit={onToggleUnit}
+            onToggleAttacker={(u) => setAttackIds((ids) => (ids.includes(u.id) ? ids.filter((id) => id !== u.id) : [...ids, u.id]))}
+            onAttack={onAttack}
+            onCancelAttack={() => {
+              setAttackTarget(null);
+              setAttackIds([]);
+            }}
             onDeployRole={(role) => {
+              resetSelection();
               setDeployRole(role);
-              setPicked([]);
             }}
             onToggleSupply={() => setShowSupply((v) => !v)}
             onEndTurn={onEndTurn}
@@ -140,6 +227,18 @@ export function App() {
         <main>
           <CardGallery />
         </main>
+      )}
+
+      {handover && view === 'map' && (
+        <div className="handover" role="dialog" aria-modal="true">
+          <div className="handover__box">
+            <h2>Ход: {SIDE_NAMES[game.active]}</h2>
+            <p>Передайте экран сопернику. Карта откроется в его тумане войны.</p>
+            <button className="btn" onClick={() => setHandover(false)} autoFocus>
+              Я готов
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );

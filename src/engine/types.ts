@@ -51,11 +51,15 @@ export interface Coord {
   row: number;
 }
 
+export type FortId = 'trench' | 'bunker' | 'mines' | 'obstacle';
+
 export interface Tile {
   coord: Coord;
   terrain: TerrainId;
   owner: Side | null;
   keyPoint: boolean;
+  /** Укрепления на клетке (6.6). Мины видит только владелец. */
+  forts: FortId[];
 }
 
 export type AirfieldKind = 'main' | 'city' | 'field';

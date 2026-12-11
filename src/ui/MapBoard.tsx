@@ -48,13 +48,17 @@ export interface MapBoardProps {
   onSelect?: (tile: Tile) => void;
   /** Клетки, куда можно пойти или выложить юнит. */
   targets?: Set<string>;
+  /** Клетки противника, которые можно атаковать. */
+  attackTargets?: Set<string>;
   /** Клетки без снабжения (оверлей котлов). */
   hatched?: Set<string>;
+  /** Клетки вне обзора. */
+  fogged?: Set<string>;
   /** Что нарисовать поверх клетки (юниты). */
   renderContent?: (key: string) => ReactNode;
 }
 
-export function MapBoard({ map, selected, onSelect, targets, hatched, renderContent }: MapBoardProps) {
+export function MapBoard({ map, selected, onSelect, targets, attackTargets, hatched, fogged, renderContent }: MapBoardProps) {
   const edges = frontEdges(map);
   return (
     <div className="board-frame">
@@ -78,6 +82,8 @@ export function MapBoard({ map, selected, onSelect, targets, hatched, renderCont
                 t.owner ? `tile--${t.owner}` : '',
                 selected === key ? 'is-selected' : '',
                 targets?.has(key) ? 'is-target' : '',
+                attackTargets?.has(key) ? 'is-attack' : '',
+                fogged?.has(key) ? 'is-fogged' : '',
                 hatched?.has(key) ? 'is-unsupplied' : '',
               ]
                 .filter(Boolean)

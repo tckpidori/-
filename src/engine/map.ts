@@ -70,6 +70,7 @@ export function parseScenarioMap(s: Pick<ScenarioDef, 'terrain' | 'owners'>): Ga
         terrain,
         owner: OWNER_SYMBOLS[ownerSymbol],
         keyPoint,
+        forts: [],
       };
     });
   });

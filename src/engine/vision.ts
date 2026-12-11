@@ -1,0 +1,207 @@
+import { RULES } from '../data/rules';
+import { ROSTERS } from '../data/nations';
+import { TERRAIN } from '../data/terrain';
+import {
+  enemyOf,
+  isNight,
+  isRevealed,
+  tileOf,
+  unitDef,
+  type GameState,
+  type LogEntry,
+  type Unit,
+} from './core';
+import { coordToKey, distance, keyToCoord, neighbors, type GameMap } from './map';
+import type { Side, Tile } from './types';
+
+/* Туман войны (6.7). Движок хранит всё; UI и бот получают только getPlayerView. */
+
+/** Дальность обзора юнита. */
+export function sightOf(state: GameState, unit: Unit): number {
+  let r = isNight(state) ? RULES.observation.night : RULES.observation.base;
+  if (tileOf(state, unit.at).terrain === 'height') r += RULES.observation.heightBonus;
+  if (unitDef(state, unit).traits?.includes('recon')) r += RULES.observation.reconBonus;
+  return r;
+}
+
+/** Клетки в обзоре стороны. */
+export function visibleTiles(state: GameState, side: Side): Set<string> {
+  const out = new Set<string>();
+  const eyes = state.units.filter((u) => u.side === side && unitDef(state, u).kind !== 'decoy');
+  for (const t of state.map.tiles) {
+    const key = coordToKey(t.coord);
+    if (eyes.some((u) => distance(keyToCoord(u.at), t.coord) <= sightOf(state, u))) out.add(key);
+  }
+  return out;
+}
+
+/** Закрытая клетка вскрыта для стороны: рядом её разведка или её юнит на соседней высоте. */
+function tileExposed(state: GameState, key: string, by: Side): boolean {
+  const c = keyToCoord(key);
+  const adjacent = new Set(neighbors(c).map(coordToKey));
+  return state.units.some((u) => {
+    if (u.side !== by) return false;
+    if (adjacent.has(u.at) && unitDef(state, u).traits?.includes('recon')) return true;
+    return tileOf(state, u.at).terrain === 'height' && distance(keyToCoord(u.at), c) === 1;
+  });
+}
+
+export type Visibility = 'full' | 'back' | 'none';
+
+export function visibilityOf(state: GameState, unit: Unit, by: Side, visible = visibleTiles(state, by)): Visibility {
+  if (unit.side === by) return 'full';
+  if (!visible.has(unit.at)) return 'none';
+  if (!TERRAIN[tileOf(state, unit.at).terrain].closed) return 'full';
+  if (isRevealed(state, unit) || tileExposed(state, unit.at, by)) return 'full';
+  return 'back';
+}
+
+export function seesFully(state: GameState, unit: Unit, by: Side): boolean {
+  return visibilityOf(state, unit, by) === 'full';
+}
+
+/** Юнит, каким его видит сторона. У рубашки неизвестны тип и сила. */
+export interface ViewUnit {
+  id: string;
+  side: Side;
+  at: string;
+  role: string | null;
+  hp: number | null;
+  acted: boolean;
+  moved: boolean;
+  battered: boolean;
+  revealed: boolean;
+}
+
+export interface PlayerView {
+  viewer: Side;
+  active: Side;
+  round: number;
+  turn: number;
+  sides: GameState['sides'];
+  suppressed: GameState['suppressed'];
+  map: GameMap;
+  units: ViewUnit[];
+  visible: Set<string>;
+  log: LogEntry[];
+}
+
+export function getPlayerView(state: GameState, viewer: Side): PlayerView {
+  const visible = visibleTiles(state, viewer);
+  const units: ViewUnit[] = [];
+  for (const u of state.units) {
+    const v = visibilityOf(state, u, viewer, visible);
+    if (v === 'none') continue;
+    units.push(
+      v === 'full'
+        ? {
+            id: u.id,
+            side: u.side,
+            at: u.at,
+            role: u.role,
+            hp: u.hp,
+            // Чужие приказы противнику не показываем.
+            acted: u.side === viewer && u.acted,
+            moved: u.side === viewer && u.moved,
+            battered: u.battered,
+            revealed: isRevealed(state, u),
+          }
+        : { id: u.id, side: u.side, at: u.at, role: null, hp: null, acted: false, moved: false, battered: false, revealed: false },
+    );
+  }
+  const map: GameMap = {
+    tiles: state.map.tiles.map((t) => ({
+      ...t,
+      forts: t.owner === viewer ? [...t.forts] : t.forts.filter((f) => f !== 'mines'),
+    })),
+  };
+  return {
+    viewer,
+    active: state.active,
+    round: state.round,
+    turn: state.turn,
+    sides: structuredClone(state.sides),
+    suppressed: { ...state.suppressed },
+    map,
+    units,
+    visible,
+    log: state.log.filter((e) => !e.only || e.only === viewer),
+  };
+}
+
+/* — Прогноз боя по известной информации — */
+
+export interface CombatPreview {
+  attack: number;
+  defenseMin: number;
+  defenseMax: number;
+  /** Сколько защитников скрыто рубашкой. */
+  unknown: number;
+}
+
+/** Поддержка снабжения стороны по карте вида (владельцы клеток известны обеим сторонам). */
+function suppliedByMap(map: GameMap, side: Side): Set<string> {
+  const isSource = (t: Tile) => t.owner === side && (t.terrain === 'hq' || t.coord.row === (side === 'attacker' ? 0 : 7));
+  const out = new Set<string>();
+  const queue = map.tiles.filter(isSource);
+  for (const t of queue) out.add(coordToKey(t.coord));
+  while (queue.length) {
+    const t = queue.shift()!;
+    for (const n of neighbors(t.coord)) {
+      const nt = map.tiles[n.row * 8 + n.col];
+      const k = coordToKey(n);
+      if (nt.owner === side && !out.has(k)) {
+        out.add(k);
+        queue.push(nt);
+      }
+    }
+  }
+  return out;
+}
+
+export function previewCombat(view: PlayerView, unitIds: string[], target: string): CombatPreview {
+  const side = view.viewer;
+  const enemy = enemyOf(side);
+  const targetTile = view.map.tiles[keyToCoord(target).row * 8 + keyToCoord(target).col];
+  const terrain = TERRAIN[targetTile.terrain];
+  const ownSupply = suppliedByMap(view.map, side);
+  const attackers = view.units.filter((u) => unitIds.includes(u.id) && u.role);
+  const vehicles = attackers.some((u) => unitDef(view, { side, role: u.role! }).kind === 'vehicle');
+
+  let attack = 0;
+  for (const u of attackers) {
+    const def = unitDef(view, { side, role: u.role! });
+    let v = def.attack ?? 0;
+    if (def.kind === 'vehicle') v += terrain.vehicleAttackMod;
+    if (def.traits?.includes('assault') && ['city', 'ruins', 'village'].includes(targetTile.terrain)) v += 2;
+    if (u.battered) v -= 1;
+    if (!ownSupply.has(u.at)) v -= 1;
+    if (isNight(view)) v -= 1;
+    attack += Math.max(0, v);
+  }
+
+  const defenders = view.units.filter((u) => u.at === target && u.side === enemy);
+  let known = 0;
+  let holds = false;
+  let unknown = 0;
+  for (const d of defenders) {
+    if (!d.role) {
+      unknown += 1;
+      continue;
+    }
+    const def = unitDef(view, { side: enemy, role: d.role });
+    known += def.defense + (vehicles && def.traits?.includes('antitank') ? 3 : 0);
+    if (def.kind === 'infantry' || def.kind === 'gun') holds = true;
+  }
+  const roster = Object.keys(ROSTERS[view.sides[enemy].nation])
+    .map((role) => unitDef(view, { side: enemy, role }))
+    .filter((d) => d.kind !== 'aircraft');
+  const worst = Math.max(...roster.map((d) => d.defense + (vehicles && d.traits?.includes('antitank') ? 3 : 0)));
+  let fort = 0;
+  if (targetTile.forts.includes('trench')) fort += 1;
+  if (targetTile.forts.includes('bunker')) fort += 2;
+  const unsupplied = suppliedByMap(view.map, enemy).has(target) ? 0 : 1;
+  const min = known + (holds ? terrain.defenseBonus : 0) + fort - unsupplied;
+  const max = known + unknown * worst + (holds || unknown > 0 ? terrain.defenseBonus : 0) + fort - unsupplied;
+  return { attack, defenseMin: Math.max(0, min), defenseMax: Math.max(0, max), unknown };
+}

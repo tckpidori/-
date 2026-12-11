@@ -1,4 +1,4 @@
-import type { AirfieldDef, Side } from '../../engine/types';
+import type { AirfieldDef, FortId, Side } from '../../engine/types';
 
 export interface ScenarioDef {
   id: string;
@@ -14,6 +14,8 @@ export interface ScenarioDef {
   startForces: Record<Side, { ground: Record<string, number>; air: Record<string, Record<string, number>> }>;
   /** Стартовая расстановка наземных сил: клетка → роли. Должна совпадать со startForces. */
   startLayout: Record<Side, Record<string, string[]>>;
+  /** Укрепления Обороны на старте (12 очков, 5.2). Ручная расстановка — этап 6. */
+  fortifications: Record<string, FortId[]>;
   echelons: { day: number; side: Side; units: Record<string, number> }[];
 }
 
@@ -81,6 +83,17 @@ export const STANDARD: ScenarioDef = {
       E6: ['divgun'],
       G5: ['divgun'],
     },
+  },
+  // 12 очков: окопы 4 × 1, ДОТ 3, мины 2 × 2, заграждение 1
+  fortifications: {
+    B3: ['trench'],
+    C5: ['trench'],
+    F3: ['trench'],
+    G3: ['trench'],
+    D5: ['bunker'],
+    A3: ['mines'],
+    H3: ['mines'],
+    B5: ['obstacle'],
   },
   echelons: [
     { day: 4, side: 'attacker', units: { mediumtank: 2, howitzer: 1, rifle: 2 } },
