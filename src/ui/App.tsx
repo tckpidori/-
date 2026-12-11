@@ -1,31 +1,47 @@
 import { useMemo, useState } from 'react';
+import { CARDS } from '../data/cards';
 import { STANDARD } from '../data/scenarios/standard';
+import { TERRAIN } from '../data/terrain';
 import {
   applyAction,
   attackTargets,
   canAttack,
+  cardCost,
   deployTargets,
   fireBlock,
   fireTargets,
+  fortBlock,
+  groundAt,
   isAircraft,
-  sortieTargets,
   isSuppressed,
   moveTargets,
   newGame,
+  relocateTargets,
+  scootTargets,
   SIDE_NAMES,
+  sortieTargets,
+  tacticTargets,
+  TARGETED_TACTICS,
+  tileOf,
   type Action,
+  type CardInst,
   type GameState,
+  type NewGameOptions,
 } from '../engine/game';
 import { coordToKey, keyToCoord, neighbors } from '../engine/map';
 import { suppliedTiles } from '../engine/supply';
-import type { Tile } from '../engine/types';
+import type { FortId, Tile } from '../engine/types';
 import { getPlayerView, type ViewUnit } from '../engine/vision';
 import { MapBoard } from './MapBoard';
 import { GamePanel } from './GamePanel';
 import { UnitToken } from './UnitToken';
 import { CardGallery } from './CardGallery';
+import { Hand } from './Hand';
+import { StartMenu } from './StartMenu';
+import { Handover, ReactionDialog, VictoryDialog } from './Dialogs';
 import './app.css';
 import './game.css';
+import './stage6.css';
 
 type View = 'map' | 'cards';
 
@@ -33,188 +49,12 @@ const FORT_BADGES = { trench: 'Ок', bunker: 'ДОТ', mines: 'Мн', obstacle:
 
 export function App() {
   const [view, setView] = useState<View>('map');
-  const [game, setGame] = useState<GameState>(() => newGame());
-  const [tileKey, setTileKey] = useState<string | null>(null);
-  const [picked, setPicked] = useState<string[]>([]);
-  const [deployRole, setDeployRole] = useState<string | null>(null);
-  const [attackTarget, setAttackTarget] = useState<string | null>(null);
-  const [attackIds, setAttackIds] = useState<string[]>([]);
-  const [fireTarget, setFireTarget] = useState<string | null>(null);
-  const [sortieTarget, setSortieTarget] = useState<string | null>(null);
-  const [showSupply, setShowSupply] = useState(false);
-  const [handover, setHandover] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [game, setGame] = useState<GameState | null>(null);
+  const [gameNo, setGameNo] = useState(0);
 
-  // UI показывает только то, что видит ходящая сторона.
-  const pv = useMemo(() => getPlayerView(game, game.active), [game]);
-
-  const unsupplied = useMemo(() => {
-    const out = new Set<string>();
-    for (const side of ['attacker', 'defender'] as const) {
-      const ok = suppliedTiles(game.map, side);
-      for (const t of game.map.tiles) {
-        const key = coordToKey(t.coord);
-        if (t.owner === side && !ok.has(key)) out.add(key);
-      }
-    }
-    return out;
-  }, [game]);
-
-  const fogged = useMemo(
-    () => new Set(game.map.tiles.map((t) => coordToKey(t.coord)).filter((k) => !pv.visible.has(k))),
-    [game, pv],
-  );
-
-  // Готовые батареи среди выбранных: они стреляют все вместе по одной цели.
-  const batteries = useMemo(
-    () => picked.filter((id) => {
-      const u = game.units.find((x) => x.id === id);
-      return u && fireBlock(game, u) === null;
-    }),
-    [game, picked],
-  );
-  const planesPicked = useMemo(() => picked.filter((id) => {
-    const u = game.units.find((x) => x.id === id);
-    return u && isAircraft(game, u);
-  }), [game, picked]);
-  const sorties = useMemo(() => {
-    if (sortieTarget) return new Set([sortieTarget]);
-    if (planesPicked.length === 0 || deployRole) return new Set<string>();
-    return sortieTargets(game, planesPicked, pv.visible);
-  }, [game, planesPicked, deployRole, sortieTarget, pv]);
-  const busy = !!(attackTarget || fireTarget || sortieTarget);
-
-  const fires = useMemo(() => {
-    if (deployRole || busy || batteries.length === 0) return new Set<string>();
-    return fireTargets(game, batteries, pv.visible);
-  }, [game, batteries, deployRole, busy, pv]);
-
-  const targets = useMemo(() => {
-    if (busy || planesPicked.length > 0) return new Set<string>();
-    if (deployRole) return deployTargets(game, game.active, deployRole);
-    if (picked.length > 0 && game.sides[game.active].orders > 0) return moveTargets(game, picked);
-    return new Set<string>();
-  }, [game, picked, deployRole, busy, planesPicked]);
-
-  const attacks = useMemo(() => {
-    if (deployRole || picked.length === 0) return new Set<string>();
-    if (attackTarget) return new Set([attackTarget]);
-    if (busy) return new Set<string>();
-    return attackTargets(game, picked);
-  }, [game, picked, deployRole, attackTarget, busy]);
-
-  function act(action: Action) {
-    try {
-      setGame(applyAction(game, action));
-      setError(null);
-      return true;
-    } catch (e) {
-      setError((e as Error).message);
-      return false;
-    }
-  }
-
-  function resetSelection() {
-    setPicked([]);
-    setDeployRole(null);
-    setAttackTarget(null);
-    setAttackIds([]);
-    setFireTarget(null);
-    setSortieTarget(null);
-  }
-
-  function onSelect(tile: Tile) {
-    const key = coordToKey(tile.coord);
-    if (busy) return;
-    if (sorties.has(key)) {
-      setSortieTarget(key);
-      return;
-    }
-    if (attacks.has(key)) {
-      setAttackTarget(key);
-      setAttackIds(picked.filter((id) => {
-        const u = game.units.find((x) => x.id === id);
-        return u && canAttack(game, u) && neighbors(keyToCoord(key)).some((n) => coordToKey(n) === u.at);
-      }));
-      return;
-    }
-    if (fires.has(key)) {
-      setFireTarget(key);
-      return;
-    }
-    if (targets.has(key)) {
-      const ok = deployRole ? act({ type: 'deploy', role: deployRole, at: key }) : act({ type: 'move', unitIds: picked, to: key });
-      if (ok) {
-        resetSelection();
-        setTileKey(key);
-      }
-      return;
-    }
-    resetSelection();
-    setTileKey(key);
-    // Свои готовые роты на клетке выбираются сразу все — лишние можно снять кликом в панели.
-    if (!isSuppressed(game, key)) {
-      setPicked(
-        pv.units
-          .filter((u) => u.at === key && u.side === game.active && !u.acted && u.role && !isAircraft(game, { side: u.side, role: u.role }))
-          .map((u) => u.id),
-      );
-    }
-  }
-
-  function onToggleUnit(unit: ViewUnit) {
-    setDeployRole(null);
-    const plane = (id: string) => {
-      const u = game.units.find((x) => x.id === id);
-      return !!u && isAircraft(game, u);
-    };
-    setPicked((p) =>
-      p.includes(unit.id)
-        ? p.filter((id) => id !== unit.id)
-        : [...p.filter((id) => game.units.find((u) => u.id === id)?.at === unit.at && plane(id) === plane(unit.id)), unit.id],
-    );
-  }
-
-  function onSortie() {
-    if (!sortieTarget) return;
-    if (act({ type: 'sortie', target: sortieTarget, unitIds: planesPicked })) {
-      const target = sortieTarget;
-      resetSelection();
-      setTileKey(target);
-    }
-  }
-
-  function onRebase(to: string) {
-    if (act({ type: 'rebase', unitIds: planesPicked, to })) {
-      resetSelection();
-      setTileKey(to);
-    }
-  }
-
-  function onAttack() {
-    if (!attackTarget) return;
-    if (act({ type: 'attack', target: attackTarget, unitIds: attackIds })) {
-      const target = attackTarget;
-      resetSelection();
-      setTileKey(target);
-    }
-  }
-
-  function onFire() {
-    if (!fireTarget) return;
-    if (act({ type: 'fire', target: fireTarget, unitIds: batteries })) {
-      const target = fireTarget;
-      resetSelection();
-      setTileKey(target);
-    }
-  }
-
-  function onEndTurn() {
-    if (act({ type: 'endTurn' })) {
-      resetSelection();
-      setTileKey(null);
-      setHandover(true);
-    }
+  function start(options: NewGameOptions) {
+    setGame(newGame(options));
+    setGameNo((n) => n + 1);
   }
 
   return (
@@ -230,119 +70,470 @@ export function App() {
           </button>
         </nav>
         <p className="topbar__scenario">
-          Сценарий «{STANDARD.name}», {STANDARD.days} суток
+          Сценарий «{STANDARD.name}»
+          {game && (
+            <>
+              {' '}· {game.days === null ? 'без лимита' : `${game.days} суток`} · сид {game.seed}{' '}
+              <button className="btn btn--link" onClick={() => setGame(null)}>
+                В меню
+              </button>
+            </>
+          )}
         </p>
       </header>
 
-      {view === 'map' ? (
-        <main className="board">
-          <MapBoard
-            map={pv.map}
-            selected={sortieTarget ?? fireTarget ?? attackTarget ?? tileKey}
-            onSelect={onSelect}
-            targets={targets}
-            attackTargets={attacks}
-            fireTargets={fireTarget ? new Set([fireTarget]) : fires}
-            airTargets={sorties}
-            hatched={showSupply ? unsupplied : undefined}
-            fogged={fogged}
-            renderContent={(key) => {
-              const here = pv.units.filter((u) => u.at === key);
-              const isPlaneV = (u: ViewUnit) => !!u.role && isAircraft(game, { side: u.side, role: u.role });
-              const units = here.filter((u) => !isPlaneV(u));
-              const planes = here.filter(isPlaneV);
-              const t = pv.map.tiles[keyToCoord(key).row * 8 + keyToCoord(key).col];
-              const suppressed = isSuppressed(pv, key);
-              return (
-                <>
-                  {(t.forts.length > 0 || suppressed || t.damaged) && (
-                    <span className="tile__badges">
-                      {suppressed && <span className="badge badge--suppressed" title="Подавлена">!</span>}
-                      {t.damaged && <span className="badge badge--damaged" title="Разрушен">✕</span>}
-                      {t.forts.map((f) => (
-                        <span key={f} className={`badge badge--${f}`}>
-                          {FORT_BADGES[f]}
-                        </span>
-                      ))}
-                    </span>
-                  )}
-                  {planes.length > 0 && (
-                    <span className="tile__air">
-                      {planes.map((u) => (
-                        <UnitToken key={u.id} sides={pv.sides} unit={u} picked={picked.includes(u.id)} air />
-                      ))}
-                    </span>
-                  )}
-                  {units.length > 0 && (
-                    <span className="tile__units">
-                      {units.map((u) => (
-                        <UnitToken key={u.id} sides={pv.sides} unit={u} picked={picked.includes(u.id) || attackIds.includes(u.id)} />
-                      ))}
-                    </span>
-                  )}
-                </>
-              );
-            }}
-          />
-          <GamePanel
-            game={game}
-            view={pv}
-            tileKey={tileKey}
-            unsupplied={unsupplied}
-            picked={picked}
-            moveCount={deployRole ? 0 : targets.size}
-            attackCount={attacks.size}
-            deployRole={deployRole}
-            attackTarget={attackTarget}
-            attackIds={attackIds}
-            fireTarget={fireTarget}
-            fireIds={batteries}
-            sortieTarget={sortieTarget}
-            onSortie={onSortie}
-            onRebase={onRebase}
-            canFireAtAttack={!!attackTarget && batteries.length > 0 && fireTargets(game, batteries, pv.visible).has(attackTarget)}
-            showSupply={showSupply}
-            error={error}
-            onToggleUnit={onToggleUnit}
-            onToggleAttacker={(u) => setAttackIds((ids) => (ids.includes(u.id) ? ids.filter((id) => id !== u.id) : [...ids, u.id]))}
-            onAttack={onAttack}
-            onCancelAttack={() => {
-              setAttackTarget(null);
-              setAttackIds([]);
-              setFireTarget(null);
-              setSortieTarget(null);
-            }}
-            onFire={onFire}
-            onSwitchToFire={() => {
-              setFireTarget(attackTarget);
-              setAttackTarget(null);
-              setAttackIds([]);
-            }}
-            onDeployRole={(role) => {
-              resetSelection();
-              setDeployRole(role);
-            }}
-            onToggleSupply={() => setShowSupply((v) => !v)}
-            onEndTurn={onEndTurn}
-          />
-        </main>
-      ) : (
+      {view === 'cards' ? (
         <main>
           <CardGallery />
         </main>
-      )}
-
-      {handover && view === 'map' && (
-        <div className="handover" role="dialog" aria-modal="true">
-          <div className="handover__box">
-            <h2>Ход: {SIDE_NAMES[game.active]}</h2>
-            <p>Передайте экран сопернику. Карта откроется в его тумане войны.</p>
-            <button className="btn" onClick={() => setHandover(false)} autoFocus>
-              Я готов
-            </button>
-          </div>
-        </div>
+      ) : game ? (
+        <Battle key={gameNo} initial={game} onMenu={() => setGame(null)} />
+      ) : (
+        <StartMenu onStart={start} />
       )}
     </div>
+  );
+}
+
+function Battle({ initial, onMenu }: { initial: GameState; onMenu: () => void }) {
+  const [game, setGame] = useState<GameState>(initial);
+  const [tileKey, setTileKey] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [cardUid, setCardUid] = useState<string | null>(null);
+  const [fortTool, setFortTool] = useState<FortId | null>(null);
+  const [attackTarget, setAttackTarget] = useState<string | null>(null);
+  const [attackIds, setAttackIds] = useState<string[]>([]);
+  const [fireTarget, setFireTarget] = useState<string | null>(null);
+  const [sortieTarget, setSortieTarget] = useState<string | null>(null);
+  const [showSupply, setShowSupply] = useState(false);
+  const [handover, setHandover] = useState<{ title: string; text: string } | null>(() =>
+    initial.phase === 'setup'
+      ? { title: 'Подготовка: Оборона', text: 'Оборона расставляет силы и укрепления. Атакующий не смотрит на экран.' }
+      : null,
+  );
+  const [reactReady, setReactReady] = useState(false);
+  const [winnerSeen, setWinnerSeen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Пока Оборона решает про реакцию, экран — её; иначе — ходящей стороны.
+  const viewer = game.pending ? 'defender' : game.active;
+  const pv = useMemo(() => getPlayerView(game, viewer), [game, viewer]);
+  const side = game.active;
+  const playing = game.phase === 'play';
+
+  const unsupplied = useMemo(() => {
+    const out = new Set<string>();
+    for (const s of ['attacker', 'defender'] as const) {
+      const ok = suppliedTiles(game.map, s);
+      for (const t of game.map.tiles) {
+        const key = coordToKey(t.coord);
+        if (t.owner === s && !ok.has(key)) out.add(key);
+      }
+    }
+    return out;
+  }, [game]);
+
+  const fogged = useMemo(
+    () => new Set(game.map.tiles.map((t) => coordToKey(t.coord)).filter((k) => !pv.visible.has(k))),
+    [game, pv],
+  );
+
+  const card = cardUid ? (game.cards[side].hand.find((c) => c.uid === cardUid) ?? null) : null;
+
+  function cardBlock(c: CardInst): string | null {
+    if (game.phase !== 'play') return 'Карты разыгрываются, когда начнётся бой';
+    const def = CARDS[c.cardId];
+    if (def.type === 'reaction') return 'Играется в ответ на атаку противника';
+    const cost = cardCost(game, side, c);
+    if (cost > game.sides[side].supply) return `Нужно ${cost} ⛽, есть ${game.sides[side].supply}`;
+    if (def.type === 'unit' && deployTargets(game, side, def.unitId!).size === 0) return 'Некуда выложить';
+    if (TARGETED_TACTICS.includes(c.cardId) && tacticTargets(game, c.cardId).size === 0) return 'Нет подходящей своей клетки';
+    return null;
+  }
+
+  // Готовые батареи среди выбранных: они стреляют все вместе по одной цели.
+  const batteries = useMemo(
+    () =>
+      picked.filter((id) => {
+        const u = game.units.find((x) => x.id === id);
+        return u && fireBlock(game, u) === null;
+      }),
+    [game, picked],
+  );
+  const planesPicked = useMemo(
+    () =>
+      picked.filter((id) => {
+        const u = game.units.find((x) => x.id === id);
+        return u && isAircraft(game, u);
+      }),
+    [game, picked],
+  );
+  const busy = !!(attackTarget || fireTarget || sortieTarget);
+
+  const sorties = useMemo(() => {
+    if (sortieTarget) return new Set([sortieTarget]);
+    if (!playing || planesPicked.length === 0 || card) return new Set<string>();
+    return sortieTargets(game, planesPicked, pv.visible);
+  }, [game, planesPicked, card, sortieTarget, pv, playing]);
+
+  const fires = useMemo(() => {
+    if (card || busy || batteries.length === 0 || game.phase === 'setup') return new Set<string>();
+    return fireTargets(game, batteries, pv.visible);
+  }, [game, batteries, card, busy, pv]);
+
+  const scoots = useMemo(
+    () => (playing && picked.length === 1 && !card && !busy ? scootTargets(game, picked[0]) : new Set<string>()),
+    [game, picked, card, busy, playing],
+  );
+
+  const targets = useMemo(() => {
+    if (busy || planesPicked.length > 0) return new Set<string>();
+    if (game.phase === 'setup') {
+      if (fortTool) {
+        return new Set(
+          game.map.tiles
+            .map((t) => coordToKey(t.coord))
+            .filter((k) => tileOf(game, k).forts.includes(fortTool) || fortBlock(game, k, fortTool) === null),
+        );
+      }
+      if (picked.length === 0) return new Set<string>();
+      // Куда можно переставить всю выбранную группу.
+      const sets = picked.map((id) => relocateTargets(game, id));
+      return new Set(
+        [...sets[0]].filter(
+          (k) => sets.every((s) => s.has(k)) && TERRAIN[tileOf(game, k).terrain].capacity - groundAt(game, k).length >= picked.length,
+        ),
+      );
+    }
+    if (!playing) return new Set<string>();
+    if (card) {
+      if (cardBlock(card)) return new Set<string>();
+      const def = CARDS[card.cardId];
+      if (def.type === 'unit') return deployTargets(game, side, def.unitId!);
+      if (TARGETED_TACTICS.includes(card.cardId)) return tacticTargets(game, card.cardId);
+      return new Set<string>();
+    }
+    if (scoots.size > 0) return scoots;
+    if (picked.length > 0) return moveTargets(game, picked);
+    return new Set<string>();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [game, picked, card, busy, planesPicked, fortTool, scoots, playing]);
+
+  const attacks = useMemo(() => {
+    if (!playing || card || picked.length === 0) return new Set<string>();
+    if (attackTarget) return new Set([attackTarget]);
+    if (busy) return new Set<string>();
+    return attackTargets(game, picked);
+  }, [game, picked, card, attackTarget, busy, playing]);
+
+  function act(action: Action): GameState | null {
+    try {
+      const next = applyAction(game, action);
+      setGame(next);
+      setError(null);
+      return next;
+    } catch (e) {
+      setError((e as Error).message);
+      return null;
+    }
+  }
+
+  function resetSelection() {
+    setPicked([]);
+    setCardUid(null);
+    setAttackTarget(null);
+    setAttackIds([]);
+    setFireTarget(null);
+    setSortieTarget(null);
+  }
+
+  function pickTile(key: string) {
+    resetSelection();
+    setTileKey(key);
+    if (game.phase !== 'setup' && isSuppressed(game, key)) return;
+    // Свои готовые роты на клетке выбираются сразу все — лишние можно снять кликом в панели.
+    setPicked(
+      pv.units
+        .filter((u) => u.at === key && u.side === side && !u.acted && u.role && !isAircraft(game, { side: u.side, role: u.role }))
+        .map((u) => u.id),
+    );
+  }
+
+  function onSelect(tile: Tile) {
+    const key = coordToKey(tile.coord);
+    if (busy) return;
+
+    if (game.phase === 'setup') {
+      if (fortTool) {
+        if (!targets.has(key)) {
+          setError('Укрепления — только на свои клетки и в пределах 12 очков');
+          return;
+        }
+        const has = tile.forts.includes(fortTool);
+        act(has ? { type: 'unfortify', at: key, fort: fortTool } : { type: 'fortify', at: key, fort: fortTool });
+        setTileKey(key);
+        return;
+      }
+      if (targets.has(key)) {
+        let next: GameState = game;
+        try {
+          for (const id of picked) next = applyAction(next, { type: 'relocate', unitId: id, to: key });
+          setGame(next);
+          setError(null);
+        } catch (e) {
+          setError((e as Error).message);
+        }
+        resetSelection();
+        setTileKey(key);
+        return;
+      }
+      pickTile(key);
+      return;
+    }
+
+    if (sorties.has(key)) {
+      setSortieTarget(key);
+      return;
+    }
+    if (attacks.has(key)) {
+      setAttackTarget(key);
+      setAttackIds(
+        picked.filter((id) => {
+          const u = game.units.find((x) => x.id === id);
+          return u && canAttack(game, u) && neighbors(keyToCoord(key)).some((n) => coordToKey(n) === u.at);
+        }),
+      );
+      return;
+    }
+    if (fires.has(key)) {
+      setFireTarget(key);
+      return;
+    }
+    if (targets.has(key)) {
+      let ok: GameState | null;
+      if (card) {
+        ok = CARDS[card.cardId].type === 'unit' ? act({ type: 'deploy', uid: card.uid, at: key }) : act({ type: 'play', uid: card.uid, target: key });
+      } else if (scoots.has(key)) {
+        ok = act({ type: 'scoot', unitId: picked[0], to: key });
+      } else {
+        ok = act({ type: 'move', unitIds: picked, to: key });
+      }
+      if (ok) {
+        resetSelection();
+        setTileKey(key);
+      }
+      return;
+    }
+    pickTile(key);
+  }
+
+  function onToggleUnit(unit: ViewUnit) {
+    setCardUid(null);
+    const plane = (id: string) => {
+      const u = game.units.find((x) => x.id === id);
+      return !!u && isAircraft(game, u);
+    };
+    setPicked((p) =>
+      p.includes(unit.id)
+        ? p.filter((id) => id !== unit.id)
+        : [...p.filter((id) => game.units.find((u) => u.id === id)?.at === unit.at && plane(id) === plane(unit.id)), unit.id],
+    );
+  }
+
+  function finish(action: Action, target: string | null) {
+    const next = act(action);
+    if (!next) return;
+    resetSelection();
+    setTileKey(target);
+    if (next.pending) setReactReady(false);
+  }
+
+  function onEndTurn() {
+    if (game.phase === 'setup') {
+      const was = game.active;
+      if (!act({ type: 'ready' })) return;
+      resetSelection();
+      setFortTool(null);
+      setTileKey(null);
+      if (was === 'defender') {
+        setHandover({ title: 'Подготовка: Атакующий', text: 'Оборона закончила расстановку. Передайте экран Атакующему.' });
+      }
+      return;
+    }
+    if (game.phase === 'prep') {
+      if (act({ type: 'ready' })) resetSelection();
+      return;
+    }
+    const next = act({ type: 'endTurn' });
+    if (next) {
+      resetSelection();
+      setTileKey(null);
+      if (!next.winner) setHandover({ title: `Ход: ${SIDE_NAMES[next.active]}`, text: 'Передайте экран сопернику. Карта откроется в его тумане войны.' });
+    }
+  }
+
+  function onReact(uid: string | null) {
+    const next = act({ type: 'react', uid });
+    if (!next) return;
+    setReactReady(false);
+    if (!next.winner) {
+      setHandover({ title: `Ход: ${SIDE_NAMES[next.active]}`, text: 'Оборона ответила. Передайте экран обратно Атакующему: итог боя — в журнале.' });
+    }
+  }
+
+  let overlay: React.ReactNode = null;
+  if (game.winner) {
+    if (!winnerSeen) overlay = <VictoryDialog game={game} onMenu={onMenu} onClose={() => setWinnerSeen(true)} />;
+  } else if (game.pending) {
+    overlay = reactReady ? (
+      <ReactionDialog game={game} view={pv} onReact={onReact} />
+    ) : (
+      <Handover
+        title={`Оборона: атака на ${game.pending.action.target}`}
+        text="Передайте экран Обороне: у неё есть реакция на этот бой."
+        button="Я — Оборона"
+        onDone={() => setReactReady(true)}
+      />
+    );
+  } else if (handover) {
+    overlay = <Handover title={handover.title} text={handover.text} onDone={() => setHandover(null)} />;
+  }
+
+  return (
+    <>
+      <main className="board">
+        <MapBoard
+          map={pv.map}
+          selected={sortieTarget ?? fireTarget ?? attackTarget ?? tileKey}
+          onSelect={onSelect}
+          targets={targets}
+          attackTargets={attacks}
+          fireTargets={fireTarget ? new Set([fireTarget]) : fires}
+          airTargets={sorties}
+          hatched={showSupply ? unsupplied : undefined}
+          fogged={fogged}
+          renderContent={(key) => {
+            const here = pv.units.filter((u) => u.at === key);
+            const isPlaneV = (u: ViewUnit) => !!u.role && isAircraft(game, { side: u.side, role: u.role });
+            const units = here.filter((u) => !isPlaneV(u));
+            const planes = here.filter(isPlaneV);
+            const t = pv.map.tiles[keyToCoord(key).row * 8 + keyToCoord(key).col];
+            const suppressed = isSuppressed(pv, key);
+            const smoke = !!pv.smoke[key] && (pv.smoke[key].side === pv.viewer || pv.visible.has(key));
+            return (
+              <>
+                {(t.forts.length > 0 || suppressed || t.damaged || smoke) && (
+                  <span className="tile__badges">
+                    {suppressed && (
+                      <span className="badge badge--suppressed" title="Подавлена">
+                        !
+                      </span>
+                    )}
+                    {t.damaged && (
+                      <span className="badge badge--damaged" title="Разрушен">
+                        ✕
+                      </span>
+                    )}
+                    {smoke && (
+                      <span className="badge badge--smoke" title="Дымовая завеса">
+                        Дым
+                      </span>
+                    )}
+                    {t.forts.map((f) => (
+                      <span key={f} className={`badge badge--${f}`}>
+                        {FORT_BADGES[f]}
+                      </span>
+                    ))}
+                  </span>
+                )}
+                {planes.length > 0 && (
+                  <span className="tile__air">
+                    {planes.map((u) => (
+                      <UnitToken key={u.id} sides={pv.sides} unit={u} picked={picked.includes(u.id)} air />
+                    ))}
+                  </span>
+                )}
+                {units.length > 0 && (
+                  <span className="tile__units">
+                    {units.map((u) => (
+                      <UnitToken key={u.id} sides={pv.sides} unit={u} picked={picked.includes(u.id) || attackIds.includes(u.id)} />
+                    ))}
+                  </span>
+                )}
+              </>
+            );
+          }}
+        />
+        <GamePanel
+          game={game}
+          view={pv}
+          tileKey={tileKey}
+          unsupplied={unsupplied}
+          picked={picked}
+          moveCount={card ? 0 : targets.size}
+          attackCount={attacks.size}
+          cardUid={card?.uid ?? null}
+          cardTargets={targets.size}
+          cardBlock={card ? cardBlock(card) : null}
+          onPlayCard={() => card && finish({ type: 'play', uid: card.uid }, tileKey)}
+          onDiscardCard={() => card && finish({ type: 'discard', uid: card.uid }, tileKey)}
+          fortTool={fortTool}
+          onFortTool={(f) => {
+            resetSelection();
+            setFortTool(f);
+          }}
+          onAutoSetup={() => {
+            resetSelection();
+            act({ type: 'autoSetup' });
+          }}
+          attackTarget={attackTarget}
+          attackIds={attackIds}
+          fireTarget={fireTarget}
+          fireIds={batteries}
+          sortieTarget={sortieTarget}
+          onSortie={() => sortieTarget && finish({ type: 'sortie', target: sortieTarget, unitIds: planesPicked }, sortieTarget)}
+          onRebase={(to) => finish({ type: 'rebase', unitIds: planesPicked, to }, to)}
+          canFireAtAttack={!!attackTarget && batteries.length > 0 && fireTargets(game, batteries, pv.visible).has(attackTarget)}
+          showSupply={showSupply}
+          error={error}
+          onToggleUnit={onToggleUnit}
+          onToggleAttacker={(u) => setAttackIds((ids) => (ids.includes(u.id) ? ids.filter((id) => id !== u.id) : [...ids, u.id]))}
+          onAttack={() => attackTarget && finish({ type: 'attack', target: attackTarget, unitIds: attackIds }, attackTarget)}
+          onCancelAttack={() => {
+            setAttackTarget(null);
+            setAttackIds([]);
+            setFireTarget(null);
+            setSortieTarget(null);
+          }}
+          onFire={() => fireTarget && finish({ type: 'fire', target: fireTarget, unitIds: batteries }, fireTarget)}
+          onSwitchToFire={() => {
+            setFireTarget(attackTarget);
+            setAttackTarget(null);
+            setAttackIds([]);
+          }}
+          onToggleSupply={() => setShowSupply((v) => !v)}
+          onEndTurn={onEndTurn}
+        />
+        <Hand
+          view={pv}
+          selected={card?.uid ?? null}
+          blockOf={cardBlock}
+          onSelect={(uid) => {
+            resetSelection();
+            setFortTool(null);
+            setCardUid(uid);
+          }}
+        />
+      </main>
+      {game.winner && winnerSeen && (
+        <p className="final-banner">
+          Победа: {SIDE_NAMES[game.winner.side]} — {game.winner.reason}.{' '}
+          <button className="btn btn--link" onClick={onMenu}>
+            Новая партия
+          </button>
+        </p>
+      )}
+      {overlay}
+    </>
   );
 }

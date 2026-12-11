@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { calmGame } from './testing';
 import {
   airfieldAt,
   airfieldWorks,
   applyAction,
   deployTargets,
-  newGame,
   sortieTargets,
   tileOf,
   type GameState,
@@ -14,7 +14,7 @@ import type { Side } from './types';
 
 /** Пустая карта: без юнитов и укреплений. */
 function empty(): GameState {
-  const s = newGame();
+  const s = calmGame();
   s.units = [];
   for (const t of s.map.tiles) t.forts = [];
   s.sides.attacker.orders = 6;

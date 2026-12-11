@@ -5,11 +5,16 @@ import {
   enemyOf,
   isNight,
   isRevealed,
+  isSmoked,
   tileOf,
   unitDef,
+  type CardInst,
   type GameState,
   type LogEntry,
+  type Phase,
   type Unit,
+  type WeatherId,
+  type Winner,
 } from './core';
 import { coordToKey, distance, keyToCoord, neighbors, type GameMap } from './map';
 import type { Side, Tile } from './types';
@@ -18,7 +23,8 @@ import type { Side, Tile } from './types';
 
 /** Дальность обзора юнита. */
 export function sightOf(state: GameState, unit: Unit): number {
-  let r = isNight(state) ? RULES.observation.night : RULES.observation.base;
+  const dim = isNight(state) || state.weather === 'fog';
+  let r = dim ? (isNight(state) ? RULES.observation.night : RULES.observation.fog) : RULES.observation.base;
   if (tileOf(state, unit.at).terrain === 'height') r += RULES.observation.heightBonus;
   if (unitDef(state, unit).traits?.includes('recon')) r += RULES.observation.reconBonus;
   return r;
@@ -58,6 +64,8 @@ export type Visibility = 'full' | 'back' | 'none';
 export function visibilityOf(state: GameState, unit: Unit, by: Side, visible = visibleTiles(state, by)): Visibility {
   if (unit.side === by) return 'full';
   if (!visible.has(unit.at)) return 'none';
+  // Дымовая завеса прячет юнитов на клетке до хода её владельца.
+  if (isSmoked(state, unit.at) && state.effects.smoke[unit.at].side === unit.side) return 'back';
   if (!TERRAIN[tileOf(state, unit.at).terrain].closed) return 'full';
   if (isRevealed(state, unit) || tileExposed(state, unit.at, by)) return 'full';
   return 'back';
@@ -85,6 +93,20 @@ export interface ViewUnit {
 export interface PlayerView {
   viewer: Side;
   active: Side;
+  phase: Phase;
+  winner: Winner | null;
+  days: number | null;
+  weather: WeatherId;
+  morale: Record<Side, number>;
+  /** Своя рука; у противника видно только число карт. */
+  hand: CardInst[];
+  cardCounts: Record<Side, { hand: number; deck: number; reserve: number; discard: number }>;
+  /** Своя «Ночная атака» в этот ход. */
+  nightAttack: boolean;
+  flankOrders: number;
+  smoke: GameState['effects']['smoke'];
+  /** Атака ждёт реакции (цель и атакующие видны обеим сторонам). */
+  pending: GameState['pending'];
   round: number;
   turn: number;
   sides: GameState['sides'];
@@ -126,9 +148,24 @@ export function getPlayerView(state: GameState, viewer: Side): PlayerView {
       forts: t.owner === viewer ? [...t.forts] : t.forts.filter((f) => f !== 'mines'),
     })),
   };
+  const counts = (side: Side) => {
+    const c = state.cards[side];
+    return { hand: c.hand.length, deck: c.deck.length, reserve: c.reserve.length, discard: c.discard.length };
+  };
   return {
     viewer,
     active: state.active,
+    phase: state.phase,
+    winner: state.winner,
+    days: state.days,
+    weather: state.weather,
+    morale: { ...state.morale },
+    hand: structuredClone(state.cards[viewer].hand),
+    cardCounts: { attacker: counts('attacker'), defender: counts('defender') },
+    nightAttack: state.effects.nightAttack[viewer] === state.turn,
+    flankOrders: viewer === state.active ? state.effects.flankOrders : 0,
+    smoke: Object.fromEntries(Object.entries(state.effects.smoke).filter(([, v]) => v.until >= state.turn)),
+    pending: structuredClone(state.pending),
     round: state.round,
     turn: state.turn,
     sides: structuredClone(state.sides),
@@ -188,13 +225,14 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
   for (const u of attackers) {
     const def = unitDef(view, { side, role: u.role! });
     let v = def.attack ?? 0;
-    if (def.kind === 'vehicle') v += terrain.vehicleAttackMod;
+    if (def.kind === 'vehicle') v += view.weather === 'rain' && targetTile.terrain === 'field' ? Math.min(0, terrain.vehicleAttackMod) : terrain.vehicleAttackMod;
     if (def.traits?.includes('assault') && ['city', 'ruins', 'village'].includes(targetTile.terrain)) v += 2;
     if (u.battered) v -= 1;
     if (!ownSupply.has(u.at)) v -= 1;
-    if (isNight(view)) v -= 1;
+    if (isNight(view) && !view.nightAttack) v -= 1;
     attack += Math.max(0, v);
   }
+  if (view.nightAttack && attackers.length > 0) attack += 1;
 
   const defenders = view.units.filter(
     (u) => u.at === target && u.side === enemy && !(u.role && unitDef(view, { side: enemy, role: u.role }).kind === 'aircraft'),

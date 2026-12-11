@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { applyAction, computeCombat, fireTargets, isRevealed, isSuppressed, newGame, supportUnits, tileOf, type GameState } from './game';
+import { calmGame } from './testing';
+import { applyAction, computeCombat, fireTargets, isRevealed, isSuppressed, supportUnits, tileOf, type GameState } from './game';
 import type { Side } from './types';
 
 function empty(): GameState {
-  const s = newGame();
+  const s = calmGame();
   s.units = [];
   for (const t of s.map.tiles) t.forts = [];
   s.sides.attacker.orders = 6;

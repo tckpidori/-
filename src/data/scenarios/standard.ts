@@ -14,9 +14,11 @@ export interface ScenarioDef {
   startForces: Record<Side, { ground: Record<string, number>; air: Record<string, Record<string, number>> }>;
   /** Стартовая расстановка наземных сил: клетка → роли. Должна совпадать со startForces. */
   startLayout: Record<Side, Record<string, string[]>>;
-  /** Укрепления Обороны на старте (12 очков, 5.2). Ручная расстановка — этап 6. */
+  /** Укрепления Обороны по умолчанию (12 очков, 5.2) — для авто-расстановки. */
   fortifications: Record<string, FortId[]>;
   echelons: { day: number; side: Side; units: Record<string, number> }[];
+  /** Цель Атакующего (10.2): держать cityNeed клеток города и хотя бы одну высоту. */
+  objectives: { city: string[]; cityNeed: number; heights: string[] };
 }
 
 export const STANDARD: ScenarioDef = {
@@ -101,4 +103,7 @@ export const STANDARD: ScenarioDef = {
     { day: 9, side: 'attacker', units: { bomber: 2, assault: 2, heavytank: 1 } },
     { day: 11, side: 'defender', units: { rifle: 3, divgun: 1, heavytank: 1, fighter: 1 } },
   ],
+  objectives: { city: ['D5', 'E5', 'D6', 'E6'], cityNeed: 3, heights: ['B6', 'G5'] },
 };
+
+export const SCENARIOS: Record<string, ScenarioDef> = { standard: STANDARD };

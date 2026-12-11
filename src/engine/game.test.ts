@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { calmGame } from './testing';
 import { STANDARD } from '../data/scenarios/standard';
-import { applyAction, deployTargets, isAircraft, incomeFor, moveTargets, newGame, ordersFor, unitsAt, type GameState } from './game';
+import { applyAction, deployTargets, isAircraft, incomeFor, moveTargets, ordersFor, unitsAt, type GameState } from './game';
 import { keyToCoord, tileAt } from './map';
 import { suppliedTiles } from './supply';
 import type { Side } from './types';
@@ -11,14 +12,14 @@ function place(state: GameState, side: Side, role: string, at: string) {
 }
 
 function empty(): GameState {
-  const s = newGame();
+  const s = calmGame();
   s.units = [];
   return s;
 }
 
 describe('стартовая расстановка', () => {
   it('совпадает со стартовыми силами сценария', () => {
-    const s = newGame();
+    const s = calmGame();
     for (const side of ['attacker', 'defender'] as Side[]) {
       const counts: Record<string, number> = {};
       const air: Record<string, Record<string, number>> = {};
@@ -34,13 +35,13 @@ describe('стартовая расстановка', () => {
   });
 
   it('стоит на своих клетках и не превышает вместимость', () => {
-    const s = newGame();
+    const s = calmGame();
     for (const u of s.units) expect(tileAt(s.map, keyToCoord(u.at)).owner).toBe(u.side);
     expect(moveTargets(s, []).size).toBe(0);
   });
 
   it('первый ход: доход и приказы Атакующего', () => {
-    const s = newGame();
+    const s = calmGame();
     expect(incomeFor(s, 'attacker')).toBe(11);
     expect(incomeFor(s, 'defender')).toBe(9);
     expect(ordersFor(s, 'attacker')).toBe(6);
@@ -69,6 +70,7 @@ describe('движение', () => {
 
     const panzer = place(s, 'defender', 'mediumtank', 'D7');
     s.active = 'defender';
+    s.sides.defender.orders = 6;
     expect(moveTargets(s, [panzer]).has('D6')).toBe(false); // город без пехоты
     const rifle = place(s, 'defender', 'rifle', 'D7');
     expect(moveTargets(s, [panzer, rifle]).has('D6')).toBe(true);
@@ -113,7 +115,7 @@ describe('движение', () => {
 
 describe('снабжение', () => {
   it('на старте всё своё снабжено', () => {
-    const s = newGame();
+    const s = calmGame();
     for (const side of ['attacker', 'defender'] as Side[]) {
       const own = s.map.tiles.filter((t) => t.owner === side).length;
       expect(suppliedTiles(s.map, side).size).toBe(own);
@@ -141,21 +143,25 @@ describe('выкладка', () => {
     expect(t.has('E3')).toBe(false); // рядом противник
     expect(t.has('A2')).toBe(false); // рядом A3 противника
     expect(deployTargets(s, 'attacker', 'mediumtank').has('B1')).toBe(true);
-    const next = applyAction(s, { type: 'deploy', role: 'mediumtank', at: 'B1' });
+    s.cards.attacker.hand.push({ uid: 'tank', cardId: 'mediumtank' });
+    const next = applyAction(s, { type: 'deploy', uid: 'tank', at: 'B1' });
     expect(next.sides.attacker.supply).toBe(s.sides.attacker.supply - 4);
     expect(unitsAt(next, 'B1')[0].acted).toBe(true);
+    expect(next.cards.attacker.hand.some((c) => c.uid === 'tank')).toBe(false);
+    expect(next.cards.attacker.discard).toContain('mediumtank');
   });
 
   it('не хватает снабжения — ошибка', () => {
     const s = empty();
     s.sides.attacker.supply = 3;
-    expect(() => applyAction(s, { type: 'deploy', role: 'mediumtank', at: 'B1' })).toThrow(/снабжения/);
+    s.cards.attacker.hand.push({ uid: 'tank', cardId: 'mediumtank' });
+    expect(() => applyAction(s, { type: 'deploy', uid: 'tank', at: 'B1' })).toThrow(/снабжения/);
   });
 });
 
 describe('ходы', () => {
   it('после Обороны начинается новый раунд, юниты снова готовы', () => {
-    let s = newGame();
+    let s = calmGame();
     const id = s.units.find((u) => u.at === 'D3')!.id;
     s = applyAction(s, { type: 'move', unitIds: [id], to: 'D2' });
     s = applyAction(s, { type: 'endTurn' });

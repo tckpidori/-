@@ -1,7 +1,7 @@
 import { RULES } from '../data/rules';
 import { nationalUnit, type NationId } from '../data/nations';
 import { keyToCoord, tileAt, type GameMap } from './map';
-import type { Side, Tile, UnitDef } from './types';
+import type { FortId, Side, Tile, UnitDef } from './types';
 
 /* Состояние партии и простые запросы к нему. Правила — в game.ts, туман — в vision.ts. */
 
@@ -37,8 +37,67 @@ export interface LogEntry {
   only?: Side;
 }
 
+export type WeatherId = 'clear' | 'cloudy' | 'rain' | 'fog';
+
+/** Карта в руке или колоде. Карты эшелона бесплатны и после розыгрыша не идут в сброс. */
+export interface CardInst {
+  uid: string;
+  cardId: string;
+  free?: boolean;
+}
+
+export interface SideCards {
+  hand: CardInst[];
+  /** Колоды — id карт, верх колоды в конце массива. */
+  deck: string[];
+  reserve: string[];
+  discard: string[];
+}
+
+/** Действующие эффекты тактик (номер хода, до которого включительно). */
+export interface Effects {
+  nightAttack: Record<Side, number>;
+  /** Дополнительные приказы «Обходного манёвра» на этот ход (только столбцы A, B, G, H). */
+  flankOrders: number;
+  /** «Смена огневой позиции»: ход, в который можно сдвинуть одну батарею после выстрела. */
+  scoot: { turn: number; side: Side } | null;
+  /** Дымовая завеса: клетка → сторона и ход, до которого включительно. */
+  smoke: Record<string, { side: Side; until: number }>;
+}
+
+/** Атака ждёт ответа Обороны: сыграть реакцию или нет. */
+export interface PendingAttack {
+  action: AttackAction;
+}
+
+/**
+  Фазы партии: setup — расстановка (сначала Оборона, затем Атакующий),
+  prep — артподготовка Атакующего, play — бой, over — партия окончена.
+*/
+export type Phase = 'setup' | 'prep' | 'play' | 'over';
+
+export interface Winner {
+  side: Side;
+  reason: string;
+}
+
 export interface GameState {
   scenario: string;
+  seed: number;
+  /** Текущее состояние генератора случайных чисел. */
+  rng: number;
+  phase: Phase;
+  winner: Winner | null;
+  /** Длительность в сутках; null — без лимита. */
+  days: number | null;
+  weather: WeatherId;
+  morale: Record<Side, number>;
+  /** Захваты Атакующего за текущие сутки (для «наступление выдыхается»). */
+  capturesToday: number;
+  cards: Record<Side, SideCards>;
+  nextCard: number;
+  effects: Effects;
+  pending: PendingAttack | null;
   map: GameMap;
   units: Unit[];
   nextUnit: number;
@@ -97,8 +156,21 @@ export type Action =
   | FireAction
   | SortieAction
   | { type: 'rebase'; unitIds: string[]; to: string }
-  | { type: 'deploy'; role: string; at: string }
+  | { type: 'deploy'; uid: string; at: string }
   | AttackAction
+  /** Тактика из руки; target — клетка для дыма и «Окопаться». */
+  | { type: 'play'; uid: string; target?: string }
+  /** Ответ Обороны на атаку: реакция из руки или null. */
+  | { type: 'react'; uid: string | null }
+  /** «Смена огневой позиции»: батарея после выстрела сдвигается на 1. */
+  | { type: 'scoot'; unitId: string; to: string }
+  | { type: 'discard'; uid: string }
+  /* Подготовка к бою. */
+  | { type: 'relocate'; unitId: string; to: string }
+  | { type: 'fortify'; at: string; fort: FortId }
+  | { type: 'unfortify'; at: string; fort: FortId }
+  | { type: 'autoSetup' }
+  | { type: 'ready' }
   | { type: 'endTurn' };
 
 export const SIDE_NAMES: Record<Side, string> = { attacker: 'Атакующий', defender: 'Оборона' };
@@ -126,6 +198,22 @@ export function timeOf(state: Pick<GameState, 'round'>): { day: number; part: nu
 
 export function isNight(state: Pick<GameState, 'round'>): boolean {
   return timeOf(state).part === 2;
+}
+
+/** Авиация не летает: ночь, дождь, туман. */
+export function noFlying(state: Pick<GameState, 'round' | 'weather'>): boolean {
+  return isNight(state) || state.weather === 'rain' || state.weather === 'fog';
+}
+
+/** Клетка под дымовой завесой стороны. */
+export function isSmoked(state: Pick<GameState, 'effects' | 'turn'>, key: string): boolean {
+  const s = state.effects.smoke[key];
+  return !!s && s.until >= state.turn;
+}
+
+/** Столбцы «Обходного манёвра». */
+export function isFlankTile(key: string): boolean {
+  return 'ABGH'.includes(key[0]);
 }
 
 /** Номер следующего хода стороны (включительно — до его конца). */
