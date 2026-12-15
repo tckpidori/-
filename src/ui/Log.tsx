@@ -18,9 +18,9 @@ function roundTitle(round: number | undefined): string {
 }
 
 /** Журнал: свёрнутый — последние записи, развёрнутый — вся партия по раундам, новое сверху. */
-export function LogBlock({ log }: { log: LogEntry[] }) {
+export function LogBlock({ log, brief }: { log: LogEntry[]; /** Последние записи уже показаны в панели — в строке только счётчик. */ brief?: boolean }) {
   const [open, setOpen] = useState(false);
-  const recent = log.slice(-6).reverse();
+  const last = log[log.length - 1];
 
   const groups: { round: number | undefined; entries: { e: LogEntry; i: number }[] }[] = [];
   log.forEach((e, i) => {
@@ -31,14 +31,19 @@ export function LogBlock({ log }: { log: LogEntry[] }) {
 
   return (
     <section className={`log${open ? ' is-open' : ''}`}>
-      <button className="log__head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <span>Журнал</span>
-        <small>{entries(log.length)}</small>
-        <span className="log__chevron" aria-hidden="true">
-          {open ? '▴' : '▾'}
-        </span>
+      <button
+        className="log__head"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        title={open ? 'Свернуть журнал' : `Весь журнал: ${entries(log.length)}`}
+      >
+        <span className="log__label">Журнал</span>
+        <span className="log__last">{open || brief ? `Весь журнал: ${entries(log.length)}` : (last?.text ?? 'Пока пусто')}</span>
+        <svg className="log__chevron" viewBox="0 0 24 24" aria-hidden="true">
+          <path d={open ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
       </button>
-      {open ? (
+      {open && (
         <div className="log__all">
           {[...groups].reverse().map((g) => (
             <div key={g.entries[0].i} className="log__group">
@@ -51,12 +56,6 @@ export function LogBlock({ log }: { log: LogEntry[] }) {
             </div>
           ))}
         </div>
-      ) : (
-        <ol className="log__recent">
-          {recent.map((e, i) => (
-            <li key={log.length - i}>{e.text}</li>
-          ))}
-        </ol>
       )}
     </section>
   );

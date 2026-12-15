@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { botAction } from '../bot/bot';
 import { CARDS } from '../data/cards';
 import { RULES } from '../data/rules';
-import { STANDARD } from '../data/scenarios/standard';
 import { TERRAIN } from '../data/terrain';
 import {
   applyAction,
@@ -36,6 +35,7 @@ import type { FortId, Tile } from '../engine/types';
 import { getPlayerView, type ViewUnit } from '../engine/vision';
 import { MapBoard } from './MapBoard';
 import { GamePanel } from './GamePanel';
+import { BattleMenu, Hud, SPEEDS, type SpeedId } from './Hud';
 import { UnitToken } from './UnitToken';
 import { CardGallery } from './CardGallery';
 import { Hand } from './Hand';
@@ -44,13 +44,16 @@ import { Handover, ReactionDialog, VictoryDialog } from './Dialogs';
 import { Rules } from './Rules';
 import { clearAutosave, downloadSave, readAutosave, readHintsOn, writeAutosave, writeHintsOn, type LoadedGame } from './saves';
 import './app.css';
-import './game.css';
-import './stage6.css';
-import './stage8.css';
+import './battle.css';
 
 type View = 'map' | 'cards' | 'rules';
 
-const FORT_BADGES = { trench: 'Ок', bunker: 'ДОТ', mines: 'Мн', obstacle: 'Заг' } as const;
+const FORT_BADGES = {
+  trench: 'Ок',
+  bunker: 'ДОТ',
+  mines: 'Мн',
+  obstacle: 'Заг',
+} as const;
 
 export function App() {
   const [view, setView] = useState<View>('map');
@@ -82,33 +85,26 @@ export function App() {
     setHints(!hints);
   }
 
+  const inBattle = !!game && view === 'map';
+
   return (
-    <div className="app">
-      <header className="topbar">
-        <h1 className="topbar__title">Линия фронта</h1>
-        <nav className="tabs" aria-label="Разделы">
-          <button className={view === 'map' ? 'is-active' : ''} onClick={() => setView('map')} aria-current={view === 'map'}>
-            Бой
-          </button>
-          <button className={view === 'cards' ? 'is-active' : ''} onClick={() => setView('cards')} aria-current={view === 'cards'}>
-            Карточки
-          </button>
-          <button className={view === 'rules' ? 'is-active' : ''} onClick={() => setView('rules')} aria-current={view === 'rules'}>
-            Правила
-          </button>
-        </nav>
-        <p className="topbar__scenario">
-          Сценарий «{STANDARD.name}»
-          {game && (
-            <>
-              {' '}· {game.days === null ? 'без лимита' : `${game.days} суток`} · сид {game.seed}{' '}
-              <button className="btn btn--link" onClick={() => setGame(null)}>
-                В меню
-              </button>
-            </>
-          )}
-        </p>
-      </header>
+    <div className={`app${inBattle ? ' app--battle' : ''}`}>
+      {!inBattle && (
+        <header className="topbar">
+          <h1 className="topbar__title">Линия фронта</h1>
+          <nav className="tabs" aria-label="Разделы">
+            <button className={view === 'map' ? 'is-active' : ''} onClick={() => setView('map')} aria-current={view === 'map'}>
+              {game ? 'К бою' : 'Новая партия'}
+            </button>
+            <button className={view === 'cards' ? 'is-active' : ''} onClick={() => setView('cards')} aria-current={view === 'cards'}>
+              Карточки
+            </button>
+            <button className={view === 'rules' ? 'is-active' : ''} onClick={() => setView('rules')} aria-current={view === 'rules'}>
+              Правила
+            </button>
+          </nav>
+        </header>
+      )}
 
       {view === 'cards' && (
         <main>
@@ -119,7 +115,7 @@ export function App() {
       {/* Бой не размонтируется при просмотре карточек и правил — партия и выделение сохраняются. */}
       {game ? (
         <div className="battle" hidden={view !== 'map'}>
-          <Battle key={gameNo} initial={game} bots={bots} resumed={resumed} hints={hints} onHints={toggleHints} onMenu={() => setGame(null)} />
+          <Battle key={gameNo} initial={game} bots={bots} resumed={resumed} hints={hints} onHints={toggleHints} onView={setView} onMenu={() => setGame(null)} />
         </div>
       ) : (
         view === 'map' && <StartMenu onStart={start} saved={saved} onResume={resume} />
@@ -128,18 +124,13 @@ export function App() {
   );
 }
 
-const SPEEDS = [
-  { id: 'slow', label: 'Медленно', delay: 900 },
-  { id: 'normal', label: 'Обычно', delay: 350 },
-  { id: 'fast', label: 'Быстро', delay: 60 },
-] as const;
-
 function Battle({
   initial,
   bots,
   resumed,
   hints,
   onHints,
+  onView,
   onMenu,
 }: {
   initial: GameState;
@@ -148,12 +139,14 @@ function Battle({
   resumed: boolean;
   hints: boolean;
   onHints: () => void;
+  onView: (view: View) => void;
   onMenu: () => void;
 }) {
   const [game, setGame] = useState<GameState>(initial);
   const hotseat = !bots.attacker && !bots.defender;
   const watching = bots.attacker && bots.defender;
-  const [speed, setSpeed] = useState<(typeof SPEEDS)[number]['id']>('normal');
+  const [speed, setSpeed] = useState<SpeedId>('normal');
+  const [menuOpen, setMenuOpen] = useState(false);
   const [paused, setPaused] = useState(false);
   const [tileKey, setTileKey] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
@@ -164,11 +157,21 @@ function Battle({
   const [fireTarget, setFireTarget] = useState<string | null>(null);
   const [sortieTarget, setSortieTarget] = useState<string | null>(null);
   const [showSupply, setShowSupply] = useState(false);
-  const [handover, setHandover] = useState<{ title: string; text: string } | null>(() => {
+  const [handover, setHandover] = useState<{
+    title: string;
+    text: string;
+  } | null>(() => {
     if (!hotseat || initial.winner || initial.pending) return null;
-    if (resumed) return { title: `Партия продолжается: ${SIDE_NAMES[initial.active]}`, text: 'Экран — той стороне, чей ход. Сопернику не смотреть.' };
+    if (resumed)
+      return {
+        title: `Партия продолжается: ${SIDE_NAMES[initial.active]}`,
+        text: 'Экран — той стороне, чей ход. Сопернику не смотреть.',
+      };
     return initial.phase === 'setup'
-      ? { title: 'Подготовка: Оборона', text: 'Оборона расставляет силы и укрепления. Атакующий не смотрит на экран.' }
+      ? {
+          title: 'Подготовка: Оборона',
+          text: 'Оборона расставляет силы и укрепления. Атакующий не смотрит на экран.',
+        }
       : null;
   });
   const [reactReady, setReactReady] = useState(false);
@@ -217,10 +220,7 @@ function Battle({
     return out;
   }, [game]);
 
-  const fogged = useMemo(
-    () => new Set(game.map.tiles.map((t) => coordToKey(t.coord)).filter((k) => !pv.visible.has(k))),
-    [game, pv],
-  );
+  const fogged = useMemo(() => new Set(game.map.tiles.map((t) => coordToKey(t.coord)).filter((k) => !pv.visible.has(k))), [game, pv]);
 
   const card = cardUid ? (game.cards[side].hand.find((c) => c.uid === cardUid) ?? null) : null;
 
@@ -275,18 +275,14 @@ function Battle({
     if (game.phase === 'setup') {
       if (fortTool) {
         return new Set(
-          game.map.tiles
-            .map((t) => coordToKey(t.coord))
-            .filter((k) => tileOf(game, k).forts.includes(fortTool) || fortBlock(game, k, fortTool) === null),
+          game.map.tiles.map((t) => coordToKey(t.coord)).filter((k) => tileOf(game, k).forts.includes(fortTool) || fortBlock(game, k, fortTool) === null),
         );
       }
       if (picked.length === 0) return new Set<string>();
       // Куда можно переставить всю выбранную группу.
       const sets = picked.map((id) => relocateTargets(game, id));
       return new Set(
-        [...sets[0]].filter(
-          (k) => sets.every((s) => s.has(k)) && TERRAIN[tileOf(game, k).terrain].capacity - groundAt(game, k).length >= picked.length,
-        ),
+        [...sets[0]].filter((k) => sets.every((s) => s.has(k)) && TERRAIN[tileOf(game, k).terrain].capacity - groundAt(game, k).length >= picked.length),
       );
     }
     if (!playing) return new Set<string>();
@@ -337,9 +333,7 @@ function Battle({
     if (game.phase !== 'setup' && isSuppressed(game, key)) return;
     // Свои готовые роты на клетке выбираются сразу все — лишние можно снять кликом в панели.
     setPicked(
-      pv.units
-        .filter((u) => u.at === key && u.side === side && !u.acted && u.role && !isAircraft(game, { side: u.side, role: u.role }))
-        .map((u) => u.id),
+      pv.units.filter((u) => u.at === key && u.side === side && !u.acted && u.role && !isAircraft(game, { side: u.side, role: u.role })).map((u) => u.id),
     );
   }
 
@@ -444,7 +438,10 @@ function Battle({
       setFortTool(null);
       setTileKey(null);
       if (was === 'defender' && hotseat) {
-        setHandover({ title: 'Подготовка: Атакующий', text: 'Оборона закончила расстановку. Передайте экран Атакующему.' });
+        setHandover({
+          title: 'Подготовка: Атакующий',
+          text: 'Оборона закончила расстановку. Передайте экран Атакующему.',
+        });
       }
       return;
     }
@@ -456,7 +453,11 @@ function Battle({
     if (next) {
       resetSelection();
       setTileKey(null);
-      if (!next.winner && hotseat) setHandover({ title: `Ход: ${SIDE_NAMES[next.active]}`, text: 'Передайте экран сопернику. Карта откроется в его тумане войны.' });
+      if (!next.winner && hotseat)
+        setHandover({
+          title: `Ход: ${SIDE_NAMES[next.active]}`,
+          text: 'Передайте экран сопернику. Карта откроется в его тумане войны.',
+        });
     }
   }
 
@@ -465,207 +466,228 @@ function Battle({
     if (!next) return;
     setReactReady(false);
     if (!next.winner && hotseat) {
-      setHandover({ title: `Ход: ${SIDE_NAMES[next.active]}`, text: 'Оборона ответила. Передайте экран обратно Атакующему: итог боя — в журнале.' });
+      setHandover({
+        title: `Ход: ${SIDE_NAMES[next.active]}`,
+        text: 'Оборона ответила. Передайте экран обратно Атакующему: итог боя — в журнале.',
+      });
     }
   }
+
+  // Пока Оборона решает про реакцию, атакованная клетка подсвечена на карте.
+  const pendingTarget = game.pending ? new Set([game.pending.action.target]) : undefined;
 
   let overlay: React.ReactNode = null;
   if (game.winner) {
     if (!winnerSeen) overlay = <VictoryDialog game={game} onMenu={onMenu} onClose={() => setWinnerSeen(true)} />;
   } else if (game.pending && !bots.defender) {
-    overlay = reactReady || !hotseat ? (
-      <ReactionDialog game={game} view={pv} onReact={onReact} />
-    ) : (
-      <Handover
-        title={`Оборона: атака на ${game.pending.action.target}`}
-        text="Передайте экран Обороне: у неё есть реакция на этот бой."
-        button="Я — Оборона"
-        onDone={() => setReactReady(true)}
-      />
-    );
+    overlay =
+      reactReady || !hotseat ? (
+        <ReactionDialog game={game} view={pv} onReact={onReact} />
+      ) : (
+        <Handover
+          title={`Оборона: атака на ${game.pending.action.target}`}
+          text="Передайте экран Обороне: у неё есть реакция на этот бой."
+          button="Я — Оборона"
+          onDone={() => setReactReady(true)}
+        />
+      );
   } else if (handover) {
     overlay = <Handover title={handover.title} text={handover.text} onDone={() => setHandover(null)} />;
   }
 
+  const who = game.winner
+    ? 'Партия окончена'
+    : botTurn
+      ? watching
+        ? `Бот: ${SIDE_NAMES[actor]}`
+        : 'Ходит бот'
+      : hotseat
+        ? `Ход: ${SIDE_NAMES[actor]}`
+        : 'Ваш ход';
+
   return (
-    <>
-      <div className="botbar" role="status">
-        <span className={`botbar__who botbar__who--${actor}`}>
-          {game.winner
-            ? 'Партия окончена'
-            : botTurn
-              ? `Ходит бот: ${SIDE_NAMES[actor]}`
-              : hotseat
-                ? `Ход: ${SIDE_NAMES[actor]}`
-                : `Ваш ход: ${SIDE_NAMES[actor]}`}
-        </span>
-        {watching && <span className="botbar__note">Карта — глазами ходящей стороны</span>}
-        {!hotseat && (
-          <span className="botbar__speed" role="group" aria-label="Скорость бота">
-            {SPEEDS.map((x) => (
-              <button key={x.id} className={speed === x.id ? 'is-active' : ''} onClick={() => setSpeed(x.id)} aria-pressed={speed === x.id}>
-                {x.label}
-              </button>
-            ))}
-            <button onClick={() => setPaused((p) => !p)} aria-pressed={paused}>
-              {paused ? 'Продолжить' : 'Пауза'}
-            </button>
-          </span>
-        )}
-        <span className="botbar__tools">
-          <button onClick={onHints} aria-pressed={hints} title="Подсказки в правой панели: что делать сейчас и на что обратить внимание">
-            Подсказки {hints ? 'вкл' : 'выкл'}
-          </button>
-          <button onClick={() => downloadSave(game, bots)} title="Скачать партию файлом JSON — её можно загрузить в меню">
-            Сохранить в файл
-          </button>
-        </span>
-      </div>
-      <main className={`board${botTurn ? ' is-bot-turn' : ''}${hints ? '' : ' hints-off'}`}>
-        <MapBoard
-          map={pv.map}
-          selected={sortieTarget ?? fireTarget ?? attackTarget ?? tileKey}
-          onSelect={onSelect}
-          targets={targets}
-          attackTargets={attacks}
-          fireTargets={fireTarget ? new Set([fireTarget]) : fires}
-          airTargets={sorties}
-          hatched={showSupply ? unsupplied : undefined}
-          fogged={fogged}
-          renderContent={(key) => {
-            const here = pv.units.filter((u) => u.at === key);
-            const isPlaneV = (u: ViewUnit) => !!u.role && isAircraft(game, { side: u.side, role: u.role });
-            const units = here.filter((u) => !isPlaneV(u));
-            const planes = here.filter(isPlaneV);
-            const t = pv.map.tiles[keyToCoord(key).row * 8 + keyToCoord(key).col];
-            const suppressed = isSuppressed(pv, key);
-            const smoke = !!pv.smoke[key] && (pv.smoke[key].side === pv.viewer || pv.visible.has(key));
-            return (
-              <>
-                {(t.forts.length > 0 || suppressed || t.damaged || smoke || t.build || t.terrain === 'pontoon') && (
-                  <span className="tile__badges">
-                    {suppressed && (
-                      <span className="badge badge--suppressed" title="Подавлена">
-                        !
+    <div className={`shell${botTurn ? ' is-bot-turn' : ''}${hints ? '' : ' hints-off'}`}>
+      <Hud game={game} view={pv} who={who} actor={actor} locked={botTurn || !!game.winner} onEndTurn={onEndTurn} onMenu={() => setMenuOpen(true)} />
+      <main className="arena">
+        <div className="board">
+          <div className="stage">
+            <MapBoard
+              map={pv.map}
+              selected={sortieTarget ?? fireTarget ?? attackTarget ?? tileKey}
+              onSelect={onSelect}
+              targets={targets}
+              attackTargets={game.pending ? pendingTarget : attacks}
+              fireTargets={fireTarget ? new Set([fireTarget]) : fires}
+              airTargets={sorties}
+              hatched={showSupply ? unsupplied : undefined}
+              fogged={fogged}
+              renderContent={(key) => {
+                const here = pv.units.filter((u) => u.at === key);
+                const isPlaneV = (u: ViewUnit) => !!u.role && isAircraft(game, { side: u.side, role: u.role });
+                const units = here.filter((u) => !isPlaneV(u));
+                const planes = here.filter(isPlaneV);
+                const t = pv.map.tiles[keyToCoord(key).row * 8 + keyToCoord(key).col];
+                const suppressed = isSuppressed(pv, key);
+                const smoke = !!pv.smoke[key] && (pv.smoke[key].side === pv.viewer || pv.visible.has(key));
+                return (
+                  <>
+                    {(t.forts.length > 0 || suppressed || t.damaged || smoke || t.build || t.terrain === 'pontoon') && (
+                      <span className="tile__badges">
+                        {suppressed && (
+                          <span className="badge badge--suppressed" title="Подавлена">
+                            !
+                          </span>
+                        )}
+                        {t.damaged && (
+                          <span className="badge badge--damaged" title="Разрушен">
+                            ✕
+                          </span>
+                        )}
+                        {t.terrain === 'pontoon' && (
+                          <span className="badge badge--pontoon" title="Понтонная переправа">
+                            Понтон
+                          </span>
+                        )}
+                        {t.build && (
+                          <span className="badge badge--build" title={t.build.what === 'pontoon' ? 'Сапёры наводят понтон' : 'Сапёры строят полевой аэродром'}>
+                            {t.build.what === 'pontoon' ? 'Понтон' : 'Аэр.'} {t.build.done}/
+                            {t.build.what === 'pontoon' ? RULES.engineer.pontoonSteps : RULES.engineer.fieldAirfieldSteps}
+                          </span>
+                        )}
+                        {smoke && (
+                          <span className="badge badge--smoke" title="Дымовая завеса">
+                            Дым
+                          </span>
+                        )}
+                        {t.forts.map((f) => (
+                          <span key={f} className={`badge badge--${f}`}>
+                            {FORT_BADGES[f]}
+                          </span>
+                        ))}
                       </span>
                     )}
-                    {t.damaged && (
-                      <span className="badge badge--damaged" title="Разрушен">
-                        ✕
+                    {planes.length > 0 && (
+                      <span className="tile__air">
+                        {planes.map((u) => (
+                          <UnitToken key={u.id} sides={pv.sides} unit={u} picked={picked.includes(u.id)} air />
+                        ))}
                       </span>
                     )}
-                    {t.terrain === 'pontoon' && (
-                      <span className="badge badge--pontoon" title="Понтонная переправа">
-                        Понтон
+                    {units.length > 0 && (
+                      <span className="tile__units">
+                        {units.map((u) => (
+                          <UnitToken key={u.id} sides={pv.sides} unit={u} picked={picked.includes(u.id) || attackIds.includes(u.id)} />
+                        ))}
                       </span>
                     )}
-                    {t.build && (
-                      <span className="badge badge--build" title={t.build.what === 'pontoon' ? 'Сапёры наводят понтон' : 'Сапёры строят полевой аэродром'}>
-                        {t.build.what === 'pontoon' ? 'Понтон' : 'Аэр.'} {t.build.done}/{t.build.what === 'pontoon' ? RULES.engineer.pontoonSteps : RULES.engineer.fieldAirfieldSteps}
-                      </span>
-                    )}
-                    {smoke && (
-                      <span className="badge badge--smoke" title="Дымовая завеса">
-                        Дым
-                      </span>
-                    )}
-                    {t.forts.map((f) => (
-                      <span key={f} className={`badge badge--${f}`}>
-                        {FORT_BADGES[f]}
-                      </span>
-                    ))}
-                  </span>
-                )}
-                {planes.length > 0 && (
-                  <span className="tile__air">
-                    {planes.map((u) => (
-                      <UnitToken key={u.id} sides={pv.sides} unit={u} picked={picked.includes(u.id)} air />
-                    ))}
-                  </span>
-                )}
-                {units.length > 0 && (
-                  <span className="tile__units">
-                    {units.map((u) => (
-                      <UnitToken key={u.id} sides={pv.sides} unit={u} picked={picked.includes(u.id) || attackIds.includes(u.id)} />
-                    ))}
-                  </span>
-                )}
-              </>
-            );
-          }}
-        />
-        <GamePanel
-          game={game}
-          view={pv}
-          tileKey={tileKey}
-          unsupplied={unsupplied}
-          picked={picked}
-          moveCount={card ? 0 : targets.size}
-          attackCount={attacks.size}
-          cardUid={card?.uid ?? null}
-          cardTargets={targets.size}
-          cardBlock={card ? cardBlock(card) : null}
-          onPlayCard={() => card && finish({ type: 'play', uid: card.uid }, tileKey)}
-          onDiscardCard={() => card && finish({ type: 'discard', uid: card.uid }, tileKey)}
-          fortTool={fortTool}
-          onFortTool={(f) => {
-            resetSelection();
-            setFortTool(f);
-          }}
-          onAutoSetup={() => {
-            resetSelection();
-            act({ type: 'autoSetup' });
-          }}
-          attackTarget={attackTarget}
-          attackIds={attackIds}
-          fireTarget={fireTarget}
-          fireIds={batteries}
-          sortieTarget={sortieTarget}
-          onSortie={() => sortieTarget && finish({ type: 'sortie', target: sortieTarget, unitIds: planesPicked }, sortieTarget)}
-          onRebase={(to) => finish({ type: 'rebase', unitIds: planesPicked, to }, to)}
-          onEngineer={(unitId, o) => finish({ type: 'engineer', unitId, task: o.task, at: o.at }, tileKey)}
-          canFireAtAttack={!!attackTarget && batteries.length > 0 && fireTargets(game, batteries, pv.visible).has(attackTarget)}
-          showSupply={showSupply}
-          error={error}
-          onToggleUnit={onToggleUnit}
-          onToggleAttacker={(u) => setAttackIds((ids) => (ids.includes(u.id) ? ids.filter((id) => id !== u.id) : [...ids, u.id]))}
-          onAttack={() => attackTarget && finish({ type: 'attack', target: attackTarget, unitIds: attackIds }, attackTarget)}
-          onCancelAttack={() => {
-            setAttackTarget(null);
-            setAttackIds([]);
-            setFireTarget(null);
-            setSortieTarget(null);
-          }}
-          onFire={() => fireTarget && finish({ type: 'fire', target: fireTarget, unitIds: batteries }, fireTarget)}
-          onSwitchToFire={() => {
-            setFireTarget(attackTarget);
-            setAttackTarget(null);
-            setAttackIds([]);
-          }}
-          onToggleSupply={() => setShowSupply((v) => !v)}
-          onEndTurn={onEndTurn}
-          locked={botTurn}
-        />
-        <Hand
-          view={pv}
-          selected={card?.uid ?? null}
-          blockOf={cardBlock}
-          onSelect={(uid) => {
-            resetSelection();
-            setFortTool(null);
-            setCardUid(uid);
-          }}
-        />
+                  </>
+                );
+              }}
+            />
+          </div>
+          <aside className="dock">
+            {game.winner && winnerSeen && (
+              <p className="final-banner">
+                Победа: {SIDE_NAMES[game.winner.side]} — {game.winner.reason}.{' '}
+                <button className="btn btn--link" onClick={onMenu}>
+                  Новая партия
+                </button>
+              </p>
+            )}
+            <GamePanel
+              game={game}
+              view={pv}
+              tileKey={tileKey}
+              unsupplied={unsupplied}
+              picked={picked}
+              moveCount={card ? 0 : targets.size}
+              attackCount={attacks.size}
+              cardUid={card?.uid ?? null}
+              cardTargets={targets.size}
+              cardBlock={card ? cardBlock(card) : null}
+              onPlayCard={() => card && finish({ type: 'play', uid: card.uid }, tileKey)}
+              onDiscardCard={() => card && finish({ type: 'discard', uid: card.uid }, tileKey)}
+              fortTool={fortTool}
+              onFortTool={(f) => {
+                resetSelection();
+                setFortTool(f);
+              }}
+              onAutoSetup={() => {
+                resetSelection();
+                act({ type: 'autoSetup' });
+              }}
+              attackTarget={attackTarget}
+              attackIds={attackIds}
+              fireTarget={fireTarget}
+              fireIds={batteries}
+              sortieTarget={sortieTarget}
+              onSortie={() => sortieTarget && finish({ type: 'sortie', target: sortieTarget, unitIds: planesPicked }, sortieTarget)}
+              onRebase={(to) => finish({ type: 'rebase', unitIds: planesPicked, to }, to)}
+              onEngineer={(unitId, o) => finish({ type: 'engineer', unitId, task: o.task, at: o.at }, tileKey)}
+              canFireAtAttack={!!attackTarget && batteries.length > 0 && fireTargets(game, batteries, pv.visible).has(attackTarget)}
+              onClear={() => {
+                resetSelection();
+                setTileKey(null);
+              }}
+              showSupply={showSupply}
+              error={error}
+              onToggleUnit={onToggleUnit}
+              onToggleAttacker={(u) => setAttackIds((ids) => (ids.includes(u.id) ? ids.filter((id) => id !== u.id) : [...ids, u.id]))}
+              onAttack={() => attackTarget && finish({ type: 'attack', target: attackTarget, unitIds: attackIds }, attackTarget)}
+              onCancelAttack={() => {
+                setAttackTarget(null);
+                setAttackIds([]);
+                setFireTarget(null);
+                setSortieTarget(null);
+              }}
+              onFire={() => fireTarget && finish({ type: 'fire', target: fireTarget, unitIds: batteries }, fireTarget)}
+              onSwitchToFire={() => {
+                setFireTarget(attackTarget);
+                setAttackTarget(null);
+                setAttackIds([]);
+              }}
+              onToggleSupply={() => setShowSupply((v) => !v)}
+              locked={botTurn}
+            />
+            <Hand
+              view={pv}
+              selected={card?.uid ?? null}
+              blockOf={cardBlock}
+              onSelect={(uid) => {
+                resetSelection();
+                setFortTool(null);
+                setCardUid(uid);
+              }}
+            />
+          </aside>
+        </div>
       </main>
-      {game.winner && winnerSeen && (
-        <p className="final-banner">
-          Победа: {SIDE_NAMES[game.winner.side]} — {game.winner.reason}.{' '}
-          <button className="btn btn--link" onClick={onMenu}>
-            Новая партия
-          </button>
-        </p>
+      {menuOpen && (
+        <BattleMenu
+          game={game}
+          withBot={!hotseat}
+          speed={speed}
+          onSpeed={setSpeed}
+          paused={paused}
+          onPause={() => setPaused((x) => !x)}
+          hints={hints}
+          onHints={onHints}
+          showSupply={showSupply}
+          onToggleSupply={() => setShowSupply((v) => !v)}
+          onSave={() => downloadSave(game, bots)}
+          onCards={() => {
+            setMenuOpen(false);
+            onView('cards');
+          }}
+          onRules={() => {
+            setMenuOpen(false);
+            onView('rules');
+          }}
+          onExit={onMenu}
+          onClose={() => setMenuOpen(false)}
+        />
       )}
       {overlay}
-    </>
+    </div>
   );
 }

@@ -34,15 +34,18 @@ export function Hand({ view, selected, blockOf, onSelect }: HandProps) {
       <header className="hand__head">
         <h2>Рука</h2>
         <p>
-          {limited}/{RULES.handLimit}
-          {limited > RULES.handLimit && <b> — лишние уйдут в сброс в конце хода</b>}
-        </p>
-        <p className="hand__decks">
-          колода {counts.deck} · резерв {counts.reserve} · сброс {counts.discard}
+          <b className={limited > RULES.handLimit ? 'is-over' : ''}>
+            {limited}/{RULES.handLimit}
+          </b>
+          {limited > RULES.handLimit && ' — лишние уйдут в сброс'}
+          <span className="hand__decks">
+            {' '}
+            · колода {counts.deck} · резерв {counts.reserve}
+          </span>
         </p>
       </header>
       {view.hand.length === 0 ? (
-        <p className="hand__empty">Карт нет. В начале хода добираются 2 карты, ночью — из колоды резерва.</p>
+        <p className="hand__empty">Карт нет. В начале хода приходят 2 карты.</p>
       ) : (
         <ul className="hand__cards">
           {view.hand.map((card) => {
@@ -53,17 +56,13 @@ export function Hand({ view, selected, blockOf, onSelect }: HandProps) {
               <li key={card.uid}>
                 <button
                   className={`hcard hcard--${info.category}${selected === card.uid ? ' is-selected' : ''}${block ? ' is-blocked' : ''}${card.free ? ' is-free' : ''}`}
+                  style={info.art ? { backgroundImage: `url(${info.art})` } : undefined}
                   onClick={() => onSelect(selected === card.uid ? null : card.uid)}
                   title={block ? `${info.text}\n\n${block}` : info.text}
                   aria-pressed={selected === card.uid}
                 >
                   <span className="hcard__cost">{cost}</span>
-                  <span className="hcard__type">{card.free ? 'Эшелон' : info.sub}</span>
-                  {info.art ? (
-                    <span className="hcard__art" style={{ backgroundImage: `url(${info.art})` }} aria-hidden="true" />
-                  ) : (
-                    <span className="hcard__text">{info.text}</span>
-                  )}
+                  {!info.art && <span className="hcard__type">{info.sub}</span>}
                   <span className="hcard__title">{info.title}</span>
                 </button>
               </li>

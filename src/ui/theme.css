@@ -1,48 +1,70 @@
 /*
-  Стиль «чистая настолка»: зелёное сукно стола, карты с цветной рамкой по категории,
-  клетки карты — модульные плитки-диорамы. Стороны: красный — Атакующий, синий — Оборона.
+  Стиль «штабной стол ночью»: тёмное сукно, тёмные панели, светлый текст.
+  Золото — главное действие и выбор. Стороны: красный — Атакующий, синий — Оборона.
 */
 :root {
-  --felt: #24352d;
-  --felt-light: #2f463b;
-  --felt-line: #3c5749;
-  --text-on-felt: #e9efe6;
-  --muted-on-felt: #a9bcae;
+  color-scheme: dark;
 
-  --ink: #1f2522;
-  --ink-soft: #55605a;
-  --panel: #f6f3ea;
+  --bg: #141c18;
+  --bg-glow: #22332a;
+  --surface: #1d2923;
+  --raised: #283830;
+  --raised-hover: #31453a;
+  --line: #3a4f43;
+  --text: #e8eee4;
+  --muted: #a3b5a8;
+
+  --gold: #e3b23c;
+  --on-gold: #1b1b14;
+  --gold-soft: rgb(227 178 60 / 0.16);
 
   --side-attacker: #d2412f;
   --side-defender: #2f6fd0;
-  --gold: #e3b23c;
+  --attacker-text: #ff9580;
+  --defender-text: #93b9f5;
+
+  --danger: #c7402b;
+  --warn-bg: #44201a;
+  --warn-text: #ffb8aa;
+  --hint-bg: #2c2a1a;
+  --hint-text: #e2cf92;
+  --ok-text: #93d58c;
 
   /* категории карт */
-  --cat-infantry: #5b7f35;
-  --cat-gun: #2c8580;
-  --cat-vehicle: #56677d;
-  --cat-artillery: #c4632a;
-  --cat-aircraft: #3a8fcf;
-  --cat-decoy: #9c8455;
-  --cat-tactic: #c9961c;
-  --cat-reaction: #b8394a;
+  --cat-infantry: #6f9a40;
+  --cat-gun: #2f9a94;
+  --cat-vehicle: #7186a3;
+  --cat-artillery: #d2702f;
+  --cat-aircraft: #4aa0dd;
+  --cat-decoy: #a8905e;
+  --cat-tactic: #d3a02a;
+  --cat-reaction: #c8455a;
 
   --font: 'Rubik', system-ui, sans-serif;
+  --display: 'Oswald', 'Rubik', system-ui, sans-serif;
+
+  /* старые имена — для карточек отрядов */
+  --felt: var(--bg);
+  --felt-line: var(--line);
+  --text-on-felt: var(--text);
+  --muted-on-felt: var(--muted);
 }
 
 * {
   box-sizing: border-box;
+  min-width: 0;
 }
 
 html,
 body {
   margin: 0;
-  color: var(--text-on-felt);
-  font-family: var(--font);
-  background-color: var(--felt);
-  background-image: radial-gradient(ellipse at 50% 0%, var(--felt-light), var(--felt) 70%);
+  color: var(--text);
+  font: 16px / 1.45 var(--font);
+  background-color: var(--bg);
+  background-image: radial-gradient(ellipse at 50% 0%, var(--bg-glow), var(--bg) 70%);
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
 }
 
 button {
@@ -50,9 +72,93 @@ button {
   color: inherit;
 }
 
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
 :focus-visible {
   outline: 3px solid var(--gold);
   outline-offset: 2px;
+}
+
+/* — Кнопки — */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.5rem;
+  padding: 0.45rem 1rem;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  cursor: pointer;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--raised-hover);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.btn--primary {
+  color: var(--on-gold);
+  background: var(--gold);
+  border-color: var(--gold);
+}
+
+.btn--primary:hover:not(:disabled) {
+  background: #f0c456;
+}
+
+.btn--attack {
+  flex: 1;
+  color: #fff;
+  background: var(--danger);
+  border-color: var(--danger);
+}
+
+.btn--attack:hover:not(:disabled) {
+  background: #d94f39;
+}
+
+.btn--air {
+  background: #2f7fb8;
+  border-color: #2f7fb8;
+}
+
+.btn--air:hover:not(:disabled) {
+  background: #3a90cc;
+}
+
+.btn--ghost,
+.btn--ghost-dark {
+  background: transparent;
+}
+
+.btn--link {
+  min-height: 0;
+  padding: 0.2rem 0;
+  font-weight: 500;
+  color: var(--gold);
+  background: none;
+  border: 0;
+  border-radius: 0.2rem;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.btn--link:hover:not(:disabled) {
+  color: #f3cd6a;
+  background: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
