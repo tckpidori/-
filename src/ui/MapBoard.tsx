@@ -4,6 +4,7 @@ import { coordToKey, inBounds, MAP_SIZE, neighbors, tileAt } from '../engine/map
 import type { Side, Tile } from '../engine/types';
 import { TERRAIN } from '../data/terrain';
 import './map.css';
+import { art } from './art';
 
 const COLS = 'ABCDEFGH';
 const STEP = 100; // шаг клетки в координатах оверлея (поле 800×800)
@@ -74,7 +75,7 @@ export function MapBoard({ map, selected, onSelect, targets, attackTargets, fire
             left: `${t.coord.col * 12.5}%`,
             top: `${(MAP_SIZE - 1 - t.coord.row) * 12.5}%`,
             // Своей иллюстрации у понтона нет — берём мост, а клетку помечает значок.
-            '--tile-art': `url(/art/tiles/${t.terrain}.webp)`,
+            '--tile-art': `url(${art(`tiles/${t.terrain}.webp`)})`,
           } as CSSProperties;
           return (
             <button

@@ -3,6 +3,7 @@ import { RULES } from '../data/rules';
 import { nationalUnit } from '../data/nations';
 import { cardCost, type CardInst } from '../engine/game';
 import type { PlayerView } from '../engine/vision';
+import { art } from './art';
 
 const TYPE_NAMES = { unit: 'Юнит', tactic: 'Тактика', reaction: 'Реакция' } as const;
 
@@ -11,7 +12,7 @@ export function cardInfo(view: Pick<PlayerView, 'sides'>, side: PlayerView['view
   const def = CARDS[card.cardId];
   if (def.type === 'unit') {
     const u = nationalUnit(view.sides[side].nation, def.unitId!);
-    return { title: u.title, sub: u.subtitle, text: u.text, category: u.kind, type: def.type, art: `/art/cards/${view.sides[side].nation}_${def.unitId}.webp` };
+    return { title: u.title, sub: u.subtitle, text: u.text, category: u.kind, type: def.type, art: art(`cards/${view.sides[side].nation}_${def.unitId}.webp`) };
   }
   return { title: def.name, sub: TYPE_NAMES[def.type], text: def.text, category: def.type, type: def.type, art: null };
 }

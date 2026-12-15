@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { NATIONS, nationalUnit, type NationId } from '../data/nations';
 import { IconAttack, IconDefense, IconFire, IconMove, IconRange, IconStrike, IconSupport } from './icons';
 import './unit-card.css';
+import { art } from './art';
 
 export type UnitStatus = 'battered' | 'suppressed' | 'unsupplied' | 'revealed' | 'moved';
 
@@ -108,7 +109,7 @@ export function UnitCard({ nation, role, state = {}, width = 250 }: UnitCardProp
     >
       <div className="ucard__art">
         {!artFailed && (
-          <img src={`/art/cards/${nation}_${role}.webp`} alt="" draggable={false} onError={() => setArtFailed(true)} />
+          <img src={art(`cards/${nation}_${role}.webp`)} alt="" draggable={false} onError={() => setArtFailed(true)} />
         )}
       </div>
       <div className="ucard__shade" />

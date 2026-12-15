@@ -1,5 +1,6 @@
 import { unitDef, type GameState } from '../engine/game';
 import type { ViewUnit } from '../engine/vision';
+import { art } from './art';
 
 /** Мини-карточка роты на клетке карты. Скрытая рота — рубашка. */
 export function UnitToken({ sides, unit, picked, air = false }: { sides: GameState['sides']; unit: ViewUnit; picked: boolean; air?: boolean }) {
@@ -20,7 +21,7 @@ export function UnitToken({ sides, unit, picked, air = false }: { sides: GameSta
       ]
         .filter(Boolean)
         .join(' ')}
-      style={{ backgroundImage: `url(/art/cards/${nation}_${unit.role}.webp)` }}
+      style={{ backgroundImage: `url(${art(`cards/${nation}_${unit.role}.webp`)})` }}
       title={def.title + (unit.battered ? ' · потрёпан' : '') + (unit.revealed ? ' · вскрыт' : '') + (unit.reloading ? (air ? ' · на заправке' : ' · перезарядка') : '')}
     >
       <span className="token__hp">

@@ -30,6 +30,7 @@ import { UnitCard, type UnitStatus } from './UnitCard';
 import { WEATHER_NAMES, WEATHER_NOTES } from '../engine/random';
 import { cardInfo } from './Hand';
 import { LogBlock } from './Log';
+import { art } from './art';
 
 export const FORT_NAMES: Record<FortId, string> = {
   trench: 'Окоп',
@@ -286,7 +287,7 @@ function UnitRow({
   const def = unitDef(view, { side: unit.side, role: unit.role });
   return (
     <button className={`urow urow--${unit.side}${picked ? ' is-picked' : ''}`} disabled={disabled} onClick={onClick}>
-      <span className="urow__thumb" style={{ backgroundImage: `url(/art/cards/${view.sides[unit.side].nation}_${unit.role}.webp)` }} />
+      <span className="urow__thumb" style={{ backgroundImage: `url(${art(`cards/${view.sides[unit.side].nation}_${unit.role}.webp`)})` }} />
       <span className="urow__name">
         {def.title}
         <small>{note}</small>
@@ -325,7 +326,7 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
   return (
     <section className="gpanel__tile">
       <div className="panel__head">
-        <div className="panel__thumb" style={{ backgroundImage: `url(/art/tiles/${tile.terrain}.webp)` }} aria-hidden="true" />
+        <div className="panel__thumb" style={{ backgroundImage: `url(${art(`tiles/${tile.terrain}.webp`)})` }} aria-hidden="true" />
         <div>
           <p className="panel__coord">{tileKey}</p>
           <h2 className="panel__title">{def.name}</h2>
