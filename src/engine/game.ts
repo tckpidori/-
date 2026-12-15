@@ -49,9 +49,7 @@ export function isAircraft(state: Pick<GameState, 'sides'>, u: Pick<Unit, 'side'
 
 export function ordersFor(state: GameState, side: Side): number {
   const supplied = suppliedTiles(state.map, side);
-  const posts = state.map.tiles.filter(
-    (t) => t.owner === side && t.terrain === 'command' && !t.damaged && supplied.has(coordToKey(t.coord)),
-  ).length;
+  const posts = state.map.tiles.filter((t) => t.owner === side && t.terrain === 'command' && !t.damaged && supplied.has(coordToKey(t.coord))).length;
   return RULES.baseOrders + posts * RULES.ordersPerCommandPost;
 }
 
@@ -605,6 +603,31 @@ export function defenseValue(
   return Math.max(0, v);
 }
 
+/** Из чего сложилась оборона — для журнала после боя. */
+function defenseParts(
+  state: GameState,
+  defenders: Unit[],
+  target: Tile,
+  vehiclesAttack: boolean,
+  supplied: boolean,
+  support: Unit[],
+  reactionBonus: number,
+): string[] {
+  const parts = defenders.map((d) => {
+    const def = unitDef(state, d);
+    return `${def.title} ${def.defense}${vehiclesAttack && def.traits?.includes('antitank') ? ' +3 против техники' : ''}`;
+  });
+  const holds = defenders.some((d) => ['infantry', 'gun'].includes(unitDef(state, d).kind));
+  const bonus = TERRAIN[target.terrain].defenseBonus;
+  if (holds && bonus) parts.push(`${TERRAIN[target.terrain].name.toLowerCase()} +${bonus}`);
+  if (target.forts.includes('trench')) parts.push('окоп +1');
+  if (target.forts.includes('bunker')) parts.push('ДОТ +2');
+  if (!supplied) parts.push('без снабжения −1');
+  for (const b of support) parts.push(`${unitDef(state, b).title} с ${b.at} +${unitDef(state, b).support ?? 0}`);
+  if (reactionBonus) parts.push(`реакция +${reactionBonus}`);
+  return parts;
+}
+
 /** Проверка атаки; возвращает участников и клетки-источники. */
 function attackGroup(state: GameState, action: AttackAction): { units: Unit[]; sources: string[]; target: Tile } {
   const target = tileOf(state, action.target);
@@ -682,6 +705,10 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
     state,
     `${names} атакуют ${action.target}: атака ${attack}${supportNote(ownSupport)} против ${defense}${supportNote(enemySupport)}${reactionNote} — ${OUTCOME_NAMES[outcome]}.`,
   );
+  log(
+    state,
+    `Оборона ${action.target}: ${defenseParts(state, defenders, target, vehicles, supplied[enemy].has(action.target), enemySupport, reactionBonus).join(', ')}.`,
+  );
 
   if (outcome === 'routedAttack' || outcome === 'repelled') {
     const loss = (outcome === 'routedAttack' ? 2 : 1) + (reaction === 'counterattack' ? 1 : 0);
@@ -690,7 +717,7 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
       u.battered = true;
     }
     for (const s of sources) state.suppressed[s] = nextTurnOf(state, side);
-    removeDead(state, reaction === 'counterattack' ? 'контратака' : 'атака отбита');
+    removeDead(state, reaction === 'counterattack' ? 'контратака' : OUTCOME_NAMES[outcome]);
     return;
   }
 
@@ -709,7 +736,12 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
       return;
     }
   } else {
-    retreat(state, defenders.filter((d) => d.hp > 0), action.target, supplied[enemy]);
+    retreat(
+      state,
+      defenders.filter((d) => d.hp > 0),
+      action.target,
+      supplied[enemy],
+    );
   }
   if (action.occupy === false) return;
   occupy(state, units, target);
@@ -801,10 +833,8 @@ export function computeCombat(state: GameState, action: AttackAction): CombatRes
   const attackSupport = support(supportUnits(state, side, action.target));
   const defenseSupport = support(supportUnits(state, enemy, action.target));
   const night = hasNightAttack(state, side);
-  const attack =
-    units.reduce((sum, u) => sum + unitAttackValue(state, u, target, ownSupply.has(u.at), night), 0) + attackSupport + (night ? 1 : 0);
-  const defense =
-    defenseValue(state, defenders, target, hasKind(state, units, 'vehicle'), suppliedTiles(state.map, enemy).has(action.target)) + defenseSupport;
+  const attack = units.reduce((sum, u) => sum + unitAttackValue(state, u, target, ownSupply.has(u.at), night), 0) + attackSupport + (night ? 1 : 0);
+  const defense = defenseValue(state, defenders, target, hasKind(state, units, 'vehicle'), suppliedTiles(state.map, enemy).has(action.target)) + defenseSupport;
   return { attack, defense, diff: attack - defense, outcome: outcomeOf(attack - defense), attackSupport, defenseSupport };
 }
 
@@ -812,9 +842,7 @@ export function computeCombat(state: GameState, action: AttackAction): CombatRes
 export function attackTargets(state: GameState, unitIds: string[]): Set<string> {
   const out = new Set<string>();
   const units = unitIds.map((id) => state.units.find((u) => u.id === id)).filter((u): u is Unit => !!u);
-  const ready = units.filter(
-    (u) => u.side === state.active && !u.acted && !isSuppressed(state, u.at) && canAttack(state, u) && ordersAvailable(state, [u.at]),
-  );
+  const ready = units.filter((u) => u.side === state.active && !u.acted && !isSuppressed(state, u.at) && canAttack(state, u) && ordersAvailable(state, [u.at]));
   for (const u of ready) {
     for (const n of neighbors(keyToCoord(u.at))) {
       const key = coordToKey(n);
@@ -823,7 +851,6 @@ export function attackTargets(state: GameState, unitIds: string[]): Set<string> 
   }
   return out;
 }
-
 
 /* — Артиллерия (3.2, 6.4) — */
 
@@ -998,7 +1025,6 @@ export function supportUnits(state: GameState, side: Side, target: string): Unit
   });
 }
 
-
 /* — Авиация и аэродромы (раздел 7) — */
 
 export function airfieldAt(state: Pick<GameState, 'airfields'>, key: string): AirfieldState | undefined {
@@ -1123,10 +1149,7 @@ export function sortieTargets(state: GameState, unitIds: string[], visible?: Set
   for (const t of state.map.tiles) {
     const key = coordToKey(t.coord);
     if (t.owner === side || distance(from, t.coord) > radius || isSmoked(state, key)) continue;
-    const ok =
-      seen.has(key) ||
-      roles.includes('recon') ||
-      (roles.includes('bomber') && (INFRASTRUCTURE.includes(t.terrain) || !!airfieldAt(state, key)));
+    const ok = seen.has(key) || roles.includes('recon') || (roles.includes('bomber') && (INFRASTRUCTURE.includes(t.terrain) || !!airfieldAt(state, key)));
     if (ok) out.add(key);
   }
   return out;

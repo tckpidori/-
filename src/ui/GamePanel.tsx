@@ -12,6 +12,7 @@ import {
   objectiveStatus,
   rebaseTargets,
   fireDamage,
+  fireTargets,
   isSuppressed,
   supportUnits,
   outcomeOf,
@@ -24,7 +25,7 @@ import {
 } from '../engine/game';
 import { coordToKey, distance, keyToCoord, neighbors } from '../engine/map';
 import type { FortId } from '../engine/types';
-import { previewCombat, type PlayerView, type ViewUnit } from '../engine/vision';
+import { hiddenRoles, previewCombat, type CombatPreview, type PlayerView, type ViewUnit } from '../engine/vision';
 import { WEATHER_NAMES, WEATHER_NOTES } from '../engine/random';
 import { cardInfo } from './Hand';
 import { LogBlock } from './Log';
@@ -464,7 +465,7 @@ function AttackBlock({
   const defenders = view.units.filter((u) => u.at === target && u.side !== side);
   const support = supportUnits(game, side, target);
   const ownSupport = support.reduce((sum, b) => sum + (unitDef(game, b).support ?? 0), 0);
-  const p = attackIds.length > 0 ? previewCombat(view, attackIds, target, ownSupport) : null;
+  const p = attackIds.length > 0 ? previewCombat(view, attackIds, target, ownSupport, hiddenRoles(game, view)) : null;
   const sources = new Set(candidates.filter((u) => attackIds.includes(u.id)).map((u) => u.at)).size;
   const best = p ? outcomeOf(p.attack - p.defenseMin) : null;
   const worst = p ? outcomeOf(p.attack - p.defenseMax) : null;
@@ -480,25 +481,17 @@ function AttackBlock({
       </p>
 
       {p && (
-        <div className={`forecast forecast--${worst}`}>
-          <div className="forecast__nums">
-            <span>
-              <b>{p.attack}</b> атака
-            </span>
-            <span className="forecast__vs">против</span>
-            <span>
-              <b>{p.defenseMin === p.defenseMax ? p.defenseMax : `${p.defenseMin}–${p.defenseMax}`}</b> оборона
-            </span>
-          </div>
-          <p className="forecast__result">{best === worst ? OUTCOME_NAMES[best!] : `от «${OUTCOME_NAMES[worst!]}» до «${OUTCOME_NAMES[best!]}»`}</p>
-          {p.attackSupport > 0 && (
-            <p className="forecast__note">
-              В атаке поддержка своих батарей: +{p.attackSupport} ({support.map((b) => unitDef(game, b).title).join(', ')}).
-            </p>
-          )}
-          {p.enemySupportMax > 0 && <p className="forecast__note">Видимые батареи противника могут добавить обороне до +{p.enemySupportMax}.</p>}
-          {p.unknown > 0 && <p className="forecast__note">Скрытых рот: {p.unknown}. Это может быть и макет, и Pak 40.</p>}
-        </div>
+        <AttackForecast
+          game={game}
+          view={view}
+          target={target}
+          p={p}
+          best={best!}
+          worst={worst!}
+          support={support.map((b) => unitDef(game, b).title)}
+          picked={candidates.filter((u) => attackIds.includes(u.id))}
+          spare={candidates.filter((u) => !attackIds.includes(u.id))}
+        />
       )}
 
       <h3>Кто атакует</h3>
@@ -540,6 +533,121 @@ function AttackBlock({
         </button>
       )}
     </section>
+  );
+}
+
+/** Прогноз атаки: шанс взять клетку, цена неудачи и как поднять шансы. */
+function AttackForecast({
+  game,
+  view,
+  target,
+  p,
+  best,
+  worst,
+  support,
+  picked,
+  spare,
+}: {
+  game: GamePanelProps['game'];
+  view: PlayerView;
+  target: string;
+  p: CombatPreview;
+  best: ReturnType<typeof outcomeOf>;
+  worst: ReturnType<typeof outcomeOf>;
+  support: string[];
+  picked: ViewUnit[];
+  spare: ViewUnit[];
+}) {
+  const side = view.active;
+  const sure = best === worst;
+  const title = (u: ViewUnit) => unitDef(view, { side, role: u.role! }).title;
+  // Кто не переживёт неудачу: «отбита» снимает 1 прочность, «разбита» — 2.
+  const dieRepelled = picked.filter((u) => (u.hp ?? 0) <= 1).map(title);
+  const dieRouted = picked.filter((u) => (u.hp ?? 0) <= 2).map(title);
+  const canFail = worst === 'routedAttack' || worst === 'repelled';
+  const canRout = worst === 'routedAttack';
+  const verdict = sure
+    ? canFail
+      ? `Не выйдет: ${OUTCOME_NAMES[worst]}`
+      : `Клетка ваша: ${OUTCOME_NAMES[worst]}`
+    : best === 'routedAttack' || best === 'repelled'
+      ? `Не выйдет: от «${OUTCOME_NAMES[worst]}» до «${OUTCOME_NAMES[best]}»`
+      : canRout && dieRouted.length > 0
+        ? 'Рискованно: при неудаче потеряете роты'
+        : 'Рискованно: всё решают скрытые роты';
+  const need = p.defenseMax + 1 - p.attack;
+
+  const tips: string[] = [];
+  if (canFail) {
+    const own = game.units.filter((u) => u.side === side && unitDef(game, u).kind === 'artillery');
+    const fireFrom = [...new Set(own.map((u) => u.at))].filter((at) =>
+      fireTargets(
+        game,
+        own.filter((u) => u.at === at).map((u) => u.id),
+        view.visible,
+      ).has(target),
+    );
+    if (p.unknown > 0)
+      tips.push(
+        'Разведайте клетку: разведрота на соседней клетке, своя рота на соседней высоте или самолёт-разведчик вскроют защитников — и прогноз станет точным.',
+      );
+    if (fireFrom.length > 0) {
+      tips.push(
+        `Обстреляйте ${target} батареями с ${fireFrom.join(', ')}: каждая бьёт по защитникам, погибшие уже не держат клетку. Выстрелившая батарея в этот ход не поддерживает атаку.`,
+      );
+    }
+    if (spare.length > 0) tips.push(`Добавьте роты с ${[...new Set(spare.map((u) => u.at))].join(', ')} — каждая клетка-источник стоит приказ.`);
+    if (p.antitankRisk) tips.push('Под рубашкой может быть противотанковая пушка: против техники она даёт обороне +3. Атака без техники этот бонус снимает.');
+  }
+
+  return (
+    <div
+      className={`forecast forecast--${sure ? worst : best === 'routedAttack' || best === 'repelled' || (canRout && dieRouted.length > 0) ? 'repelled' : 'broken'}`}
+    >
+      <p className="forecast__result">{verdict}</p>
+      <div className="forecast__nums">
+        <span>
+          атака <b>{p.attack}</b>
+        </span>
+        <span className="forecast__vs">против</span>
+        <span>
+          оборона <b>{p.defenseMin === p.defenseMax ? p.defenseMax : `${p.defenseMin}–${p.defenseMax}`}</b>
+        </span>
+      </div>
+      {!sure && need > 0 && (
+        <p className="forecast__note">
+          Наверняка — при атаке {p.defenseMax + 1}: не хватает {need}. Ничья — в пользу обороны.
+        </p>
+      )}
+      {canFail && (
+        <p className="forecast__risk">
+          Если отобьют — каждая рота −1 прочности{canRout ? ', если разобьют — −2' : ''}.
+          {canRout && dieRouted.length > 0 && ` При разгроме погибнут: ${dieRouted.join(', ')}.`}
+          {!canRout && dieRepelled.length > 0 && ` Погибнут: ${dieRepelled.join(', ')}.`}
+        </p>
+      )}
+      {tips.length > 0 && (
+        <ul className="forecast__tips">
+          {tips.map((t) => (
+            <li key={t}>{t}</li>
+          ))}
+        </ul>
+      )}
+      {support.length > 0 && (
+        <p className="forecast__note">
+          В атаке поддержка батарей: +{p.attackSupport} ({support.join(', ')}).
+        </p>
+      )}
+      {p.enemySupportMax + p.hiddenSupportMax > 0 && (
+        <p className="forecast__note">
+          Батареи противника могут добавить обороне до +{p.enemySupportMax + p.hiddenSupportMax}
+          {p.hiddenSupportMax > 0 ? `, из них скрытые — до +${p.hiddenSupportMax}` : ''} (учтено в верхней границе).
+        </p>
+      )}
+      {p.unknown > 0 && (
+        <p className="forecast__note">Скрытых рот: {p.unknown}. Верхняя граница — если под рубашками самые сильные из невскрытых рот противника.</p>
+      )}
+    </div>
   );
 }
 

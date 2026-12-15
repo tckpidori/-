@@ -190,6 +190,20 @@ export interface CombatPreview {
   defenseMax: number;
   /** Сколько защитников скрыто рубашкой. */
   unknown: number;
+  /** Скрытые батареи противника могут добавить обороне до стольких очков (уже в defenseMax, если задан pool). */
+  hiddenSupportMax: number;
+  /** Под рубашкой может оказаться противотанковая пушка, а в атаке идёт техника (+3 обороне). */
+  antitankRisk: boolean;
+}
+
+/**
+  Кто из наземных рот противника скрыт от игрока — по одной записи на роту.
+  Это состав, а не расстановка: где какая рота стоит, отсюда не узнать.
+*/
+export function hiddenRoles(state: GameState, view: PlayerView): string[] {
+  const enemy = enemyOf(view.viewer);
+  const seen = new Map(view.units.map((u) => [u.id, u]));
+  return state.units.filter((u) => u.side === enemy && u.hp > 0 && unitDef(state, u).kind !== 'aircraft' && !seen.get(u.id)?.role).map((u) => u.role);
 }
 
 /** Поддержка снабжения стороны по карте вида (владельцы клеток известны обеим сторонам). */
@@ -212,7 +226,7 @@ function suppliedByMap(map: GameMap, side: Side): Set<string> {
   return out;
 }
 
-export function previewCombat(view: PlayerView, unitIds: string[], target: string, ownSupport = 0): CombatPreview {
+export function previewCombat(view: PlayerView, unitIds: string[], target: string, ownSupport = 0, pool?: string[]): CombatPreview {
   const side = view.viewer;
   const enemy = enemyOf(side);
   const targetTile = view.map.tiles[keyToCoord(target).row * 8 + keyToCoord(target).col];
@@ -225,7 +239,8 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
   for (const u of attackers) {
     const def = unitDef(view, { side, role: u.role! });
     let v = def.attack ?? 0;
-    if (def.kind === 'vehicle') v += view.weather === 'rain' && targetTile.terrain === 'field' ? Math.min(0, terrain.vehicleAttackMod) : terrain.vehicleAttackMod;
+    if (def.kind === 'vehicle')
+      v += view.weather === 'rain' && targetTile.terrain === 'field' ? Math.min(0, terrain.vehicleAttackMod) : terrain.vehicleAttackMod;
     if (def.traits?.includes('assault') && ['city', 'ruins', 'village'].includes(targetTile.terrain)) v += 2;
     if (u.battered) v -= 1;
     if (!ownSupply.has(u.at)) v -= 1;
@@ -267,6 +282,26 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
     }
   }
   const min = known + (holds ? terrain.defenseBonus : 0) + fort - unsupplied;
-  const max = known + unknown * worst + (holds || unknown > 0 ? terrain.defenseBonus : 0) + fort - unsupplied + enemySupportMax;
-  return { attack, attackSupport: ownSupport, enemySupportMax, defenseMin: Math.max(0, min), defenseMax: Math.max(0, max), unknown };
+  // pool — кто у противника ещё не вскрыт: худший случай — самые сильные из них, плюс скрытые батареи.
+  const hidden = (pool ?? []).map((role) => unitDef(view, { side: enemy, role }));
+  const strongest = pool
+    ? hidden
+        .map((d) => d.defense + (vehicles && d.traits?.includes('antitank') ? 3 : 0))
+        .sort((x, y) => y - x)
+        .slice(0, unknown)
+        .reduce((sum, v) => sum + v, 0)
+    : unknown * worst;
+  const max = known + strongest + (holds || unknown > 0 ? terrain.defenseBonus : 0) + fort - unsupplied + enemySupportMax;
+  const hiddenSupportMax = hidden.reduce((sum, d) => sum + (d.kind === 'artillery' ? (d.support ?? 0) : 0), 0);
+  const antitankRisk = vehicles && unknown > 0 && (pool ? hidden.some((d) => d.traits?.includes('antitank')) : true);
+  return {
+    attack,
+    attackSupport: ownSupport,
+    enemySupportMax,
+    hiddenSupportMax,
+    antitankRisk,
+    defenseMin: Math.max(0, min),
+    defenseMax: Math.max(0, max + hiddenSupportMax),
+    unknown,
+  };
 }
