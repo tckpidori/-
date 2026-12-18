@@ -63,20 +63,38 @@
   z-index: 3;
 }
 
-.tile--field { --tile-fallback: #a7b56b; }
-.tile--forest { --tile-fallback: #4f6d34; }
-.tile--village { --tile-fallback: #8a9a5c; }
-.tile--city { --tile-fallback: #a5765a; }
-.tile--ruins { --tile-fallback: #8b8178; }
-.tile--height { --tile-fallback: #8a9152; }
-.tile--swamp { --tile-fallback: #5f7356; }
+.tile--field {
+  --tile-fallback: #a7b56b;
+}
+.tile--forest {
+  --tile-fallback: #4f6d34;
+}
+.tile--village {
+  --tile-fallback: #8a9a5c;
+}
+.tile--city {
+  --tile-fallback: #a5765a;
+}
+.tile--ruins {
+  --tile-fallback: #8b8178;
+}
+.tile--height {
+  --tile-fallback: #8a9152;
+}
+.tile--swamp {
+  --tile-fallback: #5f7356;
+}
 .tile--river,
 .tile--bridge,
-.tile--pontoon { --tile-fallback: #5e9bbf; }
+.tile--pontoon {
+  --tile-fallback: #5e9bbf;
+}
 .tile--station,
 .tile--command,
 .tile--hq,
-.tile--airfield { --tile-fallback: #94a568; }
+.tile--airfield {
+  --tile-fallback: #94a568;
+}
 
 .tile--river {
   cursor: default;
@@ -94,9 +112,7 @@
 }
 
 .tile.is-unsupplied {
-  background-image:
-    repeating-linear-gradient(135deg, rgb(20 12 8 / 0.6) 0 5px, transparent 5px 12px),
-    var(--tile-art);
+  background-image: repeating-linear-gradient(135deg, rgb(20 12 8 / 0.6) 0 5px, transparent 5px 12px), var(--tile-art);
 }
 
 /* — Ключевая точка: золотой жетон — */
@@ -108,9 +124,7 @@
   width: 22%;
   aspect-ratio: 1;
   border-radius: 50%;
-  background:
-    radial-gradient(circle, #1f2522 0 24%, transparent 25%),
-    radial-gradient(circle at 35% 30%, #ffe08a, var(--gold) 60%, #a77b17);
+  background: radial-gradient(circle, #1f2522 0 24%, transparent 25%), radial-gradient(circle at 35% 30%, #ffe08a, var(--gold) 60%, #a77b17);
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.6);
 }
 
@@ -339,9 +353,183 @@
   background: rgb(18 16 14 / 0.88);
 }
 
-.badge--mines { color: #ffcf6e; }
-.badge--suppressed { color: #fff; background: #b4361f; }
-.badge--damaged { color: #fff; background: #5a4a3c; }
-.badge--smoke { color: #2a2a2a; background: #d9d6cc; }
-.badge--pontoon { color: #fff; background: #4d6b55; }
-.badge--build { color: var(--on-gold); background: var(--gold); }
+.badge--mines {
+  color: #ffcf6e;
+}
+.badge--suppressed {
+  color: #fff;
+  background: #b4361f;
+}
+.badge--damaged {
+  color: #fff;
+  background: #5a4a3c;
+}
+.badge--smoke {
+  color: #2a2a2a;
+  background: #d9d6cc;
+}
+.badge--pontoon {
+  color: #fff;
+  background: #4d6b55;
+}
+.badge--build {
+  color: var(--on-gold);
+  background: var(--gold);
+}
+
+/* — Прогноз атаки на клетке-цели — */
+
+.verdict {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  width: calc(var(--cell) * 0.42);
+  aspect-ratio: 1;
+  font: 700 calc(var(--cell) * 0.26) / 1 var(--display);
+  color: #fff;
+  border: 2px solid rgb(0 0 0 / 0.7);
+  border-radius: 50%;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.6);
+  transform: translate(-50%, -62%);
+  pointer-events: none;
+}
+
+.verdict--win {
+  background: #3f9a4a;
+}
+.verdict--risk {
+  color: #1d1606;
+  background: #e9b949;
+}
+.verdict--lose {
+  background: #c8432c;
+}
+
+/* — Эффекты боя — */
+
+.fx {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.fx__burst {
+  position: absolute;
+  inset: 8%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(255 236 170 / 0.95) 0 18%, rgb(255 140 40 / 0.75) 34%, rgb(200 40 10 / 0.35) 55%, transparent 70%);
+  animation: fx-burst 1s ease-out forwards;
+}
+
+.fx--air .fx__burst {
+  background: radial-gradient(circle, rgb(255 250 220 / 0.95) 0 14%, rgb(255 170 60 / 0.7) 30%, rgb(120 120 120 / 0.4) 55%, transparent 72%);
+}
+
+.fx--loss .fx__burst {
+  inset: 0;
+  border-radius: 0;
+  background: rgb(200 40 20 / 0.45);
+  animation: fx-flash 1.2s ease-out forwards;
+}
+
+@keyframes fx-flash {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.tile:has(.fx--attack) .tile__units,
+.tile:has(.fx--fire) .tile__units,
+.tile:has(.fx--air) .tile__units {
+  animation: fx-shake 0.45s ease-in-out;
+}
+
+.fx--attack .fx__burst {
+  inset: -6%;
+  background:
+    radial-gradient(circle, transparent 40%, rgb(255 110 60 / 0.85) 46%, transparent 56%),
+    radial-gradient(circle, rgb(255 230 160 / 0.9) 0 16%, rgb(255 120 40 / 0.6) 32%, transparent 60%);
+}
+
+.fx__dmg {
+  position: absolute;
+  top: 18%;
+  left: 50%;
+  display: grid;
+  justify-items: center;
+  font: 700 calc(var(--cell) * 0.3) / 1 var(--display);
+  color: #ffdf6b;
+  text-shadow:
+    0 0 3px #000,
+    0 2px 4px #000;
+  transform: translateX(-50%);
+  animation: fx-rise 1.8s ease-out forwards;
+}
+
+.fx__dmg small {
+  font: 600 calc(var(--cell) * 0.15) / 1.1 var(--font);
+  color: #ff8a70;
+}
+
+@keyframes fx-burst {
+  from {
+    opacity: 1;
+    transform: scale(0.2);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+}
+
+@keyframes fx-rise {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 30%) scale(0.6);
+  }
+  15% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1.15);
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -45%);
+  }
+}
+
+@keyframes fx-shake {
+  20% {
+    transform: translate(-3%, 1%);
+  }
+  40% {
+    transform: translate(3%, -1%);
+  }
+  60% {
+    transform: translate(-2%, 0);
+  }
+  80% {
+    transform: translate(2%, 1%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fx,
+  .fx__burst,
+  .fx__dmg {
+    animation-duration: 0.01s;
+  }
+
+  .fx__dmg {
+    animation: none;
+  }
+}

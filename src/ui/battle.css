@@ -212,6 +212,7 @@
 }
 
 .stage {
+  position: relative;
   /* карта — квадрат: во всю ширину, но так, чтобы пульту осталось не меньше 15rem */
   --map: min(100cqw - 0.8rem, 100cqh - 16rem);
 }
@@ -608,11 +609,21 @@
 }
 
 .forecast--routedAttack,
-.forecast--repelled { --tone: #ff7a5c; }
-.forecast--broken { --tone: #e9b949; }
-.forecast--rout { --tone: #7fce77; }
-.forecast--fire { --tone: #ff9f4d; }
-.forecast--air { --tone: #7fc4f5; }
+.forecast--repelled {
+  --tone: #ff7a5c;
+}
+.forecast--broken {
+  --tone: #e9b949;
+}
+.forecast--rout {
+  --tone: #7fce77;
+}
+.forecast--fire {
+  --tone: #ff9f4d;
+}
+.forecast--air {
+  --tone: #7fc4f5;
+}
 
 .forecast__nums {
   display: flex;
@@ -1009,7 +1020,9 @@
 
 .hcard.is-selected {
   transform: translateY(-4px);
-  box-shadow: 0 0 0 3px var(--gold), 0 4px 10px rgb(0 0 0 / 0.7);
+  box-shadow:
+    0 0 0 3px var(--gold),
+    0 4px 10px rgb(0 0 0 / 0.7);
 }
 
 .hcard.is-blocked {
@@ -1021,14 +1034,30 @@
   outline-offset: -5px;
 }
 
-.hcard--infantry { --cat: var(--cat-infantry); }
-.hcard--gun { --cat: var(--cat-gun); }
-.hcard--vehicle { --cat: var(--cat-vehicle); }
-.hcard--artillery { --cat: var(--cat-artillery); }
-.hcard--aircraft { --cat: var(--cat-aircraft); }
-.hcard--decoy { --cat: var(--cat-decoy); }
-.hcard--tactic { --cat: var(--cat-tactic); }
-.hcard--reaction { --cat: var(--cat-reaction); }
+.hcard--infantry {
+  --cat: var(--cat-infantry);
+}
+.hcard--gun {
+  --cat: var(--cat-gun);
+}
+.hcard--vehicle {
+  --cat: var(--cat-vehicle);
+}
+.hcard--artillery {
+  --cat: var(--cat-artillery);
+}
+.hcard--aircraft {
+  --cat: var(--cat-aircraft);
+}
+.hcard--decoy {
+  --cat: var(--cat-decoy);
+}
+.hcard--tactic {
+  --cat: var(--cat-tactic);
+}
+.hcard--reaction {
+  --cat: var(--cat-reaction);
+}
 
 .hcard__cost {
   position: absolute;
@@ -1486,8 +1515,12 @@ label.sheet__row > span {
   text-transform: uppercase;
 }
 
-.victory--attacker h2 { color: var(--attacker-text); }
-.victory--defender h2 { color: var(--defender-text); }
+.victory--attacker h2 {
+  color: var(--attacker-text);
+}
+.victory--defender h2 {
+  color: var(--defender-text);
+}
 
 .victory__stats {
   display: grid;
@@ -1517,4 +1550,68 @@ label.sheet__row > span {
   flex-wrap: wrap;
   gap: 0.6rem;
   justify-content: center;
+}
+
+/* — Итог боя поверх карты — */
+
+.fxbanner {
+  --tone: var(--gold);
+  position: absolute;
+  top: 12%;
+  left: 50%;
+  z-index: 30;
+  display: grid;
+  gap: 0.1rem;
+  justify-items: center;
+  min-width: min(18rem, 80%);
+  padding: 0.6rem 1.2rem 0.7rem;
+  text-align: center;
+  pointer-events: none;
+  background: rgb(14 18 15 / 0.92);
+  border: 2px solid var(--tone);
+  border-radius: 0.6rem;
+  box-shadow: 0 0.6rem 2rem rgb(0 0 0 / 0.7);
+  transform: translateX(-50%);
+  animation:
+    banner-in 0.25s ease-out,
+    banner-out 0.4s ease-in 2.6s forwards;
+}
+
+.fxbanner--good {
+  --tone: #7fce77;
+}
+.fxbanner--bad {
+  --tone: #ff6a4d;
+}
+
+.fxbanner b {
+  font: 600 1.35rem / 1.1 var(--display);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--tone);
+}
+
+.fxbanner span {
+  font-size: 0.9rem;
+  white-space: pre-line;
+  color: var(--muted);
+}
+
+@keyframes banner-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -0.6rem) scale(0.92);
+  }
+}
+
+@keyframes banner-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fxbanner {
+    animation: none;
+  }
 }

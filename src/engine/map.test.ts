@@ -22,9 +22,12 @@ describe('карта сценария «Стандартный»', () => {
       expect(t.terrain).toBe('city');
       expect(t.keyPoint).toBe(true);
     }
-    expect(map.tiles.filter((t) => t.keyPoint).map((t) => coordToKey(t.coord)).sort()).toEqual(
-      ['B6', 'D5', 'D6', 'E5', 'E6', 'G5'],
-    );
+    expect(
+      map.tiles
+        .filter((t) => t.keyPoint)
+        .map((t) => coordToKey(t.coord))
+        .sort(),
+    ).toEqual(['B6', 'D5', 'D6', 'E5', 'E6', 'G5']);
   });
 
   it('считает соседей по сторонам и дистанцию Чебышёва', () => {
@@ -36,12 +39,14 @@ describe('карта сценария «Стандартный»', () => {
 
 describe('колоды', () => {
   it('основная — 40 карт, резерв — 15', () => {
-    expect(deckSize(MAIN_DECK)).toBe(40);
-    expect(deckSize(RESERVE_DECK)).toBe(15);
+    for (const side of ['attacker', 'defender'] as const) {
+      expect(deckSize(MAIN_DECK[side])).toBe(40);
+      expect(deckSize(RESERVE_DECK[side])).toBe(15);
+    }
   });
 
   it('все карты колод существуют', () => {
-    for (const id of [...Object.keys(MAIN_DECK), ...Object.keys(RESERVE_DECK)]) {
+    for (const id of [...Object.values(MAIN_DECK), ...Object.values(RESERVE_DECK)].flatMap((d) => Object.keys(d))) {
       expect(CARDS[id], id).toBeDefined();
     }
   });

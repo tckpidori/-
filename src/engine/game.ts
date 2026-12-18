@@ -126,8 +126,8 @@ export function newGame(options: NewGameOptions = {}): GameState {
   log(state, `Погода на сутки 1: ${WEATHER_NAMES[state.weather]}.`);
   for (const side of ['attacker', 'defender'] as Side[]) {
     const c = state.cards[side];
-    c.deck = shuffle(state, expandDeck(MAIN_DECK));
-    c.reserve = shuffle(state, expandDeck(RESERVE_DECK));
+    c.deck = shuffle(state, expandDeck(MAIN_DECK[side]));
+    c.reserve = shuffle(state, expandDeck(RESERVE_DECK[side]));
     draw(state, side, RULES.startHand, 'main');
   }
   if (options.setup) {
@@ -224,11 +224,14 @@ function handCard(state: GameState, side: Side, uid: string): CardInst {
   return card;
 }
 
-/** Убрать сыгранную карту из руки: обычная уходит в сброс, карта эшелона — исчезает. */
-function spendCard(state: GameState, side: Side, card: CardInst) {
+/**
+  Убрать сыгранную карту из руки. Тактика и реакция уходят в сброс и вернутся в колоду;
+  выложенная рота и карта эшелона уходят из игры — подкрепления конечны.
+*/
+function spendCard(state: GameState, side: Side, card: CardInst, deployed = false) {
   const c = state.cards[side];
   c.hand = c.hand.filter((x) => x.uid !== card.uid);
-  if (!card.free) c.discard.push(card.cardId);
+  if (!card.free && !deployed) c.discard.push(card.cardId);
 }
 
 /** Цена карты в ⛽ для стороны (юниты — по национальному профилю, эшелон — бесплатно). */
@@ -594,7 +597,7 @@ export function defenseValue(
     const def = unitDef(state, d);
     v += def.defense;
     if (def.kind === 'infantry' || def.kind === 'gun') holds = true;
-    if (vehiclesAttack && def.traits?.includes('antitank')) v += 3;
+    if (vehiclesAttack && def.traits?.includes('antitank')) v += RULES.combat.antitank;
   }
   if (holds) v += TERRAIN[target.terrain].defenseBonus;
   if (target.forts.includes('trench')) v += 1;
@@ -615,7 +618,7 @@ function defenseParts(
 ): string[] {
   const parts = defenders.map((d) => {
     const def = unitDef(state, d);
-    return `${def.title} ${def.defense}${vehiclesAttack && def.traits?.includes('antitank') ? ' +3 против техники' : ''}`;
+    return `${def.title} ${def.defense}${vehiclesAttack && def.traits?.includes('antitank') ? ` +${RULES.combat.antitank} против техники` : ''}`;
   });
   const holds = defenders.some((d) => ['infantry', 'gun'].includes(unitDef(state, d).kind));
   const bonus = TERRAIN[target.terrain].defenseBonus;
@@ -689,10 +692,10 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
   const night = hasNightAttack(state, side);
   const ownSupport = supportUnits(state, side, action.target);
   const enemySupport = supportUnits(state, enemy, action.target);
-  const supportSum = (list: Unit[]) => list.reduce((sum, b) => sum + (unitDef(state, b).support ?? 0), 0);
+  const supportSum = (list: Unit[]) => Math.min(RULES.combat.supportCap, list.reduce((sum, b) => sum + (unitDef(state, b).support ?? 0), 0));
   const attack =
     units.reduce((sum, u) => sum + unitAttackValue(state, u, target, supplied[side].has(u.at), night), 0) + supportSum(ownSupport) + (night ? 1 : 0);
-  const reactionBonus = reaction === 'noStepBack' ? 2 : reaction === 'barrage' ? 3 : 0;
+  const reactionBonus = reaction === 'noStepBack' ? 2 : reaction === 'barrage' ? 3 : reaction === 'counterattack' ? 1 : 0;
   const defense = defenseValue(state, defenders, target, vehicles, supplied[enemy].has(action.target)) + supportSum(enemySupport) + reactionBonus;
   const diff = attack - defense;
   const outcome = defenders.every((d) => unitDef(state, d).kind === 'decoy') ? 'rout' : outcomeOf(diff);
@@ -716,6 +719,8 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
       damage(state, u, loss);
       u.battered = true;
     }
+    // Отбитая атака всё равно бьёт по обороне: 1 урона самой ценной роте.
+    if (outcome === 'repelled') distribute(state, defenders, 1);
     for (const s of sources) state.suppressed[s] = nextTurnOf(state, side);
     removeDead(state, reaction === 'counterattack' ? 'контратака' : OUTCOME_NAMES[outcome]);
     return;
@@ -829,7 +834,7 @@ export function computeCombat(state: GameState, action: AttackAction): CombatRes
   const { units, target } = attackGroup(state, action);
   const ownSupply = suppliedTiles(state.map, side);
   const defenders = groundAt(state, action.target).filter((u) => u.side === enemy);
-  const support = (list: Unit[]) => list.reduce((sum, b) => sum + (unitDef(state, b).support ?? 0), 0);
+  const support = (list: Unit[]) => Math.min(RULES.combat.supportCap, list.reduce((sum, b) => sum + (unitDef(state, b).support ?? 0), 0));
   const attackSupport = support(supportUnits(state, side, action.target));
   const defenseSupport = support(supportUnits(state, enemy, action.target));
   const night = hasNightAttack(state, side);
@@ -991,7 +996,8 @@ function resolveFire(state: GameState, action: FireAction) {
     // Выстрел в артподготовку не мешает поддержке в первом ходу.
     if (!prep) b.firedTurn = state.turn;
     reveal(state, b);
-    if (unitDef(state, b).rocket && !prep) b.reloadUntil = nextTurnOf(state, side);
+    // Перезарядка: батарея пропускает свои следующие ходы (реактивная — на один больше).
+    if (!prep) b.reloadUntil = nextTurnOf(state, side) + 2 * (RULES.fireReload - 1 + (unitDef(state, b).rocket ? 1 : 0));
   }
   const names = batteries.map((b) => unitDef(state, b).title).join(', ');
   log(state, `${prep ? 'Артподготовка. ' : ''}${names}: огонь по ${action.target}, урон ${total}.`);
@@ -1149,8 +1155,8 @@ export function sortieTargets(state: GameState, unitIds: string[], visible?: Set
   for (const t of state.map.tiles) {
     const key = coordToKey(t.coord);
     if (t.owner === side || distance(from, t.coord) > radius || isSmoked(state, key)) continue;
-    const ok = seen.has(key) || roles.includes('recon') || (roles.includes('bomber') && (INFRASTRUCTURE.includes(t.terrain) || !!airfieldAt(state, key)));
-    if (ok) out.add(key);
+    // Лётчики ищут цель сами: бить можно по любой вражеской клетке в радиусе, не только по видимой с земли.
+    if (t.owner || seen.has(key) || roles.includes('recon')) out.add(key);
   }
   return out;
 }
@@ -1158,7 +1164,7 @@ export function sortieTargets(state: GameState, unitIds: string[], visible?: Set
 /** Истребители противника, которые могут перехватить налёт на клетку. */
 /** Радиус самолёта с учётом облачности. */
 export function airRadius(state: GameState, u: Unit): number {
-  return (unitDef(state, u).radius ?? 0) - (state.weather === 'cloudy' ? 1 : 0);
+  return (unitDef(state, u).radius ?? 0) - (state.weather === 'cloudy' || state.weather === 'fog' ? 1 : 0);
 }
 
 export function interceptors(state: GameState, side: Side, target: string): Unit[] {
@@ -1334,7 +1340,8 @@ function playTactic(state: GameState, uid: string, target?: string) {
     if (!target || !tacticTargets(state, card.cardId).has(target)) throw new Error(`«${def.name}»: выберите подходящую свою клетку`);
   }
   s.supply -= cost;
-  spendCard(state, side, card);
+  // «Подход резервов» уходит из игры: иначе бесплатная карта добирала бы саму себя по кругу.
+  spendCard(state, side, card, card.cardId === 'reserves');
   const where = target ? ` на ${target}` : '';
   log(state, `${SIDE_NAMES[side]} разыгрывает «${def.name}»${where}.`);
   switch (card.cardId) {
@@ -1693,8 +1700,10 @@ export function applyAction(prev: GameState, action: Action): GameState {
       if (!deployTargets(state, side, cdef.unitId!).has(action.at)) {
         throw new Error(`Сюда нельзя выложить ${def.title}`);
       }
+      // Выложить роту — приказ (кроме эшелона): подкрепления спорят за приказы с атакой и огнём.
+      if (!card.free) spendOrders(state, [action.at]);
       s.supply -= cost;
-      spendCard(state, side, card);
+      spendCard(state, side, card, true);
       addUnit(state, side, cdef.unitId!, action.at, true);
       log(state, `Выложен ${def.title} на ${action.at}${cost ? ` (−${cost} ⛽)` : ' (эшелон)'}.`, side);
       break;

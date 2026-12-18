@@ -208,9 +208,9 @@ export function isNight(state: Pick<GameState, 'round'>): boolean {
   return timeOf(state).part === 2;
 }
 
-/** Авиация не летает: ночь, дождь, туман. */
+/** Авиация не летает: ночь, дождь. */
 export function noFlying(state: Pick<GameState, 'round' | 'weather'>): boolean {
-  return isNight(state) || state.weather === 'rain' || state.weather === 'fog';
+  return isNight(state) || state.weather === 'rain';
 }
 
 /** Клетка под дымовой завесой стороны. */

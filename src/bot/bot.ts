@@ -29,8 +29,8 @@ import { getPlayerView, previewCombat, type PlayerView, type ViewUnit } from '..
 export const BOT_WEIGHTS = {
   /** Минимальная оценка, ради которой бот вообще что-то делает. */
   threshold: 0.6,
-  /** Атаковать, если средний прогноз (атака − середина диапазона обороны) не меньше этого. */
-  attackMargin: 1,
+  /** Атаковать, если средний прогноз (атака − середина диапазона обороны) не меньше этого: Атакующему — смелее, Обороне — осторожнее. */
+  attackMargin: { attacker: 1, defender: 2 },
   attackSure: 14,
   attackLikely: 7,
   tileValue: 3,
@@ -261,7 +261,7 @@ function scoreAttack(ctx: Ctx, action: AttackAction): number {
   const sources = new Set(action.unitIds.map((id) => unitById(ctx, id).at)).size;
   const cost = sources * 1.2 + action.unitIds.length * 0.3;
   if (worst >= 1) return w.attackSure + tileValue(t) * w.tileValue + Math.min(worst, 4) - cost;
-  if (mid >= w.attackMargin) return w.attackLikely + tileValue(t) * 2 + mid - cost - p.unknown;
+  if (mid >= w.attackMargin[ctx.side]) return w.attackLikely + tileValue(t) * 2 + mid - cost - p.unknown;
   return -10;
 }
 
@@ -368,7 +368,9 @@ function scoreTactic(ctx: Ctx, cardId: string, target: string | undefined, legal
     }
     case 'smoke': {
       if (!target) return 0;
-      const exposed = ctx.enemyBatteries.some((b) => b.role && distance(keyToCoord(b.at), keyToCoord(target)) <= (unitDef(ctx.view, { side: ctx.enemy, role: b.role }).range ?? 0));
+      const exposed = ctx.enemyBatteries.some(
+        (b) => b.role && distance(keyToCoord(b.at), keyToCoord(target)) <= (unitDef(ctx.view, { side: ctx.enemy, role: b.role }).range ?? 0),
+      );
       if (!exposed) return 0;
       const value = groundOf(ctx.view, target, ctx.side).reduce((s, u) => s + defOf(ctx, u).cost, 0);
       return value * 0.25;
@@ -462,9 +464,10 @@ function chooseReaction(state: GameState, legal: Action[]): Action {
     if (a.type !== 'react' || !a.uid) continue;
     const card = state.cards[enemyOf(state.active)].hand.find((c) => c.uid === a.uid)!;
     let score = 0;
-    if (card.cardId === 'noStepBack' && lost) score = outcomeOf(r.diff - 2) === 'repelled' || outcomeOf(r.diff - 2) === 'routedAttack' ? 10 : tile.keyPoint ? 5 : 0;
+    if (card.cardId === 'noStepBack' && lost)
+      score = outcomeOf(r.diff - 2) === 'repelled' || outcomeOf(r.diff - 2) === 'routedAttack' ? 10 : tile.keyPoint ? 5 : 0;
     if (card.cardId === 'barrage' && lost) score = outcomeOf(r.diff - 3) === 'repelled' || outcomeOf(r.diff - 3) === 'routedAttack' ? 11 : 3;
-    if (card.cardId === 'counterattack' && !lost) score = 3 + action.unitIds.length;
+    if (card.cardId === 'counterattack') score = !lost ? 3 + action.unitIds.length : outcomeOf(r.diff - 1) === 'repelled' ? 8 : 0;
     if (card.cardId === 'fallBack' && r.outcome === 'rout') score = 4;
     if (score > best.score) best = { action: a, score };
   }

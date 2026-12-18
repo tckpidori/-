@@ -192,7 +192,7 @@ export interface CombatPreview {
   unknown: number;
   /** Скрытые батареи противника могут добавить обороне до стольких очков (уже в defenseMax, если задан pool). */
   hiddenSupportMax: number;
-  /** Под рубашкой может оказаться противотанковая пушка, а в атаке идёт техника (+3 обороне). */
+  /** Под рубашкой может оказаться противотанковая пушка, а в атаке идёт техника (+RULES.combat.antitank обороне). */
   antitankRisk: boolean;
 }
 
@@ -261,18 +261,18 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
       continue;
     }
     const def = unitDef(view, { side: enemy, role: d.role });
-    known += def.defense + (vehicles && def.traits?.includes('antitank') ? 3 : 0);
+    known += def.defense + (vehicles && def.traits?.includes('antitank') ? RULES.combat.antitank : 0);
     if (def.kind === 'infantry' || def.kind === 'gun') holds = true;
   }
   const roster = Object.keys(ROSTERS[view.sides[enemy].nation])
     .map((role) => unitDef(view, { side: enemy, role }))
     .filter((d) => d.kind !== 'aircraft');
-  const worst = Math.max(...roster.map((d) => d.defense + (vehicles && d.traits?.includes('antitank') ? 3 : 0)));
+  const worst = Math.max(...roster.map((d) => d.defense + (vehicles && d.traits?.includes('antitank') ? RULES.combat.antitank : 0)));
   let fort = 0;
   if (targetTile.forts.includes('trench')) fort += 1;
   if (targetTile.forts.includes('bunker')) fort += 2;
   const unsupplied = suppliedByMap(view.map, enemy).has(target) ? 0 : 1;
-  attack += ownSupport;
+  attack += Math.min(RULES.combat.supportCap, ownSupport);
   let enemySupportMax = 0;
   for (const u of view.units) {
     if (u.side !== enemy || !u.role || u.at === target) continue;
@@ -286,22 +286,22 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
   const hidden = (pool ?? []).map((role) => unitDef(view, { side: enemy, role }));
   const strongest = pool
     ? hidden
-        .map((d) => d.defense + (vehicles && d.traits?.includes('antitank') ? 3 : 0))
+        .map((d) => d.defense + (vehicles && d.traits?.includes('antitank') ? RULES.combat.antitank : 0))
         .sort((x, y) => y - x)
         .slice(0, unknown)
         .reduce((sum, v) => sum + v, 0)
     : unknown * worst;
-  const max = known + strongest + (holds || unknown > 0 ? terrain.defenseBonus : 0) + fort - unsupplied + enemySupportMax;
   const hiddenSupportMax = hidden.reduce((sum, d) => sum + (d.kind === 'artillery' ? (d.support ?? 0) : 0), 0);
+  const max = known + strongest + (holds || unknown > 0 ? terrain.defenseBonus : 0) + fort - unsupplied + Math.min(RULES.combat.supportCap, enemySupportMax + hiddenSupportMax);
   const antitankRisk = vehicles && unknown > 0 && (pool ? hidden.some((d) => d.traits?.includes('antitank')) : true);
   return {
     attack,
-    attackSupport: ownSupport,
+    attackSupport: Math.min(RULES.combat.supportCap, ownSupport),
     enemySupportMax,
     hiddenSupportMax,
     antitankRisk,
     defenseMin: Math.max(0, min),
-    defenseMax: Math.max(0, max + hiddenSupportMax),
+    defenseMax: Math.max(0, max),
     unknown,
   };
 }

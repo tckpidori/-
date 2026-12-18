@@ -14,6 +14,10 @@ export const RULES = {
   combat: {
     routedAttackAt: -3, // ≤ −3: атака разбита
     rout: 3, // ≥ 3: разгром обороны
+    /** ПТ-пушка против атаки с техникой (в ТЗ +3; +2 — после жалобы «танки слабые», см. DECISIONS). */
+    antitank: 2,
+    /** Поддержка батарей в одном бою — не больше стольких очков с каждой стороны. */
+    supportCap: 3,
   },
   observation: {
     base: 2,
@@ -29,6 +33,8 @@ export const RULES = {
     fieldAirfieldCost: 4,
     fieldAirfieldCapacity: 2,
   },
+  /** Батарея после выстрела пропускает столько своих ходов (реактивная — на 1 больше). Артподготовка не в счёт. */
+  fireReload: 1,
   /** Очки укреплений Обороны (в ТЗ 5 — 12; 14 — после появления сапёров, см. DECISIONS). */
   fortificationPoints: 14,
   fortificationCost: { trench: 1, mines: 2, bunker: 3, obstacle: 1 },

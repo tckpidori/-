@@ -12,6 +12,7 @@ import {
   isAircraft,
   isSuppressed,
   moveTargets,
+  ordersAvailable,
   planeReady,
   reactionOptions,
   rebaseTargets,
@@ -116,7 +117,7 @@ export function getLegalActions(state: GameState, side: Side): Action[] {
     const def = CARDS[card.cardId];
     if (def.type === 'reaction' || cardCost(state, side, card) > supply) continue;
     if (def.type === 'unit') {
-      for (const at of deployTargets(state, side, def.unitId!)) out.push({ type: 'deploy', uid: card.uid, at });
+      for (const at of deployTargets(state, side, def.unitId!)) if (card.free || ordersAvailable(state, [at])) out.push({ type: 'deploy', uid: card.uid, at });
     } else if (TARGETED_TACTICS.includes(card.cardId)) {
       for (const target of tacticTargets(state, card.cardId)) out.push({ type: 'play', uid: card.uid, target });
     } else {

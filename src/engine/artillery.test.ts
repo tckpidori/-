@@ -22,13 +22,13 @@ const unit = (s: GameState, id: string) => s.units.find((u) => u.id === id);
 describe('артиллерия: огонь', () => {
   it('урон = огонь − укрытие, минимум 1; распределение с самого дорогого; клетка подавлена', () => {
     const s = empty();
-    const gun = place(s, 'attacker', 'divgun', 'E2'); // огонь 3
+    const gun = place(s, 'attacker', 'howitzer', 'D2'); // огонь 4
     place(s, 'attacker', 'rifle', 'E3'); // глаза
     const tank = place(s, 'defender', 'mediumtank', 'F3', 3); // Pz.IV: дороже
     const rifle = place(s, 'defender', 'rifle', 'F3');
     const next = applyAction(s, { type: 'fire', target: 'F3', unitIds: [gun] });
-    // Лес: укрытие 1 → урон 2: по 1 танку и пехоте.
-    expect(unit(next, tank)!.hp).toBe(2);
+    // Лес: укрытие 1 → урон 3: 2 по танку, 1 по пехоте.
+    expect(unit(next, tank)!.hp).toBe(1);
     expect(unit(next, rifle)!.hp).toBe(1);
     expect(isSuppressed(next, 'F3')).toBe(true);
     expect(isRevealed(next, unit(next, gun)!)).toBe(true);
@@ -121,7 +121,7 @@ describe('РСЗО и снабжение', () => {
     expect(() => applyAction(s, { type: 'fire', target: 'G3', unitIds: [rocket] })).toThrow(/перезаряжается/);
   });
 
-  it('без снабжения батарея стреляет через ход', () => {
+  it('батарея после выстрела пропускает свой ход (без снабжения — тоже)', () => {
     let s = empty();
     // Отрезанная батарея: Оборона держит всё вокруг? Проще: Атакующий без снабжения на A3.
     tileOf(s, 'A3').owner = 'attacker';
@@ -130,7 +130,7 @@ describe('РСЗО и снабжение', () => {
     place(s, 'defender', 'rifle', 'B3');
     s = applyAction(s, { type: 'fire', target: 'B3', unitIds: [mortar] });
     s = applyAction(applyAction(s, { type: 'endTurn' }), { type: 'endTurn' });
-    expect(() => applyAction(s, { type: 'fire', target: 'B3', unitIds: [mortar] })).toThrow(/через ход/);
+    expect(() => applyAction(s, { type: 'fire', target: 'B3', unitIds: [mortar] })).toThrow(/перезаряжается|через ход/);
   });
 });
 

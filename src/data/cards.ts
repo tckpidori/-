@@ -1,4 +1,4 @@
-import type { CardDef } from '../engine/types';
+import type { CardDef, Side } from '../engine/types';
 import { UNITS } from './units';
 
 const tactics: CardDef[] = [
@@ -47,7 +47,7 @@ const tactics: CardDef[] = [
     type: 'tactic',
     name: 'Подход резервов',
     cost: 0,
-    text: 'Возьми 2 карты из основной колоды и получи +2 снабжения.',
+    text: 'Возьми 2 карты из основной колоды и получи +2 снабжения. После розыгрыша уходит из игры.',
     scheme: 'reserves',
   },
 ];
@@ -65,8 +65,8 @@ const reactions: CardDef[] = [
     id: 'counterattack',
     type: 'reaction',
     name: 'Контратака',
-    cost: 2,
-    text: 'Если атака отбита, каждый атаковавший юнит получает ещё 1 урон.',
+    cost: 1,
+    text: '+1 к обороне. Если атака не прошла (отбита или разбита), каждая атаковавшая рота теряет ещё 1 HP.',
     scheme: 'counterattack',
   },
   {
@@ -99,46 +99,86 @@ const unitCards: CardDef[] = Object.values(UNITS).map((u) => ({
 export const CARD_LIST: CardDef[] = [...unitCards, ...tactics, ...reactions];
 export const CARDS: Record<string, CardDef> = Object.fromEntries(CARD_LIST.map((c) => [c.id, c]));
 
-/** Основная колода — 40 карт (раздел 4.4). */
-export const MAIN_DECK: Record<string, number> = {
-  rifle: 5,
-  assault: 3,
-  recon: 2,
-  sapper: 2,
-  atgun: 2,
-  aagun: 1,
-  lighttank: 2,
-  mediumtank: 2,
-  mortar: 2,
-  divgun: 1,
-  fighter: 1,
-  attackplane: 1,
-  reconplane: 1,
-  nightAttack: 1,
-  smoke: 2,
-  digIn: 2,
-  flank: 1,
-  shootAndScoot: 1,
-  decoy: 2,
-  noStepBack: 1,
-  counterattack: 2,
-  barrage: 2,
-  fallBack: 1,
+/**
+  Основные колоды — по 40 карт (раздел 4.4), у каждой стороны своя.
+  Атакующему реакции почти не нужны (атакуют редко его), поэтому у него больше тактик наступления;
+  у Обороны — больше реакций и окопов. Выложенная рота из игры уходит: подкрепления конечны.
+*/
+export const MAIN_DECK: Record<Side, Record<string, number>> = {
+  attacker: {
+    rifle: 4,
+    assault: 3,
+    recon: 1,
+    sapper: 1,
+    lighttank: 1,
+    mediumtank: 3,
+    mortar: 1,
+    divgun: 1,
+    fighter: 1,
+    attackplane: 1,
+    reconplane: 1,
+    decoy: 2,
+    nightAttack: 3,
+    smoke: 3,
+    digIn: 3,
+    flank: 3,
+    shootAndScoot: 2,
+    reserves: 2,
+    noStepBack: 2,
+    barrage: 2,
+  },
+  defender: {
+    rifle: 8,
+    assault: 1,
+    recon: 1,
+    sapper: 1,
+    atgun: 2,
+    aagun: 1,
+    mediumtank: 2,
+    mortar: 1,
+    divgun: 1,
+    attackplane: 1,
+    reconplane: 1,
+    decoy: 2,
+    smoke: 2,
+    digIn: 3,
+    shootAndScoot: 2,
+    nightAttack: 1,
+    noStepBack: 2,
+    counterattack: 3,
+    barrage: 3,
+    fallBack: 2,
+  },
 };
 
-/** Колода резерва — 15 карт, тянется только ночью. */
-export const RESERVE_DECK: Record<string, number> = {
-  howitzer: 2,
-  rocket: 1,
-  heavytank: 1,
-  mediumtank: 2,
-  bomber: 2,
-  attackplane: 1,
-  fighter: 1,
-  divgun: 1,
-  assault: 2,
-  sapper: 1,
-  reserves: 1,
+/** Колоды резерва — по 15 карт, тянутся только ночью. */
+export const RESERVE_DECK: Record<Side, Record<string, number>> = {
+  attacker: {
+    howitzer: 2,
+    rocket: 1,
+    heavytank: 1,
+    mediumtank: 2,
+    bomber: 1,
+    attackplane: 1,
+    assault: 1,
+    reserves: 2,
+    nightAttack: 2,
+    flank: 2,
+  },
+  defender: {
+    howitzer: 1,
+    rocket: 1,
+    heavytank: 1,
+    divgun: 1,
+    atgun: 1,
+    rifle: 2,
+    mediumtank: 1,
+    bomber: 1,
+    reserves: 2,
+    digIn: 1,
+    barrage: 2,
+    noStepBack: 1,
+  },
 };
 
 export function deckSize(deck: Record<string, number>): number {

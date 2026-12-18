@@ -4,6 +4,8 @@ import { TERRAIN } from '../data/terrain';
 import {
   airfieldAt,
   airfieldProblem,
+  airfieldWorks,
+  isAircraft,
   canAttack,
   cardCost,
   engineerOptions,
@@ -163,6 +165,17 @@ function Advice({ game, view, unsupplied }: GamePanelProps) {
         : 'Приказы закончились, карт по карману нет — завершайте ход.';
 
   const tips: string[] = [];
+  const planes = game.units.filter(
+    (u) => u.side === side && isAircraft(game, u) && !u.acted && u.reloadUntil < game.turn && unitDef(game, u).airRole !== 'fighter',
+  );
+  const bases = [...new Set(planes.map((u) => u.at))].filter((at) => {
+    const af = airfieldAt(game, at);
+    return af && airfieldWorks(game, af, side);
+  });
+  if (bases.length > 0 && !noFlying(view)) {
+    const names = planes.filter((u) => bases.includes(u.at)).map((u) => unitDef(game, u).title);
+    tips.push(`Авиация готова: ${names.join(', ')} на ${bases.join(', ')}. Нажмите на аэродром — и на голубую клетку: налёт стоит 1 приказ.`);
+  }
   const cut = [...new Set(view.units.filter((u) => u.side === side && unsupplied.has(u.at)).map((u) => u.at))].sort();
   if (cut.length > 0) {
     tips.push(`Без снабжения: ${cut.join(', ')}. Там −1 к атаке и обороне, а ночью роты теряют по 1 HP — пробейте путь к своим или отходите.`);
@@ -597,7 +610,10 @@ function AttackForecast({
       );
     }
     if (spare.length > 0) tips.push(`Добавьте роты с ${[...new Set(spare.map((u) => u.at))].join(', ')} — каждая клетка-источник стоит приказ.`);
-    if (p.antitankRisk) tips.push('Под рубашкой может быть противотанковая пушка: против техники она даёт обороне +3. Атака без техники этот бонус снимает.');
+    if (p.antitankRisk)
+      tips.push(
+        `Под рубашкой может быть противотанковая пушка: против техники она даёт обороне +${RULES.combat.antitank}. Атака без техники этот бонус снимает.`,
+      );
   }
 
   return (

@@ -5,6 +5,12 @@ import type { Side, Tile } from '../engine/types';
 import { TERRAIN } from '../data/terrain';
 import './map.css';
 import { art } from './art';
+import type { Fx } from './fx';
+
+/** Прогноз атаки на клетку: возьмём наверняка, риск или не выйдет. */
+export type Verdict = 'win' | 'risk' | 'lose';
+const VERDICT_MARK: Record<Verdict, string> = { win: '✓', risk: '?', lose: '✕' };
+const VERDICT_TITLE: Record<Verdict, string> = { win: 'Атака возьмёт клетку', risk: 'Рискованно: решают скрытые роты', lose: 'Атака не пройдёт' };
 
 const COLS = 'ABCDEFGH';
 const STEP = 100; // шаг клетки в координатах оверлея (поле 800×800)
@@ -57,13 +63,17 @@ export interface MapBoardProps {
   airTargets?: Set<string>;
   /** Клетки без снабжения (оверлей котлов). */
   hatched?: Set<string>;
+  /** Прогноз на клетках-целях атаки. */
+  verdicts?: Map<string, Verdict>;
+  /** Эффекты последнего действия: вспышки и потери. */
+  effects?: Fx[];
   /** Клетки вне обзора. */
   fogged?: Set<string>;
   /** Что нарисовать поверх клетки (юниты). */
   renderContent?: (key: string) => ReactNode;
 }
 
-export function MapBoard({ map, selected, onSelect, targets, attackTargets, fireTargets, airTargets, hatched, fogged, renderContent }: MapBoardProps) {
+export function MapBoard({ map, selected, onSelect, targets, attackTargets, fireTargets, airTargets, hatched, fogged, verdicts, effects, renderContent }: MapBoardProps) {
   const edges = frontEdges(map);
   return (
     <div className="board-frame">
@@ -101,6 +111,24 @@ export function MapBoard({ map, selected, onSelect, targets, attackTargets, fire
             >
               {t.keyPoint && <span className="tile__objective" title="Ключевая точка" />}
               {renderContent?.(key)}
+              {verdicts?.has(key) && (
+                <span className={`verdict verdict--${verdicts.get(key)}`} title={VERDICT_TITLE[verdicts.get(key)!]}>
+                  {VERDICT_MARK[verdicts.get(key)!]}
+                </span>
+              )}
+              {effects
+                ?.filter((f) => f.at === key)
+                .map((f) => (
+                  <span key={f.id} className={`fx fx--${f.kind}`} aria-hidden="true">
+                    <span className="fx__burst" />
+                    {f.dmg > 0 && (
+                      <span className="fx__dmg">
+                        −{f.dmg}
+                        {f.killed > 0 && <small>{f.killed === 1 ? 'рота' : `${f.killed} роты`}</small>}
+                      </span>
+                    )}
+                  </span>
+                ))}
             </button>
           );
         })}

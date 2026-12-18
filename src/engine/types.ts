@@ -114,7 +114,7 @@ export type UnitTrait =
   | 'assault' // +2 атаки в город/руины/деревню
   | 'recon' // обзор +1, вскрывает соседние закрытые клетки
   | 'engineer' // инженерные приказы, проходит мины
-  | 'antitank' // +3 обороны клетки против атаки с техникой
+  | 'antitank' // +RULES.combat.antitank обороны клетки против атаки с техникой
   | 'antiair'; // бьёт самолёты над своей и соседними клетками
 
 export type CardType = 'unit' | 'tactic' | 'reaction';

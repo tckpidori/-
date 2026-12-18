@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { botAction } from '../bot/bot';
 import { CARDS } from '../data/cards';
 import { RULES } from '../data/rules';
@@ -17,6 +17,9 @@ import {
   isSuppressed,
   moveTargets,
   newGame,
+  outcomeOf,
+  supportUnits,
+  unitDef,
   relocateTargets,
   scootTargets,
   SIDE_NAMES,
@@ -32,8 +35,9 @@ import {
 import { coordToKey, keyToCoord, neighbors } from '../engine/map';
 import { suppliedTiles } from '../engine/supply';
 import type { FortId, Tile } from '../engine/types';
-import { getPlayerView, type ViewUnit } from '../engine/vision';
-import { MapBoard } from './MapBoard';
+import { getPlayerView, hiddenRoles, previewCombat, type ViewUnit } from '../engine/vision';
+import { MapBoard, type Verdict } from './MapBoard';
+import { diffFx, type Fx, type FxBanner } from './fx';
 import { GamePanel } from './GamePanel';
 import { BattleMenu, Hud, SPEEDS, type SpeedId } from './Hud';
 import { UnitToken } from './UnitToken';
@@ -191,6 +195,27 @@ function Battle({
     else writeAutosave(game, bots);
   }, [game, bots]);
 
+  // Эффекты действия: вспышка на клетке, потери, плашка с итогом боя.
+  const [fx, setFx] = useState<Fx[]>([]);
+  const [banner, setBanner] = useState<FxBanner | null>(null);
+  const prevGame = useRef(game);
+  useEffect(() => {
+    const prev = prevGame.current;
+    prevGame.current = game;
+    if (prev === game || game.log.length <= prev.log.length) return;
+    const { fx: fresh, banner: b } = diffFx(prev, game, viewer, pv.visible);
+    if (fresh.length) {
+      setFx((list) => [...list, ...fresh]);
+      const ids = new Set(fresh.map((f) => f.id));
+      setTimeout(() => setFx((list) => list.filter((f) => !ids.has(f.id))), 1800);
+    }
+    if (b) {
+      setBanner(b);
+      setTimeout(() => setBanner((cur) => (cur?.id === b.id ? null : cur)), b.detail && /атака/.test(b.detail) ? 3200 : 2000);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [game]);
+
   // Ход бота: по одному действию с паузой, чтобы было видно, что он делает.
   useEffect(() => {
     if (!botTurn || paused) return;
@@ -231,6 +256,7 @@ function Battle({
     const cost = cardCost(game, side, c);
     if (cost > game.sides[side].supply) return `Нужно ${cost} ⛽, есть ${game.sides[side].supply}`;
     if (def.type === 'unit' && deployTargets(game, side, def.unitId!).size === 0) return 'Некуда выложить';
+    if (def.type === 'unit' && !c.free && game.sides[side].orders + game.effects.flankOrders < 1) return 'Нужен приказ: выложить роту стоит 1 приказ';
     if (TARGETED_TACTICS.includes(c.cardId) && tacticTargets(game, c.cardId).size === 0) return 'Нет подходящей своей клетки';
     return null;
   }
@@ -305,6 +331,27 @@ function Battle({
     if (busy) return new Set<string>();
     return attackTargets(game, picked);
   }, [game, picked, card, attackTarget, busy, playing]);
+
+  // Прогноз на каждой клетке-цели: хватит ли выбранных рот, чтобы взять её наверняка.
+  const verdicts = useMemo(() => {
+    const out = new Map<string, Verdict>();
+    if (attackTarget || game.pending) return out;
+    const pool = attacks.size ? hiddenRoles(game, pv) : [];
+    for (const key of attacks) {
+      const ids = picked.filter((id) => {
+        const u = game.units.find((x) => x.id === id);
+        return u && canAttack(game, u) && neighbors(keyToCoord(key)).some((n) => coordToKey(n) === u.at);
+      });
+      if (!ids.length) continue;
+      const own = supportUnits(game, side, key).reduce((sum, b) => sum + (unitDef(game, b).support ?? 0), 0);
+      const p = previewCombat(pv, ids, key, own, pool);
+      const best = outcomeOf(p.attack - p.defenseMin);
+      const worst = outcomeOf(p.attack - p.defenseMax);
+      const wins = (o: string) => o === 'broken' || o === 'rout';
+      out.set(key, wins(worst) ? 'win' : wins(best) ? 'risk' : 'lose');
+    }
+    return out;
+  }, [attacks, attackTarget, game, picked, pv, side]);
 
   function act(action: Action): GameState | null {
     try {
@@ -511,6 +558,12 @@ function Battle({
       <main className="arena">
         <div className="board">
           <div className="stage">
+            {banner && (
+              <div key={banner.id} className={`fxbanner fxbanner--${banner.tone}`} role="status">
+                <b>{banner.text}</b>
+                {banner.detail && <span>{banner.detail}</span>}
+              </div>
+            )}
             <MapBoard
               map={pv.map}
               selected={sortieTarget ?? fireTarget ?? attackTarget ?? tileKey}
@@ -521,6 +574,8 @@ function Battle({
               airTargets={sorties}
               hatched={showSupply ? unsupplied : undefined}
               fogged={fogged}
+              verdicts={verdicts}
+              effects={fx}
               renderContent={(key) => {
                 const here = pv.units.filter((u) => u.at === key);
                 const isPlaneV = (u: ViewUnit) => !!u.role && isAircraft(game, { side: u.side, role: u.role });

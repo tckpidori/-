@@ -7,7 +7,20 @@ import { suppliedTiles } from './supply';
 import type { Side } from './types';
 
 function place(state: GameState, side: Side, role: string, at: string) {
-  state.units.push({ id: `t${state.units.length}`, role, side, at, hp: 2, acted: false, moved: false, battered: false, revealedUntil: 0, firedTurn: 0, supportedTurn: 0, reloadUntil: 0 });
+  state.units.push({
+    id: `t${state.units.length}`,
+    role,
+    side,
+    at,
+    hp: 2,
+    acted: false,
+    moved: false,
+    battered: false,
+    revealedUntil: 0,
+    firedTurn: 0,
+    supportedTurn: 0,
+    reloadUntil: 0,
+  });
   return state.units[state.units.length - 1].id;
 }
 
@@ -135,7 +148,7 @@ describe('снабжение', () => {
 });
 
 describe('выкладка', () => {
-  it('в тыл и на тихие клетки, но не на передний край; списывает снабжение', () => {
+  it('в тыл и на тихие клетки, но не на передний край; списывает снабжение и приказ, карта уходит из игры', () => {
     const s = empty();
     const t = deployTargets(s, 'attacker', 'rifle');
     expect(t.has('A1')).toBe(true); // тыловой ряд
@@ -146,9 +159,10 @@ describe('выкладка', () => {
     s.cards.attacker.hand.push({ uid: 'tank', cardId: 'mediumtank' });
     const next = applyAction(s, { type: 'deploy', uid: 'tank', at: 'B1' });
     expect(next.sides.attacker.supply).toBe(s.sides.attacker.supply - 4);
+    expect(next.sides.attacker.orders).toBe(s.sides.attacker.orders - 1);
     expect(unitsAt(next, 'B1')[0].acted).toBe(true);
     expect(next.cards.attacker.hand.some((c) => c.uid === 'tank')).toBe(false);
-    expect(next.cards.attacker.discard).toContain('mediumtank');
+    expect(next.cards.attacker.discard).not.toContain('mediumtank');
   });
 
   it('не хватает снабжения — ошибка', () => {

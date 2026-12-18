@@ -1,14 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { calmGame } from './testing';
-import {
-  applyAction,
-  fortPointsUsed,
-  moveTargets,
-  newGame,
-  sortieTargets,
-  tileOf,
-  type GameState,
-} from './game';
+import { applyAction, fortPointsUsed, moveTargets, newGame, sortieTargets, tileOf, type GameState } from './game';
 import { getPlayerView, visibleTiles } from './vision';
 import type { Side } from './types';
 
@@ -54,7 +46,10 @@ describe('время, эшелоны, боевой дух', () => {
     s = pass(s, 1);
     expect(s.round).toBe(10); // сутки 4, утро
     expect(s.active).toBe('attacker');
-    const free = s.cards.attacker.hand.filter((c) => c.free).map((c) => c.cardId).sort();
+    const free = s.cards.attacker.hand
+      .filter((c) => c.free)
+      .map((c) => c.cardId)
+      .sort();
     expect(free).toEqual(['howitzer', 'mediumtank', 'mediumtank', 'rifle', 'rifle']);
     // Бесплатная карта выкладывается без снабжения.
     s.sides.attacker.supply = 0;
@@ -317,15 +312,15 @@ describe('реакции', () => {
     s.units.find((u) => u.id === d)!.hp = 3;
     const waiting = applyAction(s, { type: 'attack', target: 'F3', unitIds: [a, tank] });
     const done = applyAction(waiting, { type: 'react', uid });
-    // 2 + (4 + 2 поле) = 8 против 3 + 2 = 5 → разгром, но защитник стоит
-    expect(done.log.some((e) => e.text.includes('атака 8 против 5'))).toBe(true);
+    // 2 + (5 + 2 поле) = 9 против 3 + 2 = 5 → разгром, но защитник стоит
+    expect(done.log.some((e) => e.text.includes('атака 9 против 5'))).toBe(true);
     expect(at(done, d)).toBe('F3');
     expect(hpOf(done, d)).toBe(1);
     expect(tileOf(done, 'F3').owner).toBe('defender');
     expect(done.sides.defender.supply).toBe(9);
   });
 
-  it('«Контратака»: отбитые атакующие получают ещё 1 урон', () => {
+  it('«Контратака»: +1 к обороне, отбитые атакующие получают ещё 1 урон', () => {
     const { s, a, b, uid } = attackSetup('counterattack');
     const done = applyAction(applyAction(s, { type: 'attack', target: 'F3', unitIds: [a, b] }), { type: 'react', uid });
     expect(hpOf(done, a)).toBeUndefined();
@@ -354,14 +349,16 @@ describe('реакции', () => {
 });
 
 describe('погода', () => {
-  it('дождь и туман: авиация не летает', () => {
+  it('дождь: авиация не летает; туман: летает, радиус −1', () => {
     const s = calmGame();
     const planes = s.units.filter((u) => u.at === 'E1' && u.role === 'attackplane').map((u) => u.id);
-    expect(sortieTargets(s, planes).size).toBeGreaterThan(0);
+    const clear = sortieTargets(s, planes).size;
+    expect(clear).toBeGreaterThan(0);
     s.weather = 'rain';
     expect(sortieTargets(s, planes).size).toBe(0);
     s.weather = 'fog';
-    expect(sortieTargets(s, planes).size).toBe(0);
+    expect(sortieTargets(s, planes).size).toBeGreaterThan(0);
+    expect(sortieTargets(s, planes).size).toBeLessThan(clear);
   });
 
   it('облачно: радиус авиации −1', () => {

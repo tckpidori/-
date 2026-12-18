@@ -15,7 +15,20 @@ function empty(): GameState {
 let n = 0;
 function place(state: GameState, side: Side, role: string, at: string, hp?: number) {
   const id = `t${n++}`;
-  state.units.push({ id, role, side, at, hp: hp ?? 2, acted: false, moved: false, battered: false, revealedUntil: 0, firedTurn: 0, supportedTurn: 0, reloadUntil: 0 });
+  state.units.push({
+    id,
+    role,
+    side,
+    at,
+    hp: hp ?? 2,
+    acted: false,
+    moved: false,
+    battered: false,
+    revealedUntil: 0,
+    firedTurn: 0,
+    supportedTurn: 0,
+    reloadUntil: 0,
+  });
   return id;
 }
 
@@ -60,7 +73,11 @@ describe('наземный бой: четыре исхода', () => {
     expect(hpOf(next, d)).toBe(1);
     expect(at(next, d)).toBe('G3'); // соседняя своя клетка (F2 — Атакующего)
     expect(tileOf(next, 'F3').owner).toBe('attacker');
-    expect(unitsAt(next, 'F3').map((u) => u.id).sort()).toEqual([a, b].sort());
+    expect(
+      unitsAt(next, 'F3')
+        .map((u) => u.id)
+        .sort(),
+    ).toEqual([a, b].sort());
     expect(next.sides.attacker.orders).toBe(5); // одна клетка-источник
   });
 
@@ -70,7 +87,7 @@ describe('наземный бой: четыре исхода', () => {
     const b = place(s, 'attacker', 'assault', 'H2');
     const d = place(s, 'defender', 'rifle', 'H3', 3);
     const r = computeCombat(s, { type: 'attack', target: 'H3', unitIds: [a, b] });
-    expect(r.attack).toBe(4 + 2 + 3); // танк в поле +2
+    expect(r.attack).toBe(5 + 2 + 3); // танк в поле +2
     expect(r.outcome).toBe('rout');
     const next = applyAction(s, { type: 'attack', target: 'H3', unitIds: [a, b] });
     expect(hpOf(next, d)).toBe(1);
@@ -91,16 +108,16 @@ describe('котёл и ПТ-оборона', () => {
     expect(next.log.some((e) => e.text.includes('некуда отступить'))).toBe(true);
   });
 
-  it('ПТ-пушка даёт +3 к обороне, только если атакует техника', () => {
+  it('ПТ-пушка даёт +2 к обороне, только если атакует техника', () => {
     const s = empty();
     const tank = place(s, 'attacker', 'mediumtank', 'E3', 3);
     const rifle = place(s, 'attacker', 'rifle', 'E3');
     place(s, 'defender', 'atgun', 'F3');
     const withTank = computeCombat(s, { type: 'attack', target: 'F3', unitIds: [tank] });
     const infantryOnly = computeCombat(s, { type: 'attack', target: 'F3', unitIds: [rifle] });
-    // Pak 40: оборона 3, лес +1, против техники +3.
-    expect(withTank.defense).toBe(3 + 1 + 3);
-    expect(infantryOnly.defense).toBe(3 + 1);
+    // Pak 40: оборона 2, лес +1, против техники +2.
+    expect(withTank.defense).toBe(2 + 1 + 2);
+    expect(infantryOnly.defense).toBe(2 + 1);
   });
 
   it('окоп и ДОТ добавляют оборону, без снабжения −1', () => {
