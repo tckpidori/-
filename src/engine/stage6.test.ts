@@ -312,8 +312,8 @@ describe('реакции', () => {
     s.units.find((u) => u.id === d)!.hp = 3;
     const waiting = applyAction(s, { type: 'attack', target: 'F3', unitIds: [a, tank] });
     const done = applyAction(waiting, { type: 'react', uid });
-    // 2 + (5 + 2 поле) = 9 против 3 + 2 = 5 → разгром, но защитник стоит
-    expect(done.log.some((e) => e.text.includes('атака 9 против 5'))).toBe(true);
+    // 2 + (6 + 2 поле) = 10 против 3 + 2 = 5 → разгром, но защитник стоит
+    expect(done.log.some((e) => e.text.includes('атака 10 против 5'))).toBe(true);
     expect(at(done, d)).toBe('F3');
     expect(hpOf(done, d)).toBe(1);
     expect(tileOf(done, 'F3').owner).toBe('defender');
@@ -323,8 +323,8 @@ describe('реакции', () => {
   it('«Контратака»: +1 к обороне, отбитые атакующие получают ещё 1 урон', () => {
     const { s, a, b, uid } = attackSetup('counterattack');
     const done = applyAction(applyAction(s, { type: 'attack', target: 'F3', unitIds: [a, b] }), { type: 'react', uid });
-    expect(hpOf(done, a)).toBeUndefined();
-    expect(hpOf(done, b)).toBeUndefined();
+    // Отбита: 1 HP на двоих, плюс контратака по 1 каждой — одна рота гибнет, другая остаётся с 1 HP.
+    expect([hpOf(done, a), hpOf(done, b)].filter((x) => x !== undefined)).toEqual([1]);
   });
 
   it('«Заградительный огонь»: +3, нужна своя батарея в дальности', () => {

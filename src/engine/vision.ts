@@ -8,6 +8,7 @@ import {
   isSmoked,
   tileOf,
   unitDef,
+  unitDefense,
   type CardInst,
   type GameState,
   type LogEntry,
@@ -244,6 +245,7 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
     if (def.traits?.includes('assault') && ['city', 'ruins', 'village'].includes(targetTile.terrain)) v += 2;
     if (u.battered) v -= 1;
     if (!ownSupply.has(u.at)) v -= 1;
+    if ((view.suppressed[u.at] ?? 0) >= view.turn) v -= RULES.combat.pinned;
     if (isNight(view) && !view.nightAttack) v -= 1;
     attack += Math.max(0, v);
   }
@@ -261,7 +263,7 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
       continue;
     }
     const def = unitDef(view, { side: enemy, role: d.role });
-    known += def.defense + (vehicles && def.traits?.includes('antitank') ? RULES.combat.antitank : 0);
+    known += unitDefense(view, { side: enemy, role: d.role, hp: d.hp }) + (vehicles && def.traits?.includes('antitank') ? RULES.combat.antitank : 0);
     if (def.kind === 'infantry' || def.kind === 'gun') holds = true;
   }
   const roster = Object.keys(ROSTERS[view.sides[enemy].nation])
@@ -271,7 +273,7 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
   let fort = 0;
   if (targetTile.forts.includes('trench')) fort += 1;
   if (targetTile.forts.includes('bunker')) fort += 2;
-  const unsupplied = suppliedByMap(view.map, enemy).has(target) ? 0 : 1;
+  const malus = (suppliedByMap(view.map, enemy).has(target) ? 0 : 1) + ((view.suppressed[target] ?? 0) >= view.turn ? RULES.combat.suppressed : 0);
   attack += Math.min(RULES.combat.supportCap, ownSupport);
   let enemySupportMax = 0;
   for (const u of view.units) {
@@ -281,7 +283,7 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
       enemySupportMax += def.support;
     }
   }
-  const min = known + (holds ? terrain.defenseBonus : 0) + fort - unsupplied;
+  const min = known + (holds ? terrain.defenseBonus : 0) + fort - malus;
   // pool — кто у противника ещё не вскрыт: худший случай — самые сильные из них, плюс скрытые батареи.
   const hidden = (pool ?? []).map((role) => unitDef(view, { side: enemy, role }));
   const strongest = pool
@@ -292,7 +294,13 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
         .reduce((sum, v) => sum + v, 0)
     : unknown * worst;
   const hiddenSupportMax = hidden.reduce((sum, d) => sum + (d.kind === 'artillery' ? (d.support ?? 0) : 0), 0);
-  const max = known + strongest + (holds || unknown > 0 ? terrain.defenseBonus : 0) + fort - unsupplied + Math.min(RULES.combat.supportCap, enemySupportMax + hiddenSupportMax);
+  const max =
+    known +
+    strongest +
+    (holds || unknown > 0 ? terrain.defenseBonus : 0) +
+    fort -
+    malus +
+    Math.min(RULES.combat.supportCap, enemySupportMax + hiddenSupportMax);
   const antitankRisk = vehicles && unknown > 0 && (pool ? hidden.some((d) => d.traits?.includes('antitank')) : true);
   return {
     attack,

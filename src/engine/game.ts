@@ -19,6 +19,7 @@ import {
   tileOf,
   timeOf,
   unitDef,
+  unitDefense,
   type Action,
   type AttackAction,
   type AirfieldState,
@@ -184,6 +185,7 @@ function startTurn(state: GameState) {
     }
   }
   state.effects.flankOrders = 0;
+  state.effects.deploys = 0;
   const { day, part } = timeOf(state);
   const parts = ['утро', 'день', 'ночь'];
   if (part === 0) arriveEchelons(state, side, day);
@@ -424,7 +426,6 @@ function findUnit(state: GameState, id: string): Unit {
 function checkReady(state: GameState, u: Unit) {
   if (u.side !== state.active) throw new Error('Это не ваши юниты');
   if (u.acted) throw new Error(`${unitDef(state, u).title} уже действовал в этот ход`);
-  if (isSuppressed(state, u.at)) throw new Error(`Клетка ${u.at} подавлена: юниты на ней в этот ход не действуют`);
   if (u.reloadUntil >= state.turn) throw new Error(`${unitDef(state, u).title} перезаряжается и пропускает ход`);
 }
 
@@ -561,9 +562,12 @@ export function unitAttackValue(
   target: Tile,
   supplied: boolean,
   nightAttack = false,
+  pinned = false,
 ): number {
   const def = unitDef(state, unit);
   let v = def.attack ?? 0;
+  // Роты с подавленной клетки идут в атаку, но прижатыми: −1.
+  if (pinned) v -= RULES.combat.pinned;
   if (def.kind === 'vehicle') v += vehicleMod(state, target);
   if (def.traits?.includes('assault') && ['city', 'ruins', 'village'].includes(target.terrain)) v += 2;
   if (unit.battered) v -= 1;
@@ -586,16 +590,17 @@ export function hasNightAttack(state: Pick<GameState, 'effects' | 'turn'>, side:
 /** Оборона клетки по известному составу защитников. */
 export function defenseValue(
   state: Pick<GameState, 'sides'>,
-  defenders: Pick<Unit, 'side' | 'role'>[],
+  defenders: (Pick<Unit, 'side' | 'role'> & { hp?: number | null })[],
   target: Tile,
   vehiclesAttack: boolean,
   supplied: boolean,
+  suppressed = false,
 ): number {
   let v = 0;
   let holds = false;
   for (const d of defenders) {
     const def = unitDef(state, d);
-    v += def.defense;
+    v += unitDefense(state, d);
     if (def.kind === 'infantry' || def.kind === 'gun') holds = true;
     if (vehiclesAttack && def.traits?.includes('antitank')) v += RULES.combat.antitank;
   }
@@ -603,6 +608,7 @@ export function defenseValue(
   if (target.forts.includes('trench')) v += 1;
   if (target.forts.includes('bunker')) v += 2;
   if (!supplied) v -= 1;
+  if (suppressed) v -= RULES.combat.suppressed;
   return Math.max(0, v);
 }
 
@@ -618,7 +624,8 @@ function defenseParts(
 ): string[] {
   const parts = defenders.map((d) => {
     const def = unitDef(state, d);
-    return `${def.title} ${def.defense}${vehiclesAttack && def.traits?.includes('antitank') ? ` +${RULES.combat.antitank} против техники` : ''}`;
+    const own = unitDefense(state, d);
+    return `${def.title} ${own}${own < def.defense ? ` (потрёпана, ${d.hp}/${def.hp})` : ''}${vehiclesAttack && def.traits?.includes('antitank') ? ` +${RULES.combat.antitank} против техники` : ''}`;
   });
   const holds = defenders.some((d) => ['infantry', 'gun'].includes(unitDef(state, d).kind));
   const bonus = TERRAIN[target.terrain].defenseBonus;
@@ -626,6 +633,7 @@ function defenseParts(
   if (target.forts.includes('trench')) parts.push('окоп +1');
   if (target.forts.includes('bunker')) parts.push('ДОТ +2');
   if (!supplied) parts.push('без снабжения −1');
+  if (isSuppressed(state, coordToKey(target.coord))) parts.push(`подавлена огнём −${RULES.combat.suppressed}`);
   for (const b of support) parts.push(`${unitDef(state, b).title} с ${b.at} +${unitDef(state, b).support ?? 0}`);
   if (reactionBonus) parts.push(`реакция +${reactionBonus}`);
   return parts;
@@ -692,11 +700,20 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
   const night = hasNightAttack(state, side);
   const ownSupport = supportUnits(state, side, action.target);
   const enemySupport = supportUnits(state, enemy, action.target);
-  const supportSum = (list: Unit[]) => Math.min(RULES.combat.supportCap, list.reduce((sum, b) => sum + (unitDef(state, b).support ?? 0), 0));
+  const supportSum = (list: Unit[]) =>
+    Math.min(
+      RULES.combat.supportCap,
+      list.reduce((sum, b) => sum + (unitDef(state, b).support ?? 0), 0),
+    );
   const attack =
-    units.reduce((sum, u) => sum + unitAttackValue(state, u, target, supplied[side].has(u.at), night), 0) + supportSum(ownSupport) + (night ? 1 : 0);
+    units.reduce((sum, u) => sum + unitAttackValue(state, u, target, supplied[side].has(u.at), night, isSuppressed(state, u.at)), 0) +
+    supportSum(ownSupport) +
+    (night ? 1 : 0);
   const reactionBonus = reaction === 'noStepBack' ? 2 : reaction === 'barrage' ? 3 : reaction === 'counterattack' ? 1 : 0;
-  const defense = defenseValue(state, defenders, target, vehicles, supplied[enemy].has(action.target)) + supportSum(enemySupport) + reactionBonus;
+  const defense =
+    defenseValue(state, defenders, target, vehicles, supplied[enemy].has(action.target), isSuppressed(state, action.target)) +
+    supportSum(enemySupport) +
+    reactionBonus;
   const diff = attack - defense;
   const outcome = defenders.every((d) => unitDef(state, d).kind === 'decoy') ? 'rout' : outcomeOf(diff);
 
@@ -714,9 +731,11 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
   );
 
   if (outcome === 'routedAttack' || outcome === 'repelled') {
-    const loss = (outcome === 'routedAttack' ? 2 : 1) + (reaction === 'counterattack' ? 1 : 0);
+    // Разбитая атака — каждая рота −1; отбитая — на всех вместе по 1 HP на каждые две роты.
+    if (outcome === 'routedAttack') for (const u of units) damage(state, u, 1);
+    else distribute(state, units, Math.ceil(units.length / RULES.combat.repelledPer));
     for (const u of units) {
-      damage(state, u, loss);
+      if (reaction === 'counterattack') damage(state, u, 1);
       u.battered = true;
     }
     // Отбитая атака всё равно бьёт по обороне: 1 урона самой ценной роте.
@@ -834,12 +853,27 @@ export function computeCombat(state: GameState, action: AttackAction): CombatRes
   const { units, target } = attackGroup(state, action);
   const ownSupply = suppliedTiles(state.map, side);
   const defenders = groundAt(state, action.target).filter((u) => u.side === enemy);
-  const support = (list: Unit[]) => Math.min(RULES.combat.supportCap, list.reduce((sum, b) => sum + (unitDef(state, b).support ?? 0), 0));
+  const support = (list: Unit[]) =>
+    Math.min(
+      RULES.combat.supportCap,
+      list.reduce((sum, b) => sum + (unitDef(state, b).support ?? 0), 0),
+    );
   const attackSupport = support(supportUnits(state, side, action.target));
   const defenseSupport = support(supportUnits(state, enemy, action.target));
   const night = hasNightAttack(state, side);
-  const attack = units.reduce((sum, u) => sum + unitAttackValue(state, u, target, ownSupply.has(u.at), night), 0) + attackSupport + (night ? 1 : 0);
-  const defense = defenseValue(state, defenders, target, hasKind(state, units, 'vehicle'), suppliedTiles(state.map, enemy).has(action.target)) + defenseSupport;
+  const attack =
+    units.reduce((sum, u) => sum + unitAttackValue(state, u, target, ownSupply.has(u.at), night, isSuppressed(state, u.at)), 0) +
+    attackSupport +
+    (night ? 1 : 0);
+  const defense =
+    defenseValue(
+      state,
+      defenders,
+      target,
+      hasKind(state, units, 'vehicle'),
+      suppliedTiles(state.map, enemy).has(action.target),
+      isSuppressed(state, action.target),
+    ) + defenseSupport;
   return { attack, defense, diff: attack - defense, outcome: outcomeOf(attack - defense), attackSupport, defenseSupport };
 }
 
@@ -847,7 +881,7 @@ export function computeCombat(state: GameState, action: AttackAction): CombatRes
 export function attackTargets(state: GameState, unitIds: string[]): Set<string> {
   const out = new Set<string>();
   const units = unitIds.map((id) => state.units.find((u) => u.id === id)).filter((u): u is Unit => !!u);
-  const ready = units.filter((u) => u.side === state.active && !u.acted && !isSuppressed(state, u.at) && canAttack(state, u) && ordersAvailable(state, [u.at]));
+  const ready = units.filter((u) => u.side === state.active && !u.acted && canAttack(state, u) && ordersAvailable(state, [u.at]));
   for (const u of ready) {
     for (const n of neighbors(keyToCoord(u.at))) {
       const key = coordToKey(n);
@@ -917,13 +951,20 @@ export function fireDamage(state: Pick<GameState, 'sides'>, battery: Pick<Unit, 
 }
 
 /** Распределить урон по 1 очку по кругу, начиная с самого дорогого юнита. */
-function distribute(state: GameState, units: Unit[], amount: number) {
+function distribute(state: GameState, units: Unit[], amount: number, keepLastOn?: string) {
   const order = [...units].sort((a, b) => unitDef(state, b).cost - unitDef(state, a).cost || a.id.localeCompare(b.id));
+  const real = (u: Unit) => u.hp > 0 && unitDef(state, u).kind !== 'decoy';
+  // Огонь не очищает клетку: последнюю живую роту на keepLastOn он не добивает. Макет снимается любым попаданием.
+  const hittable = (u: Unit) => {
+    if (u.hp <= 0) return false;
+    if (u.hp > 1 || !keepLastOn || !RULES.fireKeepsLast || unitDef(state, u).kind === 'decoy') return true;
+    return groundAt(state, keepLastOn).some((x) => x !== u && x.side === u.side && real(x));
+  };
   let left = amount;
-  while (left > 0 && order.some((u) => u.hp > 0)) {
+  while (left > 0 && order.some(hittable)) {
     for (const u of order) {
       if (left === 0) break;
-      if (u.hp <= 0) continue;
+      if (!hittable(u)) continue;
       damage(state, u, 1);
       left -= 1;
     }
@@ -1001,7 +1042,7 @@ function resolveFire(state: GameState, action: FireAction) {
   }
   const names = batteries.map((b) => unitDef(state, b).title).join(', ');
   log(state, `${prep ? 'Артподготовка. ' : ''}${names}: огонь по ${action.target}, урон ${total}.`);
-  distribute(state, victims, total);
+  distribute(state, victims, total, action.target);
   if (target.owner) state.suppressed[action.target] = nextTurnOf(state, target.owner);
   stopBuild(state, action.target);
 
@@ -1011,7 +1052,7 @@ function resolveFire(state: GameState, action: FireAction) {
       const nk = coordToKey(n);
       if (tileOf(state, nk).owner !== enemyOf(side)) continue;
       const near = groundAt(state, nk).filter((u) => u.side !== side);
-      if (near.length > 0) distribute(state, near, 1);
+      if (near.length > 0) distribute(state, near, 1, nk);
     }
   }
   removeDead(state, 'артогонь');
@@ -1241,7 +1282,7 @@ function resolveSortie(state: GameState, action: SortieAction) {
     }
     struck = true;
     if (def.airRole === 'bomber' && (INFRASTRUCTURE.includes(target.terrain) || airfieldAt(state, action.target))) {
-      distribute(state, victims, Math.max(1, 2 - cover));
+      distribute(state, victims, Math.max(1, 2 - cover), action.target);
       heavyHit(state, action.target);
       continue;
     }
@@ -1252,10 +1293,10 @@ function resolveSortie(state: GameState, action: SortieAction) {
     if (def.airRole === 'attack' && vehicles.length > 0) {
       const rest = victims.filter((u) => !vehicles.includes(u));
       const left = Math.max(0, dmg - vehicles.reduce((sum, v) => sum + v.hp, 0));
-      distribute(state, vehicles, dmg);
-      if (left > 0) distribute(state, rest, left);
+      distribute(state, vehicles, dmg, action.target);
+      if (left > 0) distribute(state, rest, left, action.target);
     } else {
-      distribute(state, victims, dmg);
+      distribute(state, victims, dmg, action.target);
     }
   }
   if (struck && target.owner) state.suppressed[action.target] = nextTurnOf(state, target.owner);
@@ -1700,6 +1741,10 @@ export function applyAction(prev: GameState, action: Action): GameState {
       if (!deployTargets(state, side, cdef.unitId!).has(action.at)) {
         throw new Error(`Сюда нельзя выложить ${def.title}`);
       }
+      if (!card.free && (state.effects.deploys ?? 0) >= RULES.deployPerTurn[side]) {
+        throw new Error(`За ход можно выложить не больше ${RULES.deployPerTurn[side]} рот`);
+      }
+      if (!card.free) state.effects.deploys = (state.effects.deploys ?? 0) + 1;
       // Выложить роту — приказ (кроме эшелона): подкрепления спорят за приказы с атакой и огнём.
       if (!card.free) spendOrders(state, [action.at]);
       s.supply -= cost;

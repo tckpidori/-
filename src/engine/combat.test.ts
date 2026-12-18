@@ -48,7 +48,7 @@ describe('наземный бой: четыре исхода', () => {
     expect(isSuppressed(next, 'E3')).toBe(true);
   });
 
-  it('−2…0: атака отбита — атакующие −1 HP и «потрёпаны»', () => {
+  it('−2…0: атака отбита — атакующие теряют 1 HP на каждые две роты и «потрёпаны»', () => {
     const s = empty();
     const a = place(s, 'attacker', 'rifle', 'E3'); // 2
     const b = place(s, 'attacker', 'rifle', 'E3'); // 2
@@ -57,10 +57,12 @@ describe('наземный бой: четыре исхода', () => {
     expect(hpOf(next, a)).toBe(1);
     expect(next.units.find((u) => u.id === a)!.battered).toBe(true);
     expect(tileOf(next, 'F3').owner).toBe('defender');
-    // Подавленная клетка не действует в следующий свой ход.
+    expect(hpOf(next, b)).toBe(2);
+    // Клетка, откуда атаковали, подавлена, но роты на ней действуют (атакуют с −1).
     let t = applyAction(next, { type: 'endTurn' });
     t = applyAction(t, { type: 'endTurn' });
-    expect(() => applyAction(t, { type: 'move', unitIds: [a], to: 'E2' })).toThrow(/подавлена/);
+    expect(isSuppressed(t, 'E3')).toBe(true);
+    expect(() => applyAction(t, { type: 'move', unitIds: [a], to: 'E2' })).not.toThrow();
   });
 
   it('1…2: оборона сломлена — защитник −1 HP, отступает, клетка занята', () => {
@@ -87,7 +89,7 @@ describe('наземный бой: четыре исхода', () => {
     const b = place(s, 'attacker', 'assault', 'H2');
     const d = place(s, 'defender', 'rifle', 'H3', 3);
     const r = computeCombat(s, { type: 'attack', target: 'H3', unitIds: [a, b] });
-    expect(r.attack).toBe(5 + 2 + 3); // танк в поле +2
+    expect(r.attack).toBe(6 + 2 + 3); // танк в поле +2
     expect(r.outcome).toBe('rout');
     const next = applyAction(s, { type: 'attack', target: 'H3', unitIds: [a, b] });
     expect(hpOf(next, d)).toBe(1);

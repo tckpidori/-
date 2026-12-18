@@ -377,7 +377,6 @@ function Battle({
   function pickTile(key: string) {
     resetSelection();
     setTileKey(key);
-    if (game.phase !== 'setup' && isSuppressed(game, key)) return;
     // Свои готовые роты на клетке выбираются сразу все — лишние можно снять кликом в панели.
     setPicked(
       pv.units.filter((u) => u.at === key && u.side === side && !u.acted && u.role && !isAircraft(game, { side: u.side, role: u.role })).map((u) => u.id),
@@ -720,6 +719,7 @@ function Battle({
       {menuOpen && (
         <BattleMenu
           game={game}
+          viewer={pv.viewer}
           withBot={!hotseat}
           speed={speed}
           onSpeed={setSpeed}

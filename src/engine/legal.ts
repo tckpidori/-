@@ -1,3 +1,4 @@
+import { RULES } from '../data/rules';
 import { CARDS } from '../data/cards';
 import {
   attackTargets,
@@ -10,7 +11,6 @@ import {
   fireBlock,
   fireTargets,
   isAircraft,
-  isSuppressed,
   moveTargets,
   ordersAvailable,
   planeReady,
@@ -37,7 +37,12 @@ export function getLegalActions(state: GameState, side: Side): Action[] {
   if (state.phase === 'over') return [];
   if (state.pending) {
     if (side === state.active) return [];
-    return [{ type: 'react', uid: null }, ...reactionOptions(state).filter((o) => !o.block).map((o) => ({ type: 'react' as const, uid: o.card.uid }))];
+    return [
+      { type: 'react', uid: null },
+      ...reactionOptions(state)
+        .filter((o) => !o.block)
+        .map((o) => ({ type: 'react' as const, uid: o.card.uid })),
+    ];
   }
   if (side !== state.active) return [];
   if (state.phase === 'setup') return [{ type: 'ready' }, { type: 'autoSetup' }];
@@ -45,7 +50,7 @@ export function getLegalActions(state: GameState, side: Side): Action[] {
   const out: Action[] = [];
   const visible = visibleTiles(state, side);
   const own = state.units.filter((u) => u.side === side);
-  const ready = own.filter((u) => !u.acted && !isSuppressed(state, u.at) && u.reloadUntil < state.turn);
+  const ready = own.filter((u) => !u.acted && u.reloadUntil < state.turn);
   const byTile = new Map<string, Unit[]>();
   for (const u of ready) {
     if (isAircraft(state, u)) continue;
@@ -76,12 +81,22 @@ export function getLegalActions(state: GameState, side: Side): Action[] {
 
   // Атаки: по каждой цели — все соседние готовые роты и роты каждой клетки-источника.
   const attackers = [...byTile.values()].flat().filter((u) => canAttack(state, u));
-  for (const target of attackTargets(state, attackers.map((u) => u.id))) {
+  for (const target of attackTargets(
+    state,
+    attackers.map((u) => u.id),
+  )) {
     const adj = new Set(neighbors(keyToCoord(target)).map(coordToKey));
     const near = attackers.filter((u) => adj.has(u.at));
     const sets = new Map<string, string[]>();
-    sets.set('all', near.map((u) => u.id));
-    for (const src of new Set(near.map((u) => u.at))) sets.set(src, near.filter((u) => u.at === src).map((u) => u.id));
+    sets.set(
+      'all',
+      near.map((u) => u.id),
+    );
+    for (const src of new Set(near.map((u) => u.at)))
+      sets.set(
+        src,
+        near.filter((u) => u.at === src).map((u) => u.id),
+      );
     for (const ids of sets.values()) {
       const action = { type: 'attack' as const, target, unitIds: ids };
       // Проверка правил атаки (приказы, техника в городе без пехоты) — той же функцией, что и в бою.
@@ -117,7 +132,9 @@ export function getLegalActions(state: GameState, side: Side): Action[] {
     const def = CARDS[card.cardId];
     if (def.type === 'reaction' || cardCost(state, side, card) > supply) continue;
     if (def.type === 'unit') {
-      for (const at of deployTargets(state, side, def.unitId!)) if (card.free || ordersAvailable(state, [at])) out.push({ type: 'deploy', uid: card.uid, at });
+      for (const at of deployTargets(state, side, def.unitId!))
+        if (card.free || (ordersAvailable(state, [at]) && (state.effects.deploys ?? 0) < RULES.deployPerTurn[side]))
+          out.push({ type: 'deploy', uid: card.uid, at });
     } else if (TARGETED_TACTICS.includes(card.cardId)) {
       for (const target of tacticTargets(state, card.cardId)) out.push({ type: 'play', uid: card.uid, target });
     } else {

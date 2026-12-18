@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PHASE_NAMES, RULES } from '../data/rules';
 import { STANDARD } from '../data/scenarios/standard';
 import { fortPointsUsed, objectiveStatus, timeOf, type GameState } from '../engine/game';
@@ -129,6 +129,8 @@ export type SpeedId = (typeof SPEEDS)[number]['id'];
 
 export interface BattleMenuProps {
   game: GameState;
+  /** Чьими глазами смотрим: журнал копируется без чужих тайн. */
+  viewer: Side;
   /** Есть бот: показывать скорость и паузу. */
   withBot: boolean;
   speed: SpeedId;
@@ -149,6 +151,24 @@ export interface BattleMenuProps {
 /** Меню партии: всё, что не нужно каждую секунду. */
 export function BattleMenu(p: BattleMenuProps) {
   const first = useRef<HTMLButtonElement>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+
+  // Журнал партии текстом — чтобы переслать разбор боя; если буфер обмена недоступен, скачиваем файлом.
+  async function copyLog() {
+    const lines = p.game.log.filter((e) => !e.only || e.only === p.viewer).map((e) => e.text);
+    const text = [`Линия фронта · сид ${p.game.seed} · сутки ${timeOf(p.game).day}`, ...lines].join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(`Скопировано строк: ${lines.length}. Вставьте в сообщение.`);
+    } catch {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+      a.download = `журнал-${p.game.seed}.txt`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      setCopied('Буфер обмена недоступен — журнал скачан файлом.');
+    }
+  }
   useEffect(() => {
     first.current?.focus();
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && p.onClose();
@@ -209,6 +229,9 @@ export function BattleMenu(p: BattleMenuProps) {
           <button className="btn" onClick={p.onCards}>
             Карточки отрядов
           </button>
+          <button className="btn" onClick={copyLog} title="Скопировать журнал боя текстом">
+            Скопировать журнал
+          </button>
           <button className="btn" onClick={p.onSave} title="Скачать партию файлом JSON — её можно загрузить в главном меню">
             Сохранить в файл
           </button>
@@ -216,6 +239,11 @@ export function BattleMenu(p: BattleMenuProps) {
             Выйти в главное меню
           </button>
         </div>
+        {copied && (
+          <p className="sheet__note" role="status">
+            {copied}
+          </p>
+        )}
         <p className="sheet__note">Партия сохраняется сама после каждого действия: из главного меню её можно продолжить.</p>
       </div>
     </div>

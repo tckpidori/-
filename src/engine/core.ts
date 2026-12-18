@@ -65,6 +65,8 @@ export interface Effects {
   scoot: { turn: number; side: Side } | null;
   /** Дымовая завеса: клетка → сторона и ход, до которого включительно. */
   smoke: Record<string, { side: Side; until: number }>;
+  /** Сколько рот выложено из руки в этот ход. */
+  deploys?: number;
 }
 
 /** Атака ждёт ответа Обороны: сыграть реакцию или нет. */
@@ -237,3 +239,9 @@ export function isRevealed(state: Pick<GameState, 'turn'>, unit: Pick<Unit, 'rev
   return unit.revealedUntil >= state.turn;
 }
 
+/** Оборона роты: каждая потерянная единица прочности — −1 (потрёпанная рота держится хуже). */
+export function unitDefense(state: Pick<GameState, 'sides'>, unit: Pick<Unit, 'side' | 'role'> & { hp?: number | null }): number {
+  const def = unitDef(state, unit);
+  const lost = unit.hp == null ? 0 : Math.max(0, def.hp - unit.hp);
+  return Math.max(0, def.defense - lost * RULES.combat.wounded);
+}

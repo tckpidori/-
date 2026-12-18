@@ -1,6 +1,8 @@
 import { CARDS } from '../data/cards';
 import { TERRAIN } from '../data/terrain';
+import { RULES } from '../data/rules';
 import {
+  canAttack,
   computeCombat,
   enemyOf,
   fortBlock,
@@ -39,6 +41,8 @@ export const BOT_WEIGHTS = {
   reinforce: 1.2,
   holeAtFront: 5,
   fireDamage: 1.6,
+  /** Подавить клетку перед штурмом. */
+  suppress: 3,
   deployBase: 3,
 };
 
@@ -282,6 +286,34 @@ function victimsValue(ctx: Ctx, key: string): { value: number; count: number; ve
   return { value, count: list.length, vehicles };
 }
 
+/** Сколько прочности огонь может снять на клетке: последнюю роту огонь не добивает. */
+function fireCapacity(ctx: Ctx, key: string): number {
+  let cap = 0;
+  let real = false;
+  for (const u of groundOf(ctx.view, key, ctx.enemy)) {
+    const d = u.role ? unitDef(ctx.view, { side: ctx.enemy, role: u.role }) : null;
+    if (d?.kind === 'decoy') {
+      cap += 1;
+      continue;
+    }
+    real = true;
+    cap += u.hp ?? d?.hp ?? 2;
+  }
+  return Math.max(0, cap - (real && RULES.fireKeepsLast ? 1 : 0));
+}
+
+/** Ценность подавления: клетку, которую подавили, свои роты рядом штурмуют с обороной ниже. */
+function suppressionValue(ctx: Ctx, key: string): number {
+  if ((ctx.view.suppressed[key] ?? 0) >= ctx.view.turn || groundOf(ctx.view, key, ctx.enemy).length === 0) return 0;
+  const ready = neighbors(keyToCoord(key))
+    .map(coordToKey)
+    .flatMap((k) =>
+      ctx.view.units.filter((u) => u.at === k && u.side === ctx.side && !u.acted && u.role && canAttack(ctx.view, { side: ctx.side, role: u.role })),
+    );
+  if (ready.length === 0) return 0;
+  return BOT_WEIGHTS.suppress + tileValue(tileAt(ctx.view, key)) * 0.6 + Math.min(ready.length, 3) * 0.5;
+}
+
 function scoreFire(ctx: Ctx, ids: string[], target: string): number {
   const t = tileAt(ctx.view, target);
   const batteries = ids.map((id) => ctx.state.units.find((u) => u.id === id)!);
@@ -289,7 +321,8 @@ function scoreFire(ctx: Ctx, ids: string[], target: string): number {
   const heavy = batteries.some((b) => unitDef(ctx.state, b).heavy);
   const v = victimsValue(ctx, target);
   let score = 0;
-  if (v.count > 0) score += Math.min(dmg, v.count * 2) * BOT_WEIGHTS.fireDamage * Math.max(1, v.value / v.count / 1.5);
+  if (v.count > 0) score += Math.min(dmg, fireCapacity(ctx, target)) * BOT_WEIGHTS.fireDamage * Math.max(1, v.value / v.count / 1.5);
+  score += suppressionValue(ctx, target);
   if (heavy && (INFRASTRUCTURE.includes(t.terrain) || t.forts.some((f) => f !== 'mines'))) score += 3;
   if (heavy && t.terrain === 'pontoon' && t.owner === ctx.enemy) score += 5;
   // Стройка противника (понтон, полевой аэродром): огонь сбрасывает прогресс.
@@ -322,9 +355,10 @@ function scoreSortie(ctx: Ctx, ids: string[], target: string): number {
       score += 5 + v.value * 0.5;
     } else if (v.count > 0) {
       const dmg = Math.max(1, (d.strike ?? 0) + (d.airRole === 'attack' && v.vehicles > 0 ? 2 : 0) - cover);
-      score += Math.min(dmg, v.count * 2) * BOT_WEIGHTS.fireDamage * Math.max(1, v.value / v.count / 1.5);
+      score += Math.min(dmg, fireCapacity(ctx, target)) * BOT_WEIGHTS.fireDamage * Math.max(1, v.value / v.count / 1.5);
     }
   }
+  if (strikers.some((d) => d.airRole !== 'recon')) score += suppressionValue(ctx, target);
   if (score === 0) return 0;
   const fighters = ctx.view.units.filter((u) => {
     if (u.side !== ctx.enemy || !u.role) return false;

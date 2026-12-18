@@ -336,7 +336,7 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
         </button>
       </div>
       {tile.forts.length > 0 && <p className="gpanel__forts">{tile.forts.map((f) => FORT_NAMES[f]).join(' · ')}</p>}
-      {suppressed && <p className="gpanel__warn">Клетка подавлена: роты на ней в этот ход не действуют.</p>}
+      {suppressed && <p className="gpanel__warn">Клетка подавлена огнём: оборона −2, атака отсюда −1 на роту, батареи и сапёры не работают.</p>}
       {fogged && <p className="gpanel__warn gpanel__warn--fog">Вне обзора: что здесь стоит, неизвестно.</p>}
 
       {units.length > 0 && (
@@ -472,9 +472,7 @@ function AttackBlock({
 }: GamePanelProps & { target: string }) {
   const side = view.active;
   const adj = new Set(neighbors(keyToCoord(target)).map(coordToKey));
-  const candidates = view.units.filter(
-    (u) => u.side === side && u.role && adj.has(u.at) && !u.acted && !isSuppressed(view, u.at) && canAttack(game, { side, role: u.role }),
-  );
+  const candidates = view.units.filter((u) => u.side === side && u.role && adj.has(u.at) && !u.acted && canAttack(game, { side, role: u.role }));
   const defenders = view.units.filter((u) => u.at === target && u.side !== side);
   const support = supportUnits(game, side, target);
   const ownSupport = support.reduce((sum, b) => sum + (unitDef(game, b).support ?? 0), 0);
@@ -574,9 +572,14 @@ function AttackForecast({
   const side = view.active;
   const sure = best === worst;
   const title = (u: ViewUnit) => unitDef(view, { side, role: u.role! }).title;
-  // Кто не переживёт неудачу: «отбита» снимает 1 прочность, «разбита» — 2.
-  const dieRepelled = picked.filter((u) => (u.hp ?? 0) <= 1).map(title);
-  const dieRouted = picked.filter((u) => (u.hp ?? 0) <= 2).map(title);
+  // Кто не переживёт неудачу: «отбита» снимает по 1 прочности на каждые две роты (с самых дорогих), «разбита» — по 1 с каждой.
+  const repelledLoss = Math.ceil(picked.length / RULES.combat.repelledPer);
+  const byCost = [...picked].sort((a, b) => unitDef(view, { side, role: b.role! }).cost - unitDef(view, { side, role: a.role! }).cost);
+  const dieRepelled = byCost
+    .slice(0, repelledLoss)
+    .filter((u) => (u.hp ?? 0) <= 1)
+    .map(title);
+  const dieRouted = picked.filter((u) => (u.hp ?? 0) <= 1).map(title);
   const canFail = worst === 'routedAttack' || worst === 'repelled';
   const canRout = worst === 'routedAttack';
   const verdict = sure
@@ -637,7 +640,7 @@ function AttackForecast({
       )}
       {canFail && (
         <p className="forecast__risk">
-          Если отобьют — каждая рота −1 прочности{canRout ? ', если разобьют — −2' : ''}.
+          Если отобьют — {repelledLoss} прочности на всех (с самых дорогих рот){canRout ? ', если разобьют — каждая рота −1' : ''}.
           {canRout && dieRouted.length > 0 && ` При разгроме погибнут: ${dieRouted.join(', ')}.`}
           {!canRout && dieRepelled.length > 0 && ` Погибнут: ${dieRepelled.join(', ')}.`}
         </p>

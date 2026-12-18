@@ -109,7 +109,7 @@ describe('вылеты', () => {
     // Ил-2: удар 3 +2 по технике, поле без укрытия → 5 урона: танк 3, пехота 2.
     s = applyAction(s, { type: 'sortie', unitIds: [il2], target: 'H3' });
     expect(unit(s, tank)).toBeUndefined();
-    expect(unit(s, rifle)).toBeUndefined();
+    expect(unit(s, rifle)!.hp).toBe(1); // огонь не очищает клетку: последняя рота остаётся
     expect(s.suppressed['H3']).toBeGreaterThanOrEqual(s.turn);
     // На следующем своём ходу самолёт ещё на заправке.
     s = applyAction(applyAction(s, { type: 'endTurn' }), { type: 'endTurn' });
