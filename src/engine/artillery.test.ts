@@ -144,7 +144,7 @@ describe('поддержка в бою', () => {
     const r = computeCombat(s, { type: 'attack', target: 'F3', unitIds: [a] });
     expect(r.attackSupport).toBe(2);
     expect(r.defenseSupport).toBe(0);
-    expect(r.attack).toBe(4 + 2);
+    expect(r.attack).toBe(4 + 1 + 2); // штурмовая 4, с фланга +1, поддержка 2
     const next = applyAction(s, { type: 'attack', target: 'F3', unitIds: [a] });
     // Поддержавшая батарея больше не поддерживает в этот ход.
     expect(supportUnits(next, 'attacker', 'F3')).toHaveLength(0);

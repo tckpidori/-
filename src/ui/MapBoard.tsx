@@ -73,7 +73,20 @@ export interface MapBoardProps {
   renderContent?: (key: string) => ReactNode;
 }
 
-export function MapBoard({ map, selected, onSelect, targets, attackTargets, fireTargets, airTargets, hatched, fogged, verdicts, effects, renderContent }: MapBoardProps) {
+export function MapBoard({
+  map,
+  selected,
+  onSelect,
+  targets,
+  attackTargets,
+  fireTargets,
+  airTargets,
+  hatched,
+  fogged,
+  verdicts,
+  effects,
+  renderContent,
+}: MapBoardProps) {
   const edges = frontEdges(map);
   return (
     <div className="board-frame">
@@ -121,6 +134,7 @@ export function MapBoard({ map, selected, onSelect, targets, attackTargets, fire
                 .map((f) => (
                   <span key={f.id} className={`fx fx--${f.kind}`} aria-hidden="true">
                     <span className="fx__burst" />
+                    {f.dmg === 0 && (f.kind === 'fire' || f.kind === 'air') && <span className="fx__dmg fx__dmg--none">подавлена</span>}
                     {f.dmg > 0 && (
                       <span className="fx__dmg">
                         −{f.dmg}

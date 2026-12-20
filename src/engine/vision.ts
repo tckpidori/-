@@ -7,9 +7,11 @@ import {
   isRevealed,
   isSmoked,
   tileOf,
+  angleBonus,
   overrunBonus,
   unitDef,
   unitDefense,
+  type AngleBonus,
   type CardInst,
   type GameState,
   type LogEntry,
@@ -198,6 +200,8 @@ export interface CombatPreview {
   overrun: number;
   /** Сколько добавится к атаке, если под рубашками не окажется ПТ-пушек и техники. */
   overrunPossible: number;
+  /** Бонусы за направление удара (уже учтены в атаке и обороне). */
+  angle: AngleBonus;
   /** Под рубашкой может оказаться противотанковая пушка, а в атаке идёт техника (+RULES.combat.antitank обороне). */
   antitankRisk: boolean;
 }
@@ -289,7 +293,14 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
       enemySupportMax += def.support;
     }
   }
-  const min = known + (holds ? terrain.defenseBonus : 0) + fort - malus;
+  // Направление удара: с фланга и с тыла — бонус к атаке, только в лоб — бонус обороне.
+  const angle = angleBonus(
+    enemy,
+    attackers.map((u) => u.at),
+    target,
+  );
+  attack += angle.attack;
+  const min = known + (holds ? terrain.defenseBonus : 0) + fort - malus + angle.defense;
   // pool — кто у противника ещё не вскрыт: худший случай — самые сильные из них, плюс скрытые батареи.
   const hidden = (pool ?? []).map((role) => unitDef(view, { side: enemy, role }));
   const strongest = pool
@@ -324,6 +335,7 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
     (holds || unknown > 0 ? terrain.defenseBonus : 0) +
     fort -
     malus +
+    angle.defense +
     Math.min(RULES.combat.supportCap, enemySupportMax + hiddenSupportMax);
   const antitankRisk = vehicles && unknown > 0 && (pool ? hidden.some((d) => d.traits?.includes('antitank')) : true);
   return {
@@ -333,6 +345,7 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
     hiddenSupportMax,
     overrun,
     overrunPossible: unknown > 0 ? overrunPossible : 0,
+    angle,
     antitankRisk,
     defenseMin: Math.max(0, min),
     defenseMax: Math.max(0, max),

@@ -40,7 +40,7 @@ import { MapBoard, type Verdict } from './MapBoard';
 import { diffFx, type Fx, type FxBanner } from './fx';
 import { GamePanel } from './GamePanel';
 import { BattleMenu, Hud, SPEEDS, type SpeedId } from './Hud';
-import { UnitToken } from './UnitToken';
+import { UnitToken, type TokenMove } from './UnitToken';
 import { CardGallery } from './CardGallery';
 import { Hand } from './Hand';
 import { StartMenu, type Bots } from './StartMenu';
@@ -198,11 +198,41 @@ function Battle({
   // Эффекты действия: вспышка на клетке, потери, плашка с итогом боя.
   const [fx, setFx] = useState<Fx[]>([]);
   const [banner, setBanner] = useState<FxBanner | null>(null);
+  // Передвижения: жетон плавно доезжает с прежней клетки, а не телепортируется.
+  const [moves, setMoves] = useState<Record<string, TokenMove & { n: number }>>({});
+  const moveNo = useRef(0);
   const prevGame = useRef(game);
   useEffect(() => {
     const prev = prevGame.current;
     prevGame.current = game;
-    if (prev === game || game.log.length <= prev.log.length) return;
+    if (prev === game) return;
+    if (prev.seed === game.seed && prev.phase !== 'setup') {
+      const before = new Map(prev.units.map((u) => [u.id, u.at]));
+      const fresh: Record<string, TokenMove & { n: number }> = {};
+      for (const u of game.units) {
+        const from = before.get(u.id);
+        if (!from || from === u.at) continue;
+        // Чужие роты — только если видны и старая, и новая клетка: иначе анимация выдала бы, откуда они пришли.
+        if (u.side !== viewer && !(pv.visible.has(from) && pv.visible.has(u.at))) continue;
+        const a = keyToCoord(from);
+        const b = keyToCoord(u.at);
+        fresh[u.id] = { dx: a.col - b.col, dy: b.row - a.row, n: ++moveNo.current };
+      }
+      const ids = Object.keys(fresh);
+      if (ids.length) {
+        setMoves((m) => ({ ...m, ...fresh }));
+        setTimeout(
+          () =>
+            setMoves((m) => {
+              const next = { ...m };
+              for (const id of ids) if (next[id]?.n === fresh[id].n) delete next[id];
+              return next;
+            }),
+          850,
+        );
+      }
+    }
+    if (game.log.length <= prev.log.length) return;
     const { fx: fresh, banner: b } = diffFx(prev, game, viewer, pv.visible);
     if (fresh.length) {
       setFx((list) => [...list, ...fresh]);
@@ -623,14 +653,14 @@ function Battle({
                     {planes.length > 0 && (
                       <span className="tile__air">
                         {planes.map((u) => (
-                          <UnitToken key={u.id} sides={pv.sides} unit={u} picked={picked.includes(u.id)} air />
+                          <UnitToken key={u.id} sides={pv.sides} unit={u} picked={picked.includes(u.id)} air move={moves[u.id]} />
                         ))}
                       </span>
                     )}
                     {units.length > 0 && (
                       <span className="tile__units">
                         {units.map((u) => (
-                          <UnitToken key={u.id} sides={pv.sides} unit={u} picked={picked.includes(u.id) || attackIds.includes(u.id)} />
+                          <UnitToken key={u.id} sides={pv.sides} unit={u} picked={picked.includes(u.id) || attackIds.includes(u.id)} move={moves[u.id]} />
                         ))}
                       </span>
                     )}

@@ -326,6 +326,35 @@
   display: none;
 }
 
+/* — Движение: жетон доезжает с прежней клетки — */
+
+.token--moving {
+  z-index: 5;
+  animation: token-move 0.75s cubic-bezier(0.3, 0.7, 0.3, 1) both;
+}
+
+.tile:has(.token--moving) {
+  z-index: 6;
+}
+
+@keyframes token-move {
+  from {
+    transform: translate(calc(var(--dx) * var(--cell)), calc(var(--dy) * var(--cell))) scale(1.12);
+    box-shadow:
+      0 0 0 1px rgb(0 0 0 / 0.75),
+      0 8px 12px rgb(0 0 0 / 0.55);
+  }
+
+  to {
+    transform: none;
+  }
+}
+
+.fx__dmg--none {
+  font: 600 calc(var(--cell) * 0.15) / 1 var(--font);
+  color: #ffd98a;
+}
+
 /* — Значки на клетке: укрепления, подавление, стройки — */
 
 .tile__badges {
@@ -525,7 +554,8 @@
 @media (prefers-reduced-motion: reduce) {
   .fx,
   .fx__burst,
-  .fx__dmg {
+  .fx__dmg,
+  .token--moving {
     animation-duration: 0.01s;
   }
 

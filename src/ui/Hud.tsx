@@ -120,9 +120,9 @@ export function Hud({ game, view, who, actor, locked, onEndTurn, onMenu }: HudPr
 }
 
 export const SPEEDS = [
-  { id: 'slow', label: 'Медленно', delay: 900 },
-  { id: 'normal', label: 'Обычно', delay: 350 },
-  { id: 'fast', label: 'Быстро', delay: 60 },
+  { id: 'slow', label: 'Медленно', delay: 1600 },
+  { id: 'normal', label: 'Обычно', delay: 900 },
+  { id: 'fast', label: 'Быстро', delay: 250 },
 ] as const;
 export type SpeedId = (typeof SPEEDS)[number]['id'];
 

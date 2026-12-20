@@ -36,6 +36,7 @@ const hpOf = (s: GameState, id: string) => s.units.find((u) => u.id === id)?.hp;
 const at = (s: GameState, id: string) => s.units.find((u) => u.id === id)?.at;
 
 // E3 (поле, Атакующий) → F3 (лес, Оборона): лес +1 к обороне клетки при пехоте.
+// E3 и F3 в одном ряду — это удар с фланга: +1 к атаке за каждую роту.
 describe('наземный бой: четыре исхода', () => {
   it('≤ −3: атака разбита — каждая рота −1 HP, клетка-источник подавлена', () => {
     const s = empty();
@@ -51,11 +52,11 @@ describe('наземный бой: четыре исхода', () => {
 
   it('−2…0: атака отбита — атакующие теряют 1 HP на каждые две роты и «потрёпаны»', () => {
     const s = empty();
-    const a = place(s, 'attacker', 'rifle', 'E3'); // 3
-    const b = place(s, 'attacker', 'rifle', 'E3'); // 3
-    place(s, 'defender', 'rifle', 'F3'); // 2 + 2 + лес 1 + окоп 1 = 6
+    const a = place(s, 'attacker', 'rifle', 'E3'); // 3 + фланг 1
+    const b = place(s, 'attacker', 'rifle', 'E3'); // 3 + фланг 1
+    place(s, 'defender', 'rifle', 'F3'); // 2 + 2 + лес 1 + окоп 1 + ДОТ 2 = 8
     place(s, 'defender', 'rifle', 'F3');
-    tileOf(s, 'F3').forts = ['trench'];
+    tileOf(s, 'F3').forts = ['trench', 'bunker'];
     const next = applyAction(s, { type: 'attack', target: 'F3', unitIds: [a, b] });
     expect(hpOf(next, a)).toBe(1);
     expect(next.units.find((u) => u.id === a)!.battered).toBe(true);
@@ -70,9 +71,10 @@ describe('наземный бой: четыре исхода', () => {
 
   it('1…2: оборона сломлена — защитник −1 HP, отступает, клетка занята', () => {
     const s = empty();
-    const a = place(s, 'attacker', 'assault', 'E3'); // 4
-    const b = place(s, 'attacker', 'rifle', 'E3'); // 3
-    const d = place(s, 'defender', 'rifle', 'F3'); // 2 + лес 1 + окоп 1 + ДОТ 2 = 6
+    const a = place(s, 'attacker', 'assault', 'E3'); // 4 + фланг 1
+    const b = place(s, 'attacker', 'rifle', 'E3'); // 3 + фланг 1
+    const d = place(s, 'defender', 'rifle', 'F3'); // 2 + 2 + лес 1 + окоп 1 + ДОТ 2 = 8
+    place(s, 'defender', 'rifle', 'F3');
     tileOf(s, 'F3').forts = ['trench', 'bunker'];
     expect(computeCombat(s, { type: 'attack', target: 'F3', unitIds: [a, b] }).diff).toBe(1);
     const next = applyAction(s, { type: 'attack', target: 'F3', unitIds: [a, b] });
@@ -187,7 +189,7 @@ describe('туман войны', () => {
     const r = place(s, 'attacker', 'rifle', 'E3');
     const view = getPlayerView(s, 'attacker');
     const p = previewCombat(view, [r], 'F3');
-    expect(p.attack).toBe(3);
+    expect(p.attack).toBe(3 + 1); // с фланга +1
     expect(p.unknown).toBe(1);
     expect(p.defenseMin).toBe(0); // вдруг это макет
     expect(p.defenseMax).toBeGreaterThanOrEqual(4);

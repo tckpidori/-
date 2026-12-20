@@ -5,6 +5,8 @@ import {
   airfieldAt,
   airfieldProblem,
   airfieldWorks,
+  attackAngle,
+  enemyOf,
   isAircraft,
   canAttack,
   cardCost,
@@ -514,7 +516,7 @@ function AttackBlock({
               unit={u}
               picked={attackIds.includes(u.id)}
               disabled={false}
-              note={`с ${u.at}` + (u.battered ? ' · потрёпан' : '')}
+              note={`с ${u.at} · ${ANGLE_NOTES[attackAngle(enemyOf(side), u.at, target)]}` + (u.battered ? ' · потрёпан' : '')}
               onClick={() => onToggleAttacker(u)}
             />
           </li>
@@ -657,6 +659,21 @@ function AttackForecast({
           В атаке поддержка батарей: +{p.attackSupport} ({support.join(', ')}).
         </p>
       )}
+      {p.angle.attack > 0 && (
+        <p className="forecast__note">
+          Направление удара:{' '}
+          {[p.angle.flank ? `с фланга +${p.angle.flank * RULES.combat.flank}` : '', p.angle.rear ? `с тыла +${p.angle.rear * RULES.combat.rear}` : '']
+            .filter(Boolean)
+            .join(', ')}{' '}
+          к атаке
+          {p.angle.rear > 0 && `; при успехе защитники теряют ещё ${RULES.combat.rearDamage} прочности`}.
+        </p>
+      )}
+      {p.angle.defense > 0 && (
+        <p className="forecast__note">
+          Удар только в лоб: оборона +{p.angle.defense}. Зайдите сбоку (+{RULES.combat.flank} за роту) или с тыла (+{RULES.combat.rear} за роту).
+        </p>
+      )}
       {p.overrun > 0 && <p className="forecast__note">Танки давят пехоту: +{p.overrun} к атаке — на клетке нет ни ПТ-пушек, ни техники.</p>}
       {p.overrunPossible > 0 && (
         <p className="forecast__note">Если под рубашками нет ПТ-пушек и техники, танки задавят пехоту: ещё +{p.overrunPossible} к атаке.</p>
@@ -674,6 +691,13 @@ function AttackForecast({
   );
 }
 
+/** Подпись направления удара в списке атакующих. */
+const ANGLE_NOTES = {
+  front: 'в лоб',
+  flank: `с фланга +${RULES.combat.flank}`,
+  rear: `с тыла +${RULES.combat.rear}`,
+} as const;
+
 function FireBlock({ game, view, target, fireIds, onFire, onCancelAttack }: GamePanelProps & { target: string }) {
   const { row, col } = keyToCoord(target);
   const tile = view.map.tiles[row * 8 + col];
@@ -683,8 +707,13 @@ function FireBlock({ game, view, target, fireIds, onFire, onCancelAttack }: Game
   const heavy = batteries.some((b) => unitDef(game, b).heavy);
   const rocket = batteries.some((b) => unitDef(game, b).rocket);
   const enemies = view.units.filter((u) => u.at === target && u.side !== view.active);
+  // Сколько прочности огонь реально снимет: последнюю роту на клетке он не добивает.
+  const real = enemies.filter((u) => !u.role || unitDef(view, { side: u.side, role: u.role }).kind !== 'decoy');
+  const hpSum = real.reduce((sum, u) => sum + (u.hp ?? 2), 0);
+  const removable = Math.max(0, hpSum - (RULES.fireKeepsLast && real.length > 0 ? 1 : 0));
+  const wasted = real.length > 0 && real.every((u) => u.hp !== null) && total > removable;
   const effects: string[] = [];
-  if (tile.owner) effects.push('клетка подавлена на следующий ход противника');
+  if (tile.owner) effects.push(`клетка будет подавлена: оборона −${RULES.combat.suppressed}, штурмовать легче`);
   if (heavy) {
     if (tile.terrain === 'city') effects.push('город станет руинами (навсегда)');
     if (tile.terrain === 'bridge') effects.push('мост будет взорван');
@@ -727,6 +756,16 @@ function FireBlock({ game, view, target, fireIds, onFire, onCancelAttack }: Game
             {enemies.length > 0 ? `по ${enemies.length} рот${enemies.length === 1 ? 'е' : 'ам'}, сначала по самой дорогой` : 'на клетке не видно противника'}
           </span>
         </div>
+        {wasted && (
+          <p className="forecast__risk">
+            {removable === 0
+              ? 'Урона не будет: на клетке осталась последняя рота с 1 прочности, огонь её не добивает. Выстрел только подавит клетку — берите её штурмом.'
+              : `Снимет только ${removable} из ${total}: последнюю роту огонь не добивает — её берут штурмом.`}
+          </p>
+        )}
+        {!wasted && RULES.fireKeepsLast && real.some((u) => u.hp === null) && (
+          <p className="forecast__note">Последнюю роту на клетке огонь не добивает: у неё останется 1 прочности, лишний урон пропадёт. Добивать — штурмом.</p>
+        )}
         <ul className="forecast__effects">
           {effects.map((e) => (
             <li key={e}>{e}</li>

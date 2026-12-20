@@ -21,6 +21,7 @@ import {
   unitDef,
   unitDefense,
   overrunBonus,
+  angleBonus,
   type Action,
   type AttackAction,
   type AirfieldState,
@@ -702,6 +703,11 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
   const ownSupport = supportUnits(state, side, action.target);
   const enemySupport = RULES.combat.defenseSupport ? supportUnits(state, enemy, action.target) : [];
   const overrun = overrunBonus(state, units, defenders, target);
+  const angle = angleBonus(
+    enemy,
+    units.map((u) => u.at),
+    action.target,
+  );
   const supportSum = (list: Unit[]) =>
     Math.min(
       RULES.combat.supportCap,
@@ -711,11 +717,13 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
     units.reduce((sum, u) => sum + unitAttackValue(state, u, target, supplied[side].has(u.at), night, isSuppressed(state, u.at)), 0) +
     supportSum(ownSupport) +
     overrun +
+    angle.attack +
     (night ? 1 : 0);
   const reactionBonus = reaction === 'noStepBack' ? 2 : reaction === 'barrage' ? 3 : reaction === 'counterattack' ? 1 : 0;
   const defense =
     defenseValue(state, defenders, target, vehicles, supplied[enemy].has(action.target), isSuppressed(state, action.target)) +
     supportSum(enemySupport) +
+    angle.defense +
     reactionBonus;
   const diff = attack - defense;
   const outcome = defenders.every((d) => unitDef(state, d).kind === 'decoy') ? 'rout' : outcomeOf(diff);
@@ -724,7 +732,12 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
   for (const u of [...units, ...defenders, ...ownSupport, ...enemySupport]) reveal(state, u);
   const supportNote = (list: Unit[]) => (list.length ? ` (поддержка ${supportSum(list)})` : '');
   const reactionNote = reaction ? `, «${CARDS[reaction].name}»` : '';
-  const attackNotes = [ownSupport.length ? `поддержка ${supportSum(ownSupport)}` : '', overrun ? `танки давят пехоту +${overrun}` : ''].filter(Boolean);
+  const attackNotes = [
+    ownSupport.length ? `поддержка ${supportSum(ownSupport)}` : '',
+    overrun ? `танки давят пехоту +${overrun}` : '',
+    angle.flank ? `с фланга +${angle.flank * RULES.combat.flank}` : '',
+    angle.rear ? `с тыла +${angle.rear * RULES.combat.rear}` : '',
+  ].filter(Boolean);
   const attackNote = attackNotes.length ? ` (${attackNotes.join(', ')})` : '';
   log(
     state,
@@ -732,7 +745,7 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
   );
   log(
     state,
-    `Оборона ${action.target}: ${defenseParts(state, defenders, target, vehicles, supplied[enemy].has(action.target), enemySupport, reactionBonus).join(', ')}.`,
+    `Оборона ${action.target}: ${[...defenseParts(state, defenders, target, vehicles, supplied[enemy].has(action.target), enemySupport, reactionBonus), ...(angle.defense ? [`удар в лоб +${angle.defense}`] : [])].join(', ')}.`,
   );
 
   if (outcome === 'routedAttack' || outcome === 'repelled') {
@@ -751,7 +764,8 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
   }
 
   // Оборона сломлена или разгром.
-  const loss = outcome === 'rout' ? 2 : 1;
+  // Удар с тыла: защитники теряют больше.
+  const loss = (outcome === 'rout' ? 2 : 1) + (angle.rear > 0 ? RULES.combat.rearDamage : 0);
   for (const d of defenders) {
     damage(state, d, loss);
     if (outcome === 'broken') d.battered = true;
@@ -866,10 +880,16 @@ export function computeCombat(state: GameState, action: AttackAction): CombatRes
   const attackSupport = support(supportUnits(state, side, action.target));
   const defenseSupport = RULES.combat.defenseSupport ? support(supportUnits(state, enemy, action.target)) : 0;
   const night = hasNightAttack(state, side);
+  const angle = angleBonus(
+    enemy,
+    units.map((u) => u.at),
+    action.target,
+  );
   const attack =
     units.reduce((sum, u) => sum + unitAttackValue(state, u, target, ownSupply.has(u.at), night, isSuppressed(state, u.at)), 0) +
     attackSupport +
     overrunBonus(state, units, defenders, target) +
+    angle.attack +
     (night ? 1 : 0);
   const defense =
     defenseValue(
@@ -879,7 +899,9 @@ export function computeCombat(state: GameState, action: AttackAction): CombatRes
       hasKind(state, units, 'vehicle'),
       suppliedTiles(state.map, enemy).has(action.target),
       isSuppressed(state, action.target),
-    ) + defenseSupport;
+    ) +
+    defenseSupport +
+    angle.defense;
   return { attack, defense, diff: attack - defense, outcome: outcomeOf(attack - defense), attackSupport, defenseSupport };
 }
 
@@ -1047,8 +1069,15 @@ function resolveFire(state: GameState, action: FireAction) {
     if (!prep) b.reloadUntil = nextTurnOf(state, side) + 2 * (RULES.fireReload - 1 + (unitDef(state, b).rocket ? 1 : 0));
   }
   const names = batteries.map((b) => unitDef(state, b).title).join(', ');
-  log(state, `${prep ? 'Артподготовка. ' : ''}${names}: огонь по ${action.target}, урон ${total}.`);
+  const hpBefore = victims.reduce((sum, u) => sum + Math.max(0, u.hp), 0);
   distribute(state, victims, total, action.target);
+  const dealt = hpBefore - victims.reduce((sum, u) => sum + Math.max(0, u.hp), 0);
+  // Огонь не добивает последнюю роту: говорим об этом прямо, иначе выстрел «в никуда» выглядит ошибкой.
+  const held = RULES.fireKeepsLast && dealt < total && victims.some((u) => u.hp > 0 && unitDef(state, u).kind !== 'decoy');
+  log(
+    state,
+    `${prep ? 'Артподготовка. ' : ''}${names}: огонь по ${action.target}, урон ${total}${held ? ` — снято ${dealt}: последнюю роту огонь не добивает, клетка подавлена, берите штурмом` : ''}.`,
+  );
   if (target.owner) state.suppressed[action.target] = nextTurnOf(state, target.owner);
   stopBuild(state, action.target);
 

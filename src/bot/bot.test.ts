@@ -91,7 +91,8 @@ describe('бот', () => {
     };
     const a = place('attacker', 'rifle', 'E3');
     const b = place('attacker', 'rifle', 'E3');
-    // Оборона 2 + 2 + лес 1 = 5; атака 3 + 3 = 6 — оборона сломлена, с «Ни шагу назад» 7 — отбита.
+    // Оборона 2 + 2 + 2 + лес 1 = 7; атака 3 + 3 + фланг 2 = 8 — оборона сломлена, с «Ни шагу назад» 9 — отбита.
+    place('defender', 'rifle', 'F3');
     place('defender', 'rifle', 'F3');
     place('defender', 'rifle', 'F3');
     s.cards.defender.hand.push({ uid: 'nsb', cardId: 'noStepBack' });

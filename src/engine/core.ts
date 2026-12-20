@@ -261,3 +261,39 @@ export function overrunBonus(
   if (stops) return 0;
   return attackers.filter((u) => unitDef(state, u).kind === 'vehicle').length * RULES.combat.overrun;
 }
+
+export type Angle = 'front' | 'flank' | 'rear';
+
+/**
+  Откуда бьют по клетке стороны defenderSide. Оборона стоит на севере и смотрит на юг, Атакующий — наоборот:
+  в лоб — со стороны своих тылов, с фланга — сбоку (тот же ряд), с тыла — со стороны тылов защитника.
+*/
+export function attackAngle(defenderSide: Side, from: string, target: string): Angle {
+  const f = keyToCoord(from);
+  const t = keyToCoord(target);
+  if (f.row === t.row) return 'flank';
+  const fromSouth = f.row < t.row;
+  return (defenderSide === 'defender') === fromSouth ? 'front' : 'rear';
+}
+
+export interface AngleBonus {
+  flank: number;
+  rear: number;
+  /** Сколько добавить к атаке. */
+  attack: number;
+  /** Сколько добавить к обороне (удар только в лоб). */
+  defense: number;
+}
+
+/** Бонусы за направление удара: sources — клетка каждой атакующей роты. */
+export function angleBonus(defenderSide: Side, sources: string[], target: string): AngleBonus {
+  const angles = sources.map((from) => attackAngle(defenderSide, from, target));
+  const flank = angles.filter((a) => a === 'flank').length;
+  const rear = angles.filter((a) => a === 'rear').length;
+  return {
+    flank,
+    rear,
+    attack: flank * RULES.combat.flank + rear * RULES.combat.rear,
+    defense: sources.length > 0 && flank + rear === 0 ? RULES.combat.frontal : 0,
+  };
+}
