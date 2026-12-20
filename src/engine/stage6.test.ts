@@ -351,13 +351,13 @@ describe('реакции', () => {
 });
 
 describe('погода', () => {
-  it('дождь: авиация не летает; туман: летает, радиус −1', () => {
+  it('дождь: авиация летает; туман: летает, радиус −1', () => {
     const s = calmGame();
     const planes = s.units.filter((u) => u.at === 'E1' && u.role === 'attackplane').map((u) => u.id);
     const clear = sortieTargets(s, planes).size;
     expect(clear).toBeGreaterThan(0);
     s.weather = 'rain';
-    expect(sortieTargets(s, planes).size).toBe(0);
+    expect(sortieTargets(s, planes).size).toBe(clear);
     s.weather = 'fog';
     expect(sortieTargets(s, planes).size).toBeGreaterThan(0);
     expect(sortieTargets(s, planes).size).toBeLessThan(clear);

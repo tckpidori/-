@@ -15,6 +15,7 @@ import {
   type CardInst,
   type GameState,
   type LogEntry,
+  type Patrol,
   type Phase,
   type Unit,
   type WeatherId,
@@ -90,8 +91,10 @@ export interface ViewUnit {
   moved: boolean;
   battered: boolean;
   revealed: boolean;
-  /** Свой самолёт на заправке или батарея на перезарядке. */
+  /** Батарея на перезарядке. */
   reloading: boolean;
+  /** Линия патруля истребителя (видна обеим сторонам). */
+  patrol: Patrol | null;
 }
 
 export interface PlayerView {
@@ -142,8 +145,21 @@ export function getPlayerView(state: GameState, viewer: Side): PlayerView {
             battered: u.battered,
             revealed: isRevealed(state, u),
             reloading: u.reloadUntil >= state.turn,
+            patrol: u.patrol ?? null,
           }
-        : { id: u.id, side: u.side, at: u.at, role: null, hp: null, acted: false, moved: false, battered: false, revealed: false, reloading: false },
+        : {
+            id: u.id,
+            side: u.side,
+            at: u.at,
+            role: null,
+            hp: null,
+            acted: false,
+            moved: false,
+            battered: false,
+            revealed: false,
+            reloading: false,
+            patrol: null,
+          },
     );
   }
   const map: GameMap = {

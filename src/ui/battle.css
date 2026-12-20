@@ -1615,3 +1615,46 @@ label.sheet__row > span {
     animation: none;
   }
 }
+
+/* Выбор линии патруля истребителя */
+
+.patrolpick {
+  display: grid;
+  gap: 0.35rem;
+  margin-top: 0.45rem;
+}
+
+.patrolpick__row {
+  display: grid;
+  grid-template-columns: 6.2rem repeat(8, 1fr);
+  gap: 0.2rem;
+  align-items: center;
+}
+
+.patrolpick__row span {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.patrolpick__row button {
+  min-height: 2rem;
+  padding: 0;
+  font: 600 0.95rem / 1 var(--display);
+  color: inherit;
+  background: rgb(0 0 0 / 0.3);
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 0.4rem;
+  cursor: pointer;
+}
+
+.patrolpick__row button:hover,
+.patrolpick__row button:focus-visible {
+  border-color: #7fd0ff;
+  background: rgb(127 208 255 / 0.18);
+}
+
+.patrolpick__row button.is-active {
+  color: var(--on-gold);
+  background: var(--gold);
+  border-color: var(--gold);
+}

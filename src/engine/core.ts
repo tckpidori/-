@@ -23,6 +23,23 @@ export interface Unit {
   firedTurn: number;
   supportedTurn: number;
   reloadUntil: number;
+  /** Истребитель: линия патруля (ряд или колонна целиком). */
+  patrol?: Patrol | null;
+}
+
+/** Линия патруля истребителя: весь ряд (index 0 — ряд 1) или вся колонна (index 0 — A). */
+export interface Patrol {
+  axis: 'row' | 'col';
+  index: number;
+}
+
+export function onPatrolLine(p: Patrol, key: string): boolean {
+  const c = keyToCoord(key);
+  return p.axis === 'row' ? c.row === p.index : c.col === p.index;
+}
+
+export function patrolName(p: Patrol): string {
+  return p.axis === 'row' ? `ряд ${p.index + 1}` : `колонна ${'ABCDEFGH'[p.index]}`;
 }
 
 export interface SideState {
@@ -145,7 +162,7 @@ export interface ReconSquare {
 
 export interface SortieAction {
   type: 'sortie';
-  /** Самолёты одного аэродрома: ударные и истребители сопровождения. */
+  /** Ударные самолёты и разведчики одного аэродрома (истребители не летают в налёт — они патрулируют). */
   unitIds: string[];
   target: string;
 }
@@ -162,6 +179,8 @@ export type Action =
   | FireAction
   | SortieAction
   | { type: 'rebase'; unitIds: string[]; to: string }
+  /** Истребитель встаёт на патруль над рядом или колонной. Приказов не стоит. */
+  | { type: 'patrol'; unitId: string; axis: 'row' | 'col'; index: number }
   | { type: 'deploy'; uid: string; at: string }
   | AttackAction
   /** Тактика из руки; target — клетка для дыма и «Окопаться». */
@@ -210,9 +229,9 @@ export function isNight(state: Pick<GameState, 'round'>): boolean {
   return timeOf(state).part === 2;
 }
 
-/** Авиация не летает: ночь, дождь. */
-export function noFlying(state: Pick<GameState, 'round' | 'weather'>): boolean {
-  return isNight(state) || state.weather === 'rain';
+/** Штраф к урону авиаудара: ночь −1, дождь −1. Летать можно всегда. */
+export function airPenalty(state: Pick<GameState, 'round' | 'weather'>): number {
+  return (isNight(state) ? 1 : 0) + (state.weather === 'rain' ? 1 : 0);
 }
 
 /** Клетка под дымовой завесой стороны. */

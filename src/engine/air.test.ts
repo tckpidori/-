@@ -52,17 +52,29 @@ describe('аэродромы', () => {
     expect(deployTargets(s, 'attacker', 'fighter').size).toBe(0);
   });
 
-  it('самолёты на заправке получают двойной урон при налёте', () => {
+  it('бомбардировщик повреждает аэродром и бьёт самолёты на земле по 1', () => {
     let s = empty();
     s.active = 'defender';
     const bomber = place(s, 'defender', 'bomber', 'F6', 3); // с F8 до E1 — 7 клеток, вне радиуса
-    const ready = place(s, 'attacker', 'bomber', 'E1'); // не истребитель — на перехват не взлетит
-    const fueling = place(s, 'attacker', 'attackplane', 'E1', 2, { reloadUntil: 3 });
+    const a = place(s, 'attacker', 'bomber', 'E1');
+    const b = place(s, 'attacker', 'attackplane', 'E1', 2);
     s = applyAction(s, { type: 'sortie', unitIds: [bomber], target: 'E1' });
-    expect(unit(s, ready)!.hp).toBe(1);
-    expect(unit(s, fueling)).toBeUndefined(); // 2 урона — уничтожен на земле
+    expect(unit(s, a)!.hp).toBe(1);
+    expect(unit(s, b)!.hp).toBe(1);
     expect(tileOf(s, 'E1').damaged).toBe(true);
     expect(airfieldWorks(s, airfieldAt(s, 'E1')!, 'attacker')).toBe(false);
+  });
+
+  it('артиллерия повреждает аэродром, но самолёты на земле не трогает', () => {
+    let s = empty();
+    tileOf(s, 'E2').owner = 'defender';
+    const plane = place(s, 'attacker', 'attackplane', 'E1', 2);
+    const how = place(s, 'defender', 'howitzer', 'E3');
+    tileOf(s, 'E3').owner = 'defender';
+    s.active = 'defender';
+    s = applyAction(s, { type: 'fire', unitIds: [how], target: 'E1' });
+    expect(unit(s, plane)!.hp).toBe(2);
+    expect(tileOf(s, 'E1').damaged).toBe(true);
   });
 
   it('захват аэродрома без места для перебазирования уничтожает самолёты', () => {
@@ -78,14 +90,13 @@ describe('аэродромы', () => {
     expect(tileOf(next, 'F6').damaged).toBe(true);
   });
 
-  it('при захвате самолёты перелетают на свободный аэродром и уходят на заправку', () => {
+  it('при захвате самолёты перелетают на свободный аэродром', () => {
     const s = empty();
     const plane = place(s, 'defender', 'attackplane', 'F6');
     const rifle = place(s, 'attacker', 'rifle', 'F5');
     tileOf(s, 'F5').owner = 'attacker';
     const next = applyAction(s, { type: 'move', unitIds: [rifle], to: 'F6' });
     expect(unit(next, plane)!.at).toBe('F8');
-    expect(unit(next, plane)!.reloadUntil).toBeGreaterThanOrEqual(next.turn);
   });
 
   it('повреждённый аэродром чинится сам за 2 своих хода', () => {
@@ -100,7 +111,7 @@ describe('аэродромы', () => {
 });
 
 describe('вылеты', () => {
-  it('штурмовики: +2 по технике и урон сначала по ней; клетка подавлена; заправка', () => {
+  it('штурмовики: +2 по технике и урон сначала по ней; клетка подавлена; один вылет за ход', () => {
     let s = empty();
     const il2 = place(s, 'attacker', 'attackplane', 'E1');
     place(s, 'attacker', 'rifle', 'H2'); // обзор
@@ -111,23 +122,52 @@ describe('вылеты', () => {
     expect(unit(s, tank)).toBeUndefined();
     expect(unit(s, rifle)!.hp).toBe(1); // огонь не очищает клетку: последняя рота остаётся
     expect(s.suppressed['H3']).toBeGreaterThanOrEqual(s.turn);
-    // На следующем своём ходу самолёт ещё на заправке.
-    s = applyAction(applyAction(s, { type: 'endTurn' }), { type: 'endTurn' });
+    // В этот ход второй раз не летит, к следующему своему ходу снова готов.
     expect(sortieTargets(s, [il2]).size).toBe(0);
+    s = applyAction(applyAction(s, { type: 'endTurn' }), { type: 'endTurn' });
+    expect(sortieTargets(s, [il2]).size).toBeGreaterThan(0);
   });
 
-  it('перехват: истребитель сначала дерётся с сопровождением', () => {
+  it('патруль: истребитель на линии цели дерётся с прикрытием, ударный не тронут', () => {
     let s = empty();
     const il2 = place(s, 'attacker', 'attackplane', 'E1');
     const escort = place(s, 'attacker', 'fighter', 'E1');
     place(s, 'attacker', 'rifle', 'E3');
-    const bf = place(s, 'defender', 'fighter', 'F8', 3);
+    const bf = place(s, 'defender', 'fighter', 'F8', 3, { patrol: { axis: 'col', index: 5 } }); // колонна F
     place(s, 'defender', 'rifle', 'F3');
-    s = applyAction(s, { type: 'sortie', unitIds: [il2, escort], target: 'F3' });
+    s = applyAction(s, { type: 'patrol', unitId: escort, axis: 'row', index: 2 }); // ряд 3
+    expect(s.sides.attacker.orders).toBe(6); // патруль приказов не стоит
+    s = applyAction(s, { type: 'sortie', unitIds: [il2], target: 'F3' });
     expect(unit(s, escort)).toBeUndefined(); // Bf 109 G бьёт на 3
     expect(unit(s, bf)!.hp).toBe(1); // Як-9 ответил на 2
     expect(unit(s, il2)!.hp).toBe(2); // ударный не тронут
-    expect(unit(s, bf)!.reloadUntil).toBeGreaterThanOrEqual(s.turn + 1); // перехватчик на заправке
+  });
+
+  it('патруль: вне линии истребитель не перехватывает; в налёт истребители не летают', () => {
+    let s = empty();
+    const il2 = place(s, 'attacker', 'attackplane', 'E1');
+    const yak = place(s, 'attacker', 'fighter', 'E1');
+    place(s, 'attacker', 'rifle', 'E3');
+    place(s, 'defender', 'fighter', 'F8', 3, { patrol: { axis: 'col', index: 6 } }); // колонна G — мимо F3
+    place(s, 'defender', 'rifle', 'F3');
+    expect(() => applyAction(s, { type: 'sortie', unitIds: [il2, yak], target: 'F3' })).toThrow(/патрул/);
+    s = applyAction(s, { type: 'sortie', unitIds: [il2], target: 'F3' });
+    expect(unit(s, il2)!.hp).toBe(2);
+  });
+
+  it('патруль: без прикрытия перехватчик бьёт ударный самолёт и перехватывает каждый налёт', () => {
+    let s = empty();
+    const il2 = place(s, 'attacker', 'attackplane', 'E1', 4);
+    const pe2 = place(s, 'attacker', 'bomber', 'E1', 4);
+    place(s, 'attacker', 'rifle', 'E3');
+    const bf = place(s, 'defender', 'fighter', 'F8', 3, { patrol: { axis: 'row', index: 2 } }); // ряд 3
+    place(s, 'defender', 'rifle', 'F3');
+    place(s, 'defender', 'rifle', 'F3');
+    s = applyAction(s, { type: 'sortie', unitIds: [il2], target: 'F3' });
+    expect(unit(s, il2)!.hp).toBe(1); // Bf 109 G бьёт на 3
+    s = applyAction(s, { type: 'sortie', unitIds: [pe2], target: 'F3' });
+    expect(unit(s, pe2)!.hp).toBe(1);
+    expect(unit(s, bf)!.hp).toBe(3);
   });
 
   it('без сопровождения перехватчик бьёт ударный самолёт; ПВО бьёт по 1', () => {
@@ -140,14 +180,16 @@ describe('вылеты', () => {
     expect(unit(s, il2)!.hp).toBe(1);
   });
 
-  it('ночью авиация не летает', () => {
-    const s = empty();
+  it('ночью авиация летает, урон удара −1', () => {
+    let s = empty();
     s.round = 3;
     const il2 = place(s, 'attacker', 'attackplane', 'E1');
     place(s, 'attacker', 'rifle', 'E3');
-    place(s, 'defender', 'rifle', 'F3');
-    expect(sortieTargets(s, [il2]).size).toBe(0);
-    expect(() => applyAction(s, { type: 'sortie', unitIds: [il2], target: 'F3' })).toThrow(/Ночью/);
+    const a = place(s, 'defender', 'rifle', 'E4', 3); // поле, без укрытия
+    const b = place(s, 'defender', 'rifle', 'E4', 3);
+    expect(sortieTargets(s, [il2]).has('E4')).toBe(true);
+    s = applyAction(s, { type: 'sortie', unitIds: [il2], target: 'E4' });
+    expect(unit(s, a)!.hp + unit(s, b)!.hp).toBe(6 - 2); // Ил-2: удар 3, ночью 2
   });
 
   it('разведчик вскрывает квадрат 2×2 до конца следующего хода противника', () => {
@@ -171,7 +213,7 @@ describe('вылеты', () => {
     expect(tileOf(s, 'G4').terrain).toBe('river');
   });
 
-  it('перебазирование: на свой работающий аэродром, затем заправка', () => {
+  it('перебазирование: на свой работающий аэродром', () => {
     let s = empty();
     s.active = 'defender';
     const ju = place(s, 'defender', 'attackplane', 'F6');

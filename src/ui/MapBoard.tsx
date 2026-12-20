@@ -49,6 +49,25 @@ function frontEdges(map: GameMap): ReactNode[] {
   return lines;
 }
 
+export interface PatrolLine {
+  side: Side;
+  axis: 'row' | 'col';
+  index: number;
+  preview?: boolean;
+}
+
+/** Линия патруля через всё поле: пунктир цвета стороны, свои и чужие линии чуть разведены. */
+function patrolPath(p: PatrolLine): string {
+  // Выше середины клетки: там нет ни жетонов, ни значков укреплений.
+  const shift = p.preview ? 0 : p.side === 'attacker' ? -16 : -5;
+  if (p.axis === 'row') {
+    const y = (MAP_SIZE - 1 - p.index) * STEP + STEP / 2 + shift;
+    return `M 4 ${y} H ${MAP_SIZE * STEP - 4}`;
+  }
+  const x = p.index * STEP + STEP / 2 + shift;
+  return `M ${x} 4 V ${MAP_SIZE * STEP - 4}`;
+}
+
 export interface MapBoardProps {
   map: GameMap;
   selected?: string | null;
@@ -69,6 +88,8 @@ export interface MapBoardProps {
   effects?: Fx[];
   /** Клетки вне обзора. */
   fogged?: Set<string>;
+  /** Линии патруля истребителей; preview — линия, на которую наводят в панели. */
+  patrols?: PatrolLine[];
   /** Что нарисовать поверх клетки (юниты). */
   renderContent?: (key: string) => ReactNode;
 }
@@ -83,6 +104,7 @@ export function MapBoard({
   airTargets,
   hatched,
   fogged,
+  patrols,
   verdicts,
   effects,
   renderContent,
@@ -146,6 +168,17 @@ export function MapBoard({
             </button>
           );
         })}
+
+        {patrols && patrols.length > 0 && (
+          <svg className="field__front field__patrols" viewBox="0 0 800 800" aria-hidden="true">
+            {patrols.map((p, i) => (
+              <g key={i} className={`patrol${p.preview ? ' patrol--preview' : ''}`} style={{ color: SIDE_COLOR[p.side] }}>
+                <path className="patrol__halo" d={patrolPath(p)} />
+                <path className="patrol__line" d={patrolPath(p)} />
+              </g>
+            ))}
+          </svg>
+        )}
 
         <svg className="field__front" viewBox="0 0 800 800" aria-hidden="true">
           <g className="front-halo">{edges}</g>

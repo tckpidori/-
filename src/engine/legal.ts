@@ -109,11 +109,26 @@ export function getLegalActions(state: GameState, side: Side): Action[] {
     }
   }
 
-  // Авиация: все готовые самолёты аэродрома вместе (истребители — сопровождение).
+  // Авиация: все готовые ударные самолёты аэродрома вместе; истребители — на патруль по линиям.
   const fields = new Map<string, string[]>();
-  for (const u of own) if (isAircraft(state, u) && planeReady(state, u)) fields.set(u.at, [...(fields.get(u.at) ?? []), u.id]);
-  for (const ids of fields.values()) {
+  const strike = new Map<string, string[]>();
+  for (const u of own) {
+    if (!isAircraft(state, u) || !planeReady(state, u)) continue;
+    fields.set(u.at, [...(fields.get(u.at) ?? []), u.id]);
+    if (unitDef(state, u).airRole === 'fighter') {
+      for (const axis of ['row', 'col'] as const) {
+        for (let index = 0; index < 8; index++) {
+          if (u.patrol?.axis !== axis || u.patrol.index !== index) out.push({ type: 'patrol', unitId: u.id, axis, index });
+        }
+      }
+    } else {
+      strike.set(u.at, [...(strike.get(u.at) ?? []), u.id]);
+    }
+  }
+  for (const ids of strike.values()) {
     for (const target of sortieTargets(state, ids, visible)) out.push({ type: 'sortie', unitIds: ids, target });
+  }
+  for (const ids of fields.values()) {
     for (const to of rebaseTargets(state, ids)) out.push({ type: 'rebase', unitIds: ids, to });
   }
 

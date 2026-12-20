@@ -37,6 +37,6 @@ export const WEATHER_NAMES: Record<WeatherId, string> = Object.fromEntries(RULES
 export const WEATHER_NOTES: Record<WeatherId, string> = {
   clear: 'Без ограничений.',
   cloudy: 'Радиус авиации −1.',
-  rain: 'Авиация не летает. Поле — грязь: технике нет +2, в поле она останавливается.',
+  rain: 'Авиаудары −1 урона. Поле — грязь: технике нет +2, в поле она останавливается.',
   fog: 'Радиус авиации −1. Обзор 1.',
 };

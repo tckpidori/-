@@ -3,6 +3,9 @@ import { RULES } from '../data/rules';
 import { TERRAIN } from '../data/terrain';
 import {
   airfieldAt,
+  airPenalty,
+  interceptors,
+  patrolName,
   airfieldProblem,
   airfieldWorks,
   attackAngle,
@@ -12,7 +15,6 @@ import {
   cardCost,
   engineerOptions,
   fortPointsUsed,
-  noFlying,
   objectiveStatus,
   rebaseTargets,
   fireDamage,
@@ -26,8 +28,9 @@ import {
   unitDef,
   type EngineerOption,
   type GameState,
+  type Patrol,
 } from '../engine/game';
-import { coordToKey, distance, keyToCoord, neighbors } from '../engine/map';
+import { coordToKey, keyToCoord, neighbors } from '../engine/map';
 import type { FortId } from '../engine/types';
 import { hiddenRoles, previewCombat, type CombatPreview, type PlayerView, type ViewUnit } from '../engine/vision';
 import { WEATHER_NAMES, WEATHER_NOTES } from '../engine/random';
@@ -78,6 +81,9 @@ export interface GamePanelProps {
   onFire: () => void;
   onSortie: () => void;
   onRebase: (to: string) => void;
+  /** Назначить истребителю линию патруля; onPatrolHover подсвечивает линию на карте. */
+  onPatrol: (unitId: string, patrol: Patrol) => void;
+  onPatrolHover: (patrol: Patrol | null) => void;
   /** Инженерный приказ выбранных сапёров. */
   onEngineer: (unitId: string, option: EngineerOption) => void;
   onSwitchToFire: () => void;
@@ -167,14 +173,12 @@ function Advice({ game, view, unsupplied }: GamePanelProps) {
         : 'Приказы закончились, карт по карману нет — завершайте ход.';
 
   const tips: string[] = [];
-  const planes = game.units.filter(
-    (u) => u.side === side && isAircraft(game, u) && !u.acted && u.reloadUntil < game.turn && unitDef(game, u).airRole !== 'fighter',
-  );
+  const planes = game.units.filter((u) => u.side === side && isAircraft(game, u) && !u.acted && unitDef(game, u).airRole !== 'fighter');
   const bases = [...new Set(planes.map((u) => u.at))].filter((at) => {
     const af = airfieldAt(game, at);
     return af && airfieldWorks(game, af, side);
   });
-  if (bases.length > 0 && !noFlying(view)) {
+  if (bases.length > 0) {
     const names = planes.filter((u) => bases.includes(u.at)).map((u) => unitDef(game, u).title);
     tips.push(`Авиация готова: ${names.join(', ')} на ${bases.join(', ')}. Нажмите на аэродром — и на голубую клетку: налёт стоит 1 приказ.`);
   }
@@ -182,8 +186,14 @@ function Advice({ game, view, unsupplied }: GamePanelProps) {
   if (cut.length > 0) {
     tips.push(`Без снабжения: ${cut.join(', ')}. Там −1 к атаке и обороне, а ночью роты теряют по 1 HP — пробейте путь к своим или отходите.`);
   }
-  if (part === 2) tips.push('Ночь: атаки −1, обзор 1, авиация не летает. После хода Обороны — ночная фаза.');
-  else if (noFlying(view)) tips.push(`${WEATHER_NAMES[view.weather]}: авиация сегодня не летает.`);
+  const idle = game.units.filter((u) => u.side === side && unitDef(game, u).airRole === 'fighter' && !u.patrol);
+  if (idle.length > 0 && view.phase === 'play') {
+    tips.push(
+      `Истребители без дела: ${idle.map((u) => unitDef(game, u).title).join(', ')}. Нажмите на аэродром, выберите истребитель и назначьте ему ряд или колонну.`,
+    );
+  }
+  if (part === 2) tips.push('Ночь: атаки −1, обзор 1, авиаудары −1 урона. После хода Обороны — ночная фаза.');
+  else if (view.weather === 'rain') tips.push('Дождь: авиаудары −1 урона.');
   if (side === 'attacker' && part >= 1 && game.capturesToday === 0) {
     tips.push('За эти сутки ещё ни одного захвата: если так и останется, ночью −1 боевого духа («наступление выдыхается»).');
   }
@@ -292,12 +302,16 @@ function UnitRow({
   );
 }
 
+function isFighterV(view: PlayerView, u: ViewUnit): boolean {
+  return !!u.role && unitDef(view, { side: u.side, role: u.role }).airRole === 'fighter';
+}
+
 function isPlane(view: PlayerView, u: ViewUnit): boolean {
   return !!u.role && unitDef(view, { side: u.side, role: u.role }).kind === 'aircraft';
 }
 
 function TileBlock(props: GamePanelProps & { tileKey: string }) {
-  const { game, view, tileKey, unsupplied, picked, moveCount, attackCount, onToggleUnit, onRebase, onEngineer, onClear } = props;
+  const { game, view, tileKey, unsupplied, picked, moveCount, attackCount, onToggleUnit, onRebase, onPatrol, onPatrolHover, onEngineer, onClear } = props;
   const { row, col } = keyToCoord(tileKey);
   const tile = view.map.tiles[row * 8 + col];
   const def = TERRAIN[tile.terrain];
@@ -309,6 +323,8 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
   const problem = ownAf ? airfieldProblem(game, af, view.active) : null;
   const pickedPlanes = picked.filter((id) => planes.some((p) => p.id === id));
   const rebase = pickedPlanes.length > 0 ? [...rebaseTargets(game, pickedPlanes)] : [];
+  const fighter = view.phase === 'play' && pickedPlanes.length === 1 ? planes.find((u) => u.id === pickedPlanes[0] && isFighterV(view, u)) : undefined;
+  const pickedStrikers = pickedPlanes.length > 0 && !fighter;
   const isSupplied = !unsupplied.has(tileKey);
   const suppressed = isSuppressed(view, tileKey);
   const single = picked.length === 1 ? units.find((u) => u.id === picked[0]) : undefined;
@@ -380,29 +396,50 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
             <ul className="gpanel__units">
               {planes.map((u) => {
                 const own = u.side === view.active;
+                const patrol = isFighterV(view, u) ? (u.patrol ? `патруль: ${patrolName(u.patrol)}` : 'без линии патруля') : null;
                 const note = !own
-                  ? 'противник'
-                  : u.reloading
-                    ? 'на заправке'
+                  ? (patrol ?? 'противник')
+                  : patrol
+                    ? patrol + (u.acted ? ' · линию сменит в следующий ход' : '')
                     : u.acted
-                      ? 'уже действовал'
-                      : noFlying(view)
-                        ? 'сейчас не летает'
-                        : 'готов к вылету';
+                      ? 'уже летал в этот ход'
+                      : 'готов к вылету';
                 return (
                   <li key={u.id}>
-                    <UnitRow
-                      view={view}
-                      unit={u}
-                      picked={picked.includes(u.id)}
-                      disabled={!own || u.acted || u.reloading}
-                      note={note}
-                      onClick={() => onToggleUnit(u)}
-                    />
+                    <UnitRow view={view} unit={u} picked={picked.includes(u.id)} disabled={!own || u.acted} note={note} onClick={() => onToggleUnit(u)} />
                   </li>
                 );
               })}
             </ul>
+          )}
+          {fighter && (
+            <div className="patrolpick" onMouseLeave={() => onPatrolHover(null)}>
+              {(['row', 'col'] as const).map((axis) => (
+                <div key={axis} className="patrolpick__row">
+                  <span>{axis === 'row' ? 'Патруль: ряд' : 'или колонна'}</span>
+                  {Array.from({ length: 8 }, (_, index) => {
+                    const on = fighter.patrol?.axis === axis && fighter.patrol.index === index;
+                    return (
+                      <button
+                        key={index}
+                        className={on ? 'is-active' : ''}
+                        aria-pressed={on}
+                        aria-label={`Патруль: ${patrolName({ axis, index })}`}
+                        onMouseEnter={() => onPatrolHover({ axis, index })}
+                        onFocus={() => onPatrolHover({ axis, index })}
+                        onBlur={() => onPatrolHover(null)}
+                        onClick={() => !on && onPatrol(fighter.id, { axis, index })}
+                      >
+                        {axis === 'row' ? index + 1 : 'ABCDEFGH'[index]}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+              <p className="gpanel__hint">
+                Бесплатно. Над всей линией истребитель перехватывает чужие самолёты и прикрывает ваши налёты. Сменить можно раз в ход.
+              </p>
+            </div>
           )}
           {rebase.length > 0 && (
             <div className="gpanel__rebase">
@@ -415,8 +452,8 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
           )}
         </div>
       )}
-      {pickedPlanes.length > 0 && (
-        <p className="gpanel__hint">Голубые клетки — куда долетят выбранные самолёты. Истребители летят сопровождением вместе с ударными.</p>
+      {pickedStrikers && (
+        <p className="gpanel__hint">Голубые клетки — куда долетят выбранные самолёты. Нажмите на одну из них: налёт стоит 1 приказ, один вылет за ход.</p>
       )}
       {picked.length > 0 && pickedPlanes.length === 0 && view.phase === 'setup' && (
         <p className="gpanel__hint">Жёлтые клетки — куда можно переставить выбранные роты.</p>
@@ -895,22 +932,23 @@ function SetupBlock({ game, view, fortTool, onFortTool, onAutoSetup }: GamePanel
   );
 }
 
-function SortieBlock({ view, target, picked, onSortie, onCancelAttack }: GamePanelProps & { target: string }) {
+function part2(view: PlayerView): boolean {
+  return timeOf(view).part === 2;
+}
+
+function SortieBlock({ game, view, target, picked, onSortie, onCancelAttack }: GamePanelProps & { target: string }) {
   const side = view.active;
   const enemy = side === 'attacker' ? 'defender' : 'attacker';
   const { row, col } = keyToCoord(target);
   const tile = view.map.tiles[row * 8 + col];
   const terrain = TERRAIN[tile.terrain];
-  const planes = view.units.filter((u) => picked.includes(u.id));
+  const planes = view.units.filter((u) => picked.includes(u.id) && !isFighterV(view, u));
   const roles = planes.map((p) => unitDef(view, { side, role: p.role! }));
-  const escorts = roles.filter((r) => r.airRole === 'fighter').length;
   const tc = keyToCoord(target);
-  // Только то, что видно: истребители противника на видимых аэродромах в радиусе и зенитки рядом с целью.
-  const enemyFighters = view.units.filter((u) => {
-    if (u.side !== enemy || !u.role) return false;
-    const d = unitDef(view, { side: enemy, role: u.role });
-    return d.airRole === 'fighter' && distance(keyToCoord(u.at), tc) <= (d.radius ?? 0);
-  });
+  // Линии патруля видны обеим сторонам: чужие истребители над целью перехватят, свои — прикроют.
+  const enemyFighters = interceptors(game, enemy, target);
+  const escorts = interceptors(game, side, target);
+  const penalty = airPenalty(view);
   const near = new Set([target, ...neighbors(tc).map(coordToKey)]);
   const flak = view.units.filter(
     (u) => u.side === enemy && u.role && near.has(u.at) && unitDef(view, { side: enemy, role: u.role }).traits?.includes('antiair'),
@@ -919,11 +957,11 @@ function SortieBlock({ view, target, picked, onSortie, onCancelAttack }: GamePan
   const cover = terrain.cover + (tile.forts.includes('trench') ? 1 : 0) + (tile.forts.includes('bunker') ? 1 : 0);
   const object = ['airfield', 'bridge', 'command', 'station'].includes(tile.terrain);
   const lines = roles.map((r) => {
-    if (r.airRole === 'fighter') return `${r.title}: сопровождение, примет бой с перехватчиками`;
     if (r.airRole === 'recon') return `${r.title}: откроет квадрат 2×2 от ${target} вправо и вверх`;
-    if (r.airRole === 'bomber' && object) return `${r.title}: разрушит объект (${terrain.name.toLowerCase()}) + 2 урона ротам`;
+    if (r.airRole === 'bomber' && object)
+      return `${r.title}: разрушит объект (${terrain.name.toLowerCase()}) + ${Math.max(1, 2 - cover - penalty)} урона ротам`;
     const vehicles = enemies.some((u) => u.role && unitDef(view, { side: enemy, role: u.role }).kind === 'vehicle');
-    const dmg = Math.max(1, (r.strike ?? 0) + (r.airRole === 'attack' && vehicles ? 2 : 0) - cover);
+    const dmg = Math.max(1, (r.strike ?? 0) + (r.airRole === 'attack' && vehicles ? 2 : 0) - cover - penalty);
     return `${r.title}: ${dmg} урона${r.airRole === 'attack' && vehicles ? ', сначала по технике' : ''}`;
   });
 
@@ -940,13 +978,25 @@ function SortieBlock({ view, target, picked, onSortie, onCancelAttack }: GamePan
             <li key={i}>{l}</li>
           ))}
         </ul>
-        <p className="forecast__note">
-          {enemyFighters.length > 0
-            ? `Видно истребителей противника в радиусе: ${enemyFighters.length}. Сопровождение: ${escorts}.`
-            : 'Истребителей противника рядом не видно — но они могут стоять вне обзора.'}
-        </p>
+        {enemyFighters.length > 0 ? (
+          <p className={enemyFighters.length > escorts.length ? 'forecast__risk' : 'forecast__note'}>
+            Над целью патруль противника: {enemyFighters.map((f) => unitDef(game, f).title).join(', ')}.{' '}
+            {escorts.length >= enemyFighters.length
+              ? `Ваши истребители на этой линии (${escorts.length}) примут бой на себя.`
+              : escorts.length > 0
+                ? `Ваших истребителей на этой линии ${escorts.length} — остальные перехватчики ударят по самолётам.`
+                : 'Прикрытия нет — перехватчик ударит по самому дорогому самолёту. Поставьте свой истребитель на эту линию или выберите цель вне патруля.'}
+          </p>
+        ) : (
+          <p className="forecast__note">Над целью нет патруля противника — перехвата не будет.</p>
+        )}
         {flak.length > 0 && <p className="forecast__note">Зенитки у цели: {flak.length} — каждая бьёт по 1 каждому ударному самолёту.</p>}
-        <p className="forecast__note">После вылета все самолёты уходят на заправку и пропускают свой следующий ход.</p>
+        {penalty > 0 && (
+          <p className="forecast__note">
+            {view.weather === 'rain' && part2(view) ? 'Ночь и дождь' : part2(view) ? 'Ночь' : 'Дождь'}: урон авиаудара −{penalty}.
+          </p>
+        )}
+        <p className="forecast__note">Один вылет за ход: к вашему следующему ходу самолёты снова готовы.</p>
       </div>
       <div className="gpanel__actions">
         <button className="btn btn--attack btn--air" onClick={onSortie}>

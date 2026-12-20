@@ -18,6 +18,7 @@ import {
   moveTargets,
   newGame,
   outcomeOf,
+  patrolsOf,
   supportUnits,
   unitDef,
   relocateTargets,
@@ -31,12 +32,13 @@ import {
   type CardInst,
   type GameState,
   type NewGameOptions,
+  type Patrol,
 } from '../engine/game';
 import { coordToKey, keyToCoord, neighbors } from '../engine/map';
 import { suppliedTiles } from '../engine/supply';
 import type { FortId, Tile } from '../engine/types';
 import { getPlayerView, hiddenRoles, previewCombat, type ViewUnit } from '../engine/vision';
-import { MapBoard, type Verdict } from './MapBoard';
+import { MapBoard, type PatrolLine, type Verdict } from './MapBoard';
 import { diffFx, type Fx, type FxBanner } from './fx';
 import { GamePanel } from './GamePanel';
 import { BattleMenu, Hud, SPEEDS, type SpeedId } from './Hud';
@@ -58,6 +60,11 @@ const FORT_BADGES = {
   mines: 'Мн',
   obstacle: 'Заг',
 } as const;
+
+function isFighter(game: GameState, id: string): boolean {
+  const u = game.units.find((x) => x.id === id);
+  return !!u && unitDef(game, u).airRole === 'fighter';
+}
 
 export function App() {
   const [view, setView] = useState<View>('map');
@@ -160,6 +167,7 @@ function Battle({
   const [attackIds, setAttackIds] = useState<string[]>([]);
   const [fireTarget, setFireTarget] = useState<string | null>(null);
   const [sortieTarget, setSortieTarget] = useState<string | null>(null);
+  const [patrolHover, setPatrolHover] = useState<Patrol | null>(null);
   const [showSupply, setShowSupply] = useState(false);
   const [handover, setHandover] = useState<{
     title: string;
@@ -308,13 +316,21 @@ function Battle({
       }),
     [game, picked],
   );
+  // В налёт летят ударные и разведчики; истребители стоят на патруле.
+  const strikersPicked = useMemo(() => planesPicked.filter((id) => !isFighter(game, id)), [game, planesPicked]);
+  const patrolLines = useMemo(() => {
+    if (game.phase !== 'play') return [];
+    const lines: PatrolLine[] = (['attacker', 'defender'] as const).flatMap((s) => patrolsOf(game, s).map((u) => ({ side: s, ...u.patrol! })));
+    if (patrolHover) lines.push({ side, ...patrolHover, preview: true });
+    return lines;
+  }, [game, patrolHover, side]);
   const busy = !!(attackTarget || fireTarget || sortieTarget);
 
   const sorties = useMemo(() => {
     if (sortieTarget) return new Set([sortieTarget]);
-    if (!playing || planesPicked.length === 0 || card) return new Set<string>();
-    return sortieTargets(game, planesPicked, pv.visible);
-  }, [game, planesPicked, card, sortieTarget, pv, playing]);
+    if (!playing || strikersPicked.length === 0 || card) return new Set<string>();
+    return sortieTargets(game, strikersPicked, pv.visible);
+  }, [game, strikersPicked, card, sortieTarget, pv, playing]);
 
   const fires = useMemo(() => {
     if (card || busy || batteries.length === 0 || game.phase === 'setup') return new Set<string>();
@@ -402,15 +418,18 @@ function Battle({
     setAttackIds([]);
     setFireTarget(null);
     setSortieTarget(null);
+    setPatrolHover(null);
   }
 
   function pickTile(key: string) {
     resetSelection();
     setTileKey(key);
     // Свои готовые роты на клетке выбираются сразу все — лишние можно снять кликом в панели.
-    setPicked(
-      pv.units.filter((u) => u.at === key && u.side === side && !u.acted && u.role && !isAircraft(game, { side: u.side, role: u.role })).map((u) => u.id),
-    );
+    const ready = pv.units.filter((u) => u.at === key && u.side === side && !u.acted && u.role);
+    const ground = ready.filter((u) => !isAircraft(game, { side: u.side, role: u.role! }));
+    // На аэродроме без готовых рот сразу выбираются ударные самолёты — голубые цели видны с первого клика.
+    const strikers = game.phase === 'play' ? ready.filter((u) => isAircraft(game, { side: u.side, role: u.role! }) && !isFighter(game, u.id)) : [];
+    setPicked((ground.length > 0 ? ground : strikers).map((u) => u.id));
   }
 
   function onSelect(tile: Tile) {
@@ -491,10 +510,14 @@ function Battle({
       const u = game.units.find((x) => x.id === id);
       return !!u && isAircraft(game, u);
     };
+    setPatrolHover(null);
+    // Истребитель выбирается один: ему назначают линию патруля, в налёт он не летит.
     setPicked((p) =>
       p.includes(unit.id)
         ? p.filter((id) => id !== unit.id)
-        : [...p.filter((id) => game.units.find((u) => u.id === id)?.at === unit.at && plane(id) === plane(unit.id)), unit.id],
+        : isFighter(game, unit.id)
+          ? [unit.id]
+          : [...p.filter((id) => game.units.find((u) => u.id === id)?.at === unit.at && plane(id) === plane(unit.id) && !isFighter(game, id)), unit.id],
     );
   }
 
@@ -603,6 +626,7 @@ function Battle({
               airTargets={sorties}
               hatched={showSupply ? unsupplied : undefined}
               fogged={fogged}
+              patrols={patrolLines}
               verdicts={verdicts}
               effects={fx}
               renderContent={(key) => {
@@ -705,7 +729,12 @@ function Battle({
               fireTarget={fireTarget}
               fireIds={batteries}
               sortieTarget={sortieTarget}
-              onSortie={() => sortieTarget && finish({ type: 'sortie', target: sortieTarget, unitIds: planesPicked }, sortieTarget)}
+              onSortie={() => sortieTarget && finish({ type: 'sortie', target: sortieTarget, unitIds: strikersPicked }, sortieTarget)}
+              onPatrol={(unitId, p) => {
+                setPatrolHover(null);
+                if (act({ type: 'patrol', unitId, ...p })) setPicked([]);
+              }}
+              onPatrolHover={setPatrolHover}
               onRebase={(to) => finish({ type: 'rebase', unitIds: planesPicked, to }, to)}
               onEngineer={(unitId, o) => finish({ type: 'engineer', unitId, task: o.task, at: o.at }, tileKey)}
               canFireAtAttack={!!attackTarget && batteries.length > 0 && fireTargets(game, batteries, pv.visible).has(attackTarget)}

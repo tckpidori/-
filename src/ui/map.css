@@ -563,3 +563,50 @@
     animation: none;
   }
 }
+
+/* Линии патруля истребителей */
+
+.field__patrols {
+  z-index: 3;
+}
+
+.patrol path {
+  fill: none;
+  stroke-linecap: round;
+}
+
+.patrol__halo {
+  stroke: rgb(0 0 0 / 0.5);
+  stroke-width: 7;
+}
+
+.patrol__line {
+  stroke: currentColor;
+  stroke-width: 4;
+  stroke-dasharray: 18 12;
+  filter: brightness(1.5) saturate(1.2);
+  animation: patrol-fly 1.6s linear infinite;
+}
+
+.patrol--preview .patrol__halo {
+  stroke: rgb(255 255 255 / 0.28);
+  stroke-width: 96;
+  stroke-linecap: butt;
+}
+
+.patrol--preview .patrol__line {
+  stroke: #fff;
+  filter: none;
+}
+
+@keyframes patrol-fly {
+  to {
+    stroke-dashoffset: -30;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .patrol__line {
+    animation: none;
+  }
+}

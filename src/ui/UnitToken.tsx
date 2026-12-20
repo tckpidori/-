@@ -1,5 +1,5 @@
 import type React from 'react';
-import { unitDef, type GameState } from '../engine/game';
+import { patrolName, unitDef, type GameState } from '../engine/game';
 import type { ViewUnit } from '../engine/vision';
 import { UnitGlyph } from './UnitGlyph';
 
@@ -50,7 +50,8 @@ export function UnitToken({
         `${def.title} · сила ${unit.hp ?? def.hp}/${def.hp}` +
         (unit.battered ? ' · потрёпан' : '') +
         (unit.revealed ? ' · вскрыт' : '') +
-        (unit.reloading ? (air ? ' · на заправке' : ' · перезарядка') : '') +
+        (unit.reloading && !air ? ' · перезарядка' : '') +
+        (unit.patrol ? ` · патруль: ${patrolName(unit.patrol)}` : '') +
         (unit.acted ? ' · уже действовал' : '')
       }
     >

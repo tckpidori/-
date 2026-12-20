@@ -41,7 +41,7 @@ export function Hud({ game, view, who, actor, locked, onEndTurn, onMenu }: HudPr
       <dl className="hud__stats">
         <div
           className={`stat${part === 2 && !setup && !prep ? ' stat--night' : ''}`}
-          title={part === 2 ? 'Ночь: атаки −1, обзор 1, авиация не летает' : undefined}
+          title={part === 2 ? 'Ночь: атаки −1, обзор 1, авиаудары −1 урона' : undefined}
         >
           <dd>
             {setup || prep ? (

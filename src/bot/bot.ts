@@ -8,7 +8,9 @@ import {
   fortBlock,
   fireDamage,
   INFRASTRUCTURE,
+  interceptors,
   isNight,
+  onPatrolLine,
   OUTCOME_NAMES,
   outcomeOf,
   supportUnits,
@@ -17,6 +19,7 @@ import {
   type Action,
   type AttackAction,
   type GameState,
+  type Patrol,
 } from '../engine/game';
 import { getLegalActions } from '../engine/legal';
 import { coordToKey, distance, keyToCoord, neighbors } from '../engine/map';
@@ -338,8 +341,7 @@ function scoreFire(ctx: Ctx, ids: string[], target: string): number {
 function scoreSortie(ctx: Ctx, ids: string[], target: string): number {
   const planes = ids.map((id) => unitById(ctx, id));
   const defs = planes.map((p) => defOf(ctx, p));
-  const strikers = defs.filter((d) => d.airRole !== 'fighter');
-  const escorts = defs.length - strikers.length;
+  const strikers = defs;
   const t = tileAt(ctx.view, target);
   const tc = keyToCoord(target);
   const v = victimsValue(ctx, target);
@@ -360,17 +362,35 @@ function scoreSortie(ctx: Ctx, ids: string[], target: string): number {
   }
   if (strikers.some((d) => d.airRole !== 'recon')) score += suppressionValue(ctx, target);
   if (score === 0) return 0;
-  const fighters = ctx.view.units.filter((u) => {
-    if (u.side !== ctx.enemy || !u.role) return false;
-    const d = unitDef(ctx.view, { side: ctx.enemy, role: u.role });
-    return d.airRole === 'fighter' && distance(keyToCoord(u.at), tc) <= (d.radius ?? 0);
-  }).length;
+  // Линии патруля видны обеим сторонам: чужие истребители над целью перехватят, свои — прикроют.
+  const fighters = interceptors(ctx.state, ctx.enemy, target).length;
+  const escorts = interceptors(ctx.state, ctx.side, target).length;
   const near = new Set([target, ...neighbors(tc).map(coordToKey)]);
   const flak = ctx.view.units.filter(
     (u) => u.side === ctx.enemy && u.role && near.has(u.at) && unitDef(ctx.view, { side: ctx.enemy, role: u.role }).traits?.includes('antiair'),
   ).length;
   score -= Math.max(0, fighters - escorts) * 3 + flak * strikers.length * 1.5;
   return score;
+}
+
+/** Ценность линии патруля: сколько своих наземных рот она прикрывает от налётов. */
+function patrolValue(ctx: Ctx, p: Patrol, fighterId: string): number {
+  let value = 0;
+  for (const u of ctx.view.units) {
+    if (u.side !== ctx.side || !u.role || !onPatrolLine(p, u.at)) continue;
+    const d = unitDef(ctx.view, { side: ctx.side, role: u.role });
+    if (d.kind !== 'aircraft' && d.kind !== 'decoy') value += d.cost;
+  }
+  const doubled = ctx.state.units.some((o) => o.id !== fighterId && o.side === ctx.side && o.patrol?.axis === p.axis && o.patrol.index === p.index);
+  return doubled ? value * 0.3 : value;
+}
+
+function scorePatrol(ctx: Ctx, unitId: string, p: Patrol): number {
+  const cur = ctx.state.units.find((u) => u.id === unitId)?.patrol;
+  const now = cur ? patrolValue(ctx, cur, unitId) : 0;
+  const gain = patrolValue(ctx, p, unitId) - now;
+  // Менять линию — только ради заметной прибавки, иначе истребитель мечется каждый ход.
+  return gain > Math.max(2, now * 0.25) ? 0.7 + gain * 0.1 : 0;
 }
 
 function deployScore(ctx: Ctx, role: string, at: string, cost: number): number {
@@ -464,6 +484,8 @@ export function scoreAction(ctx: Ctx, action: Action, legal: Action[]): number {
       return scoreFire(ctx, action.unitIds, action.target);
     case 'sortie':
       return scoreSortie(ctx, action.unitIds, action.target);
+    case 'patrol':
+      return scorePatrol(ctx, action.unitId, { axis: action.axis, index: action.index });
     case 'scoot':
       return isFront(ctx.view, unitById(ctx, action.unitId).at, ctx.side) ? 2 : 0.7;
     case 'deploy': {
