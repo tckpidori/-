@@ -45,7 +45,20 @@ describe('бот', () => {
     s.units = [];
     for (const t of s.map.tiles) t.forts = [];
     const place = (side: 'attacker' | 'defender', role: string, at: string) =>
-      s.units.push({ id: `${role}${at}${s.units.length}`, role, side, at, hp: 2, acted: false, moved: false, battered: false, revealedUntil: 0, firedTurn: 0, supportedTurn: 0, reloadUntil: 0 });
+      s.units.push({
+        id: `${role}${at}${s.units.length}`,
+        role,
+        side,
+        at,
+        hp: 2,
+        acted: false,
+        moved: false,
+        battered: false,
+        revealedUntil: 0,
+        firedTurn: 0,
+        supportedTurn: 0,
+        reloadUntil: 0,
+      });
     place('attacker', 'mediumtank', 'E3');
     place('attacker', 'assault', 'E3');
     place('defender', 'recon', 'F3');
@@ -60,16 +73,30 @@ describe('бот', () => {
     for (const t of s.map.tiles) t.forts = [];
     const place = (side: 'attacker' | 'defender', role: string, at: string) => {
       const id = `${role}${at}${s.units.length}`;
-      s.units.push({ id, role, side, at, hp: 2, acted: false, moved: false, battered: false, revealedUntil: 0, firedTurn: 0, supportedTurn: 0, reloadUntil: 0 });
+      s.units.push({
+        id,
+        role,
+        side,
+        at,
+        hp: 2,
+        acted: false,
+        moved: false,
+        battered: false,
+        revealedUntil: 0,
+        firedTurn: 0,
+        supportedTurn: 0,
+        reloadUntil: 0,
+      });
       return id;
     };
     const a = place('attacker', 'rifle', 'E3');
     const b = place('attacker', 'rifle', 'E3');
-    place('defender', 'rifle', 'F3'); // 3 + лес 1 = 4; атака 2 + 2 + 1 = 5 — оборона сломлена, с «Ни шагу назад» 6 — отбита
-    const c = place('attacker', 'recon', 'E3');
+    // Оборона 2 + 2 + лес 1 = 5; атака 3 + 3 = 6 — оборона сломлена, с «Ни шагу назад» 7 — отбита.
+    place('defender', 'rifle', 'F3');
+    place('defender', 'rifle', 'F3');
     s.cards.defender.hand.push({ uid: 'nsb', cardId: 'noStepBack' });
     s.cards.defender.hand.push({ uid: 'ca', cardId: 'counterattack' });
-    const pending = applyAction(s, { type: 'attack', target: 'F3', unitIds: [a, b, c] });
+    const pending = applyAction(s, { type: 'attack', target: 'F3', unitIds: [a, b] });
     expect(pending.pending).not.toBeNull();
     expect(botAction(pending)).toEqual({ type: 'react', uid: 'nsb' });
   });

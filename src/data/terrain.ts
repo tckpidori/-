@@ -53,7 +53,7 @@ const list: TerrainDef[] = [
     id: 'ruins',
     name: 'Руины',
     capacity: 3,
-    defenseBonus: 3,
+    defenseBonus: 2,
     cover: 2,
     closed: true,
     vehicleAttackMod: -2,

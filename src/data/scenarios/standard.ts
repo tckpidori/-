@@ -106,4 +106,13 @@ export const STANDARD: ScenarioDef = {
   objectives: { city: ['D5', 'E5', 'D6', 'E6'], cityNeed: 3, heights: ['B6', 'G5'] },
 };
 
-export const SCENARIOS: Record<string, ScenarioDef> = { standard: STANDARD };
+/** Та же местность без реки: вместо неё поля, лес и две деревни на месте мостов. Фронт открыт по всей ширине. */
+export const OPEN: ScenarioDef = {
+  ...STANDARD,
+  id: 'open',
+  name: 'Открытая местность',
+  terrain: STANDARD.terrain.map((row, i) => (i === 4 ? 'П Д Л П П Л Д П' : row)),
+  owners: STANDARD.owners.map((row, i) => (i === 4 ? 'DDDDDDDD' : row)),
+};
+
+export const SCENARIOS: Record<string, ScenarioDef> = { standard: STANDARD, open: OPEN };

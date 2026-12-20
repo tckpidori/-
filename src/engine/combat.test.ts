@@ -37,22 +37,25 @@ const at = (s: GameState, id: string) => s.units.find((u) => u.id === id)?.at;
 
 // E3 (поле, Атакующий) → F3 (лес, Оборона): лес +1 к обороне клетки при пехоте.
 describe('наземный бой: четыре исхода', () => {
-  it('≤ −3: атака разбита — атакующие −2 HP, клетка-источник подавлена', () => {
+  it('≤ −3: атака разбита — каждая рота −1 HP, клетка-источник подавлена', () => {
     const s = empty();
-    const a = place(s, 'attacker', 'recon', 'E3', 1); // атака 1
-    place(s, 'defender', 'rifle', 'F3'); // 3 + лес 1 = 4
+    const a = place(s, 'attacker', 'recon', 'E3', 1); // атака 2
+    place(s, 'defender', 'rifle', 'F3'); // 2 + лес 1 + окоп 1 + ДОТ 2 = 6
+    tileOf(s, 'F3').forts = ['trench', 'bunker'];
     const r = computeCombat(s, { type: 'attack', target: 'F3', unitIds: [a] });
     expect(r.outcome).toBe('routedAttack');
     const next = applyAction(s, { type: 'attack', target: 'F3', unitIds: [a] });
-    expect(hpOf(next, a)).toBeUndefined(); // 1 HP − 2 → уничтожена
+    expect(hpOf(next, a)).toBeUndefined(); // 1 HP − 1 → уничтожена
     expect(isSuppressed(next, 'E3')).toBe(true);
   });
 
   it('−2…0: атака отбита — атакующие теряют 1 HP на каждые две роты и «потрёпаны»', () => {
     const s = empty();
-    const a = place(s, 'attacker', 'rifle', 'E3'); // 2
-    const b = place(s, 'attacker', 'rifle', 'E3'); // 2
-    place(s, 'defender', 'rifle', 'F3'); // 4
+    const a = place(s, 'attacker', 'rifle', 'E3'); // 3
+    const b = place(s, 'attacker', 'rifle', 'E3'); // 3
+    place(s, 'defender', 'rifle', 'F3'); // 2 + 2 + лес 1 + окоп 1 = 6
+    place(s, 'defender', 'rifle', 'F3');
+    tileOf(s, 'F3').forts = ['trench'];
     const next = applyAction(s, { type: 'attack', target: 'F3', unitIds: [a, b] });
     expect(hpOf(next, a)).toBe(1);
     expect(next.units.find((u) => u.id === a)!.battered).toBe(true);
@@ -67,9 +70,10 @@ describe('наземный бой: четыре исхода', () => {
 
   it('1…2: оборона сломлена — защитник −1 HP, отступает, клетка занята', () => {
     const s = empty();
-    const a = place(s, 'attacker', 'assault', 'E3'); // 3
-    const b = place(s, 'attacker', 'rifle', 'E3'); // 2
-    const d = place(s, 'defender', 'rifle', 'F3'); // 3 + 1 = 4
+    const a = place(s, 'attacker', 'assault', 'E3'); // 4
+    const b = place(s, 'attacker', 'rifle', 'E3'); // 3
+    const d = place(s, 'defender', 'rifle', 'F3'); // 2 + лес 1 + окоп 1 + ДОТ 2 = 6
+    tileOf(s, 'F3').forts = ['trench', 'bunker'];
     expect(computeCombat(s, { type: 'attack', target: 'F3', unitIds: [a, b] }).diff).toBe(1);
     const next = applyAction(s, { type: 'attack', target: 'F3', unitIds: [a, b] });
     expect(hpOf(next, d)).toBe(1);
@@ -89,7 +93,7 @@ describe('наземный бой: четыре исхода', () => {
     const b = place(s, 'attacker', 'assault', 'H2');
     const d = place(s, 'defender', 'rifle', 'H3', 3);
     const r = computeCombat(s, { type: 'attack', target: 'H3', unitIds: [a, b] });
-    expect(r.attack).toBe(6 + 2 + 3); // танк в поле +2
+    expect(r.attack).toBe(6 + 2 + 2 + 4); // танк в поле +2, давит пехоту +2
     expect(r.outcome).toBe('rout');
     const next = applyAction(s, { type: 'attack', target: 'H3', unitIds: [a, b] });
     expect(hpOf(next, d)).toBe(1);
@@ -105,7 +109,9 @@ describe('котёл и ПТ-оборона', () => {
     const a = place(s, 'attacker', 'assault', 'A2');
     const b = place(s, 'attacker', 'rifle', 'B3');
     const d = place(s, 'defender', 'rifle', 'A3');
-    const next = applyAction(s, { type: 'attack', target: 'A3', unitIds: [a, b] });
+    void b;
+    // Штурмовая 4 против 2 + болото 1 = 3: оборона сломлена, а отступать некуда.
+    const next = applyAction(s, { type: 'attack', target: 'A3', unitIds: [a] });
     expect(hpOf(next, d)).toBeUndefined();
     expect(next.log.some((e) => e.text.includes('некуда отступить'))).toBe(true);
   });
@@ -127,7 +133,7 @@ describe('котёл и ПТ-оборона', () => {
     const a = place(s, 'attacker', 'rifle', 'E3');
     place(s, 'defender', 'rifle', 'F3');
     tileOf(s, 'F3').forts = ['trench', 'bunker'];
-    expect(computeCombat(s, { type: 'attack', target: 'F3', unitIds: [a] }).defense).toBe(3 + 1 + 1 + 2);
+    expect(computeCombat(s, { type: 'attack', target: 'F3', unitIds: [a] }).defense).toBe(2 + 1 + 1 + 2);
   });
 
   it('мины: вошедшие юниты −1 HP, сапёры снимают без потерь', () => {
@@ -181,12 +187,12 @@ describe('туман войны', () => {
     const r = place(s, 'attacker', 'rifle', 'E3');
     const view = getPlayerView(s, 'attacker');
     const p = previewCombat(view, [r], 'F3');
-    expect(p.attack).toBe(2);
+    expect(p.attack).toBe(3);
     expect(p.unknown).toBe(1);
     expect(p.defenseMin).toBe(0); // вдруг это макет
     expect(p.defenseMax).toBeGreaterThanOrEqual(4);
     const known = previewCombat(view, [a], 'C3');
-    expect([known.defenseMin, known.defenseMax]).toEqual([3, 3]);
+    expect([known.defenseMin, known.defenseMax]).toEqual([2, 2]);
   });
 
   it('макет убирается, когда противник его вскрывает', () => {

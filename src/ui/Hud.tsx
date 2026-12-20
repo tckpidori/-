@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { PHASE_NAMES, RULES } from '../data/rules';
-import { STANDARD } from '../data/scenarios/standard';
-import { fortPointsUsed, objectiveStatus, timeOf, type GameState } from '../engine/game';
+import { fortPointsUsed, objectiveStatus, scenarioOf, timeOf, type GameState } from '../engine/game';
 import { WEATHER_NAMES, WEATHER_NOTES } from '../engine/random';
 import type { Side } from '../engine/types';
 import type { PlayerView } from '../engine/vision';
@@ -184,7 +183,7 @@ export function BattleMenu(p: BattleMenuProps) {
           <div>
             <h2 id="sheet-title">Меню партии</h2>
             <p>
-              Сценарий «{STANDARD.name}» · {p.game.days === null ? 'без лимита' : `${p.game.days} суток`} · сид {p.game.seed}
+              Сценарий «{scenarioOf(p.game).name}» · {p.game.days === null ? 'без лимита' : `${p.game.days} суток`} · сид {p.game.seed}
             </p>
           </div>
           <button ref={first} className="btn btn--primary" onClick={p.onClose}>

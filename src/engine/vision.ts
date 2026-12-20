@@ -7,6 +7,7 @@ import {
   isRevealed,
   isSmoked,
   tileOf,
+  overrunBonus,
   unitDef,
   unitDefense,
   type CardInst,
@@ -193,6 +194,10 @@ export interface CombatPreview {
   unknown: number;
   /** Скрытые батареи противника могут добавить обороне до стольких очков (уже в defenseMax, если задан pool). */
   hiddenSupportMax: number;
+  /** «Танки давят пехоту», уже учтённое в атаке (все защитники вскрыты, ПТ-пушек и техники нет). */
+  overrun: number;
+  /** Сколько добавится к атаке, если под рубашками не окажется ПТ-пушек и техники. */
+  overrunPossible: number;
   /** Под рубашкой может оказаться противотанковая пушка, а в атаке идёт техника (+RULES.combat.antitank обороне). */
   antitankRisk: boolean;
 }
@@ -277,6 +282,7 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
   attack += Math.min(RULES.combat.supportCap, ownSupport);
   let enemySupportMax = 0;
   for (const u of view.units) {
+    if (!RULES.combat.defenseSupport) break;
     if (u.side !== enemy || !u.role || u.at === target) continue;
     const def = unitDef(view, { side: enemy, role: u.role });
     if (def.kind === 'artillery' && def.support && distance(keyToCoord(u.at), keyToCoord(target)) <= (def.range ?? 0)) {
@@ -293,7 +299,25 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
         .slice(0, unknown)
         .reduce((sum, v) => sum + v, 0)
     : unknown * worst;
-  const hiddenSupportMax = hidden.reduce((sum, d) => sum + (d.kind === 'artillery' ? (d.support ?? 0) : 0), 0);
+  const hiddenSupportMax = RULES.combat.defenseSupport ? hidden.reduce((sum, d) => sum + (d.kind === 'artillery' ? (d.support ?? 0) : 0), 0) : 0;
+  // Танки давят пехоту — считаем, только когда все защитники вскрыты: иначе под рубашкой может быть ПТ-пушка.
+  const tanks = attackers.filter((u) => unitDef(view, { side, role: u.role! }).kind === 'vehicle');
+  const overrunPossible = overrunBonus(
+    view,
+    tanks.map((u) => ({ side, role: u.role! })),
+    [],
+    targetTile,
+  );
+  const overrun =
+    unknown === 0
+      ? overrunBonus(
+          view,
+          tanks.map((u) => ({ side, role: u.role! })),
+          defenders.map((d) => ({ side: enemy, role: d.role! })),
+          targetTile,
+        )
+      : 0;
+  attack += overrun;
   const max =
     known +
     strongest +
@@ -307,6 +331,8 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
     attackSupport: Math.min(RULES.combat.supportCap, ownSupport),
     enemySupportMax,
     hiddenSupportMax,
+    overrun,
+    overrunPossible: unknown > 0 ? overrunPossible : 0,
     antitankRisk,
     defenseMin: Math.max(0, min),
     defenseMax: Math.max(0, max),

@@ -214,7 +214,7 @@ describe('тактики', () => {
     const lit = applyAction(s, { type: 'play', uid });
     expect(lit.sides.attacker.supply).toBe(9);
     const next = applyAction(lit, { type: 'attack', target: 'F3', unitIds: [a, b] });
-    expect(next.log.some((e) => e.text.includes('атака 5 против 2'))).toBe(true);
+    expect(next.log.some((e) => e.text.includes('атака 7 против 2'))).toBe(true);
   });
 
   it('«Дымовая завеса»: юниты скрыты, по клетке нельзя стрелять', () => {
@@ -283,7 +283,7 @@ describe('реакции', () => {
     const s = empty();
     const a = place(s, 'attacker', 'rifle', 'E3');
     const b = place(s, 'attacker', 'rifle', 'E3');
-    const d = place(s, 'defender', 'rifle', 'F3'); // 3 + лес 1 = 4
+    const d = place(s, 'defender', 'rifle', 'F3'); // 2 + лес 1 = 3; атака двух рот 3 + 3 = 6
     const uid = give(s, 'defender', reaction);
     return { s, a, b, d, uid };
   }
@@ -296,7 +296,7 @@ describe('реакции', () => {
     expect(() => applyAction(waiting, { type: 'endTurn' })).toThrow(/ответа/);
     const done = applyAction(waiting, { type: 'react', uid: null });
     expect(done.pending).toBeNull();
-    expect(done.log.some((e) => e.text.includes('атака 4 против 4'))).toBe(true);
+    expect(done.log.some((e) => e.text.includes('атака 6 против 3'))).toBe(true);
   });
 
   it('без снабжения реакцию не предлагают', () => {
@@ -312,8 +312,8 @@ describe('реакции', () => {
     s.units.find((u) => u.id === d)!.hp = 3;
     const waiting = applyAction(s, { type: 'attack', target: 'F3', unitIds: [a, tank] });
     const done = applyAction(waiting, { type: 'react', uid });
-    // 2 + (6 + 2 поле) = 10 против 3 + 2 = 5 → разгром, но защитник стоит
-    expect(done.log.some((e) => e.text.includes('атака 10 против 5'))).toBe(true);
+    // 3 + (6 + 2 поле + 2 давит пехоту) = 13 против 2 + 2 = 4 → разгром, но защитник стоит
+    expect(done.log.some((e) => e.text.includes('атака 13 (танки давят пехоту +2) против 4'))).toBe(true);
     expect(at(done, d)).toBe('F3');
     expect(hpOf(done, d)).toBe(1);
     expect(tileOf(done, 'F3').owner).toBe('defender');
@@ -322,6 +322,7 @@ describe('реакции', () => {
 
   it('«Контратака»: +1 к обороне, отбитые атакующие получают ещё 1 урон', () => {
     const { s, a, b, uid } = attackSetup('counterattack');
+    tileOf(s, 'F3').forts = ['trench', 'bunker']; // 2 + 1 + 1 + 2 + реакция 1 = 7 против 6 — отбита
     const done = applyAction(applyAction(s, { type: 'attack', target: 'F3', unitIds: [a, b] }), { type: 'react', uid });
     // Отбита: 1 HP на двоих, плюс контратака по 1 каждой — одна рота гибнет, другая остаётся с 1 HP.
     expect([hpOf(done, a), hpOf(done, b)].filter((x) => x !== undefined)).toEqual([1]);
@@ -333,8 +334,8 @@ describe('реакции', () => {
     const s2 = attackSetup('barrage');
     place(s2.s, 'defender', 'mortar', 'F5');
     const done = applyAction(applyAction(s2.s, { type: 'attack', target: 'F3', unitIds: [s2.a, s2.b] }), { type: 'react', uid: s2.uid });
-    // 4 + поддержка миномёта 1 + 3
-    expect(done.log.some((e) => e.text.includes('против 8'))).toBe(true);
+    // 2 + лес 1 + реакция 3
+    expect(done.log.some((e) => e.text.includes('против 6'))).toBe(true);
     void uid;
   });
 

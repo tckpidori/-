@@ -245,3 +245,19 @@ export function unitDefense(state: Pick<GameState, 'sides'>, unit: Pick<Unit, 's
   const lost = unit.hp == null ? 0 : Math.max(0, def.hp - unit.hp);
   return Math.max(0, def.defense - lost * RULES.combat.wounded);
 }
+
+/** Танки давят пехоту: бонус к атаке за каждую машину, если на клетке нет ПТ-пушек и техники и это не город. */
+export function overrunBonus(
+  state: Pick<GameState, 'sides'>,
+  attackers: Pick<Unit, 'side' | 'role'>[],
+  defenders: Pick<Unit, 'side' | 'role'>[],
+  target: Pick<Tile, 'terrain'>,
+): number {
+  if (target.terrain === 'city' || target.terrain === 'ruins') return 0;
+  const stops = defenders.some((d) => {
+    const def = unitDef(state, d);
+    return def.kind === 'vehicle' || !!def.traits?.includes('antitank');
+  });
+  if (stops) return 0;
+  return attackers.filter((u) => unitDef(state, u).kind === 'vehicle').length * RULES.combat.overrun;
+}

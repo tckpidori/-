@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { NATIONS } from '../data/nations';
 import { PHASE_NAMES, RULES } from '../data/rules';
-import { STANDARD } from '../data/scenarios/standard';
+import { OPEN, STANDARD, type ScenarioDef } from '../data/scenarios/standard';
 import { SIDE_NAMES, timeOf, type GameState, type NewGameOptions } from '../engine/game';
 import type { Side } from '../engine/types';
 import { loadText, type LoadedGame } from './saves';
@@ -13,6 +13,11 @@ const MODES: { id: string; label: string; note: string; bots: Bots }[] = [
   { id: 'defender', label: 'За Оборону', note: 'против бота-Атакующего', bots: { attacker: true, defender: false } },
   { id: 'hotseat', label: 'Вдвоём', note: 'за одним экраном, с передачей хода', bots: { attacker: false, defender: false } },
   { id: 'bots', label: 'Бот против бота', note: 'посмотреть, как играют боты', bots: { attacker: true, defender: true } },
+];
+
+const MAPS: { scenario: ScenarioDef; label: string; note: string }[] = [
+  { scenario: OPEN, label: 'Открытая местность', note: 'Без реки: фронт открыт по всей ширине, танкам есть где развернуться' },
+  { scenario: STANDARD, label: 'С рекой', note: 'Река через центр, два моста; переправы наводят сапёры' },
 ];
 
 const DURATIONS: { days: number | null; label: string; note: string }[] = [
@@ -75,6 +80,7 @@ export function StartMenu({
   }
 
   const [days, setDays] = useState<number | null>(STANDARD.days);
+  const [scenario, setScenario] = useState<ScenarioDef>(OPEN);
   const [setup, setSetup] = useState(true);
   const [seed, setSeed] = useState(initialSeed);
 
@@ -114,7 +120,7 @@ export function StartMenu({
           </p>
         </div>
 
-        <p className="menu__kicker">Сценарий «{STANDARD.name}»</p>
+        <p className="menu__kicker">Сценарий «{scenario.name}»</p>
         <h2 className="menu__title">Новая партия</h2>
         <p className="menu__sides">
           <span className="menu__side menu__side--attacker">Атакующий — {NATIONS.su.name}</span>
@@ -128,6 +134,19 @@ export function StartMenu({
             {MODES.map((m) => (
               <label key={m.id} className={`menu__option${mode === m.id ? ' is-active' : ''}`}>
                 <input type="radio" name="mode" checked={mode === m.id} onChange={() => setMode(m.id)} />
+                <b>{m.label}</b>
+                <small>{m.note}</small>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        <fieldset className="menu__group">
+          <legend>Карта</legend>
+          <div className="menu__options menu__options--two">
+            {MAPS.map((m) => (
+              <label key={m.scenario.id} className={`menu__option${scenario.id === m.scenario.id ? ' is-active' : ''}`}>
+                <input type="radio" name="map" checked={scenario.id === m.scenario.id} onChange={() => setScenario(m.scenario)} />
                 <b>{m.label}</b>
                 <small>{m.note}</small>
               </label>
@@ -172,7 +191,7 @@ export function StartMenu({
           <small>Сид задаёт погоду и порядок карт в колодах: с тем же сидом партия повторится.</small>
         </p>
 
-        <button className="btn menu__start" onClick={() => onStart({ days, setup, seed }, MODES.find((m) => m.id === mode)!.bots)}>
+        <button className="btn menu__start" onClick={() => onStart({ scenario, days, setup, seed }, MODES.find((m) => m.id === mode)!.bots)}>
           Начать
         </button>
       </section>

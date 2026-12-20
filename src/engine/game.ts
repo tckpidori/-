@@ -20,6 +20,7 @@ import {
   timeOf,
   unitDef,
   unitDefense,
+  overrunBonus,
   type Action,
   type AttackAction,
   type AirfieldState,
@@ -699,7 +700,8 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
 
   const night = hasNightAttack(state, side);
   const ownSupport = supportUnits(state, side, action.target);
-  const enemySupport = supportUnits(state, enemy, action.target);
+  const enemySupport = RULES.combat.defenseSupport ? supportUnits(state, enemy, action.target) : [];
+  const overrun = overrunBonus(state, units, defenders, target);
   const supportSum = (list: Unit[]) =>
     Math.min(
       RULES.combat.supportCap,
@@ -708,6 +710,7 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
   const attack =
     units.reduce((sum, u) => sum + unitAttackValue(state, u, target, supplied[side].has(u.at), night, isSuppressed(state, u.at)), 0) +
     supportSum(ownSupport) +
+    overrun +
     (night ? 1 : 0);
   const reactionBonus = reaction === 'noStepBack' ? 2 : reaction === 'barrage' ? 3 : reaction === 'counterattack' ? 1 : 0;
   const defense =
@@ -721,9 +724,11 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
   for (const u of [...units, ...defenders, ...ownSupport, ...enemySupport]) reveal(state, u);
   const supportNote = (list: Unit[]) => (list.length ? ` (поддержка ${supportSum(list)})` : '');
   const reactionNote = reaction ? `, «${CARDS[reaction].name}»` : '';
+  const attackNotes = [ownSupport.length ? `поддержка ${supportSum(ownSupport)}` : '', overrun ? `танки давят пехоту +${overrun}` : ''].filter(Boolean);
+  const attackNote = attackNotes.length ? ` (${attackNotes.join(', ')})` : '';
   log(
     state,
-    `${names} атакуют ${action.target}: атака ${attack}${supportNote(ownSupport)} против ${defense}${supportNote(enemySupport)}${reactionNote} — ${OUTCOME_NAMES[outcome]}.`,
+    `${names} атакуют ${action.target}: атака ${attack}${attackNote} против ${defense}${supportNote(enemySupport)}${reactionNote} — ${OUTCOME_NAMES[outcome]}.`,
   );
   log(
     state,
@@ -859,11 +864,12 @@ export function computeCombat(state: GameState, action: AttackAction): CombatRes
       list.reduce((sum, b) => sum + (unitDef(state, b).support ?? 0), 0),
     );
   const attackSupport = support(supportUnits(state, side, action.target));
-  const defenseSupport = support(supportUnits(state, enemy, action.target));
+  const defenseSupport = RULES.combat.defenseSupport ? support(supportUnits(state, enemy, action.target)) : 0;
   const night = hasNightAttack(state, side);
   const attack =
     units.reduce((sum, u) => sum + unitAttackValue(state, u, target, ownSupply.has(u.at), night, isSuppressed(state, u.at)), 0) +
     attackSupport +
+    overrunBonus(state, units, defenders, target) +
     (night ? 1 : 0);
   const defense =
     defenseValue(

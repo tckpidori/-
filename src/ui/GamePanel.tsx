@@ -657,6 +657,10 @@ function AttackForecast({
           В атаке поддержка батарей: +{p.attackSupport} ({support.join(', ')}).
         </p>
       )}
+      {p.overrun > 0 && <p className="forecast__note">Танки давят пехоту: +{p.overrun} к атаке — на клетке нет ни ПТ-пушек, ни техники.</p>}
+      {p.overrunPossible > 0 && (
+        <p className="forecast__note">Если под рубашками нет ПТ-пушек и техники, танки задавят пехоту: ещё +{p.overrunPossible} к атаке.</p>
+      )}
       {p.enemySupportMax + p.hiddenSupportMax > 0 && (
         <p className="forecast__note">
           Батареи противника могут добавить обороне до +{p.enemySupportMax + p.hiddenSupportMax}

@@ -135,16 +135,16 @@ describe('РСЗО и снабжение', () => {
 });
 
 describe('поддержка в бою', () => {
-  it('батареи обеих сторон в дальности добавляют поддержку', () => {
+  it('батареи сами поддерживают только атаку; оборону — лишь «Заградительным огнём»', () => {
     const s = empty();
     const a = place(s, 'attacker', 'assault', 'E3');
     place(s, 'attacker', 'divgun', 'D2'); // F3 на дистанции 2 → +2
     place(s, 'defender', 'rifle', 'F3');
-    place(s, 'defender', 'mortar', 'G5'); // F3 на дистанции 2 → +1
+    place(s, 'defender', 'mortar', 'G5'); // в дальности, но сама оборону не поддерживает
     const r = computeCombat(s, { type: 'attack', target: 'F3', unitIds: [a] });
     expect(r.attackSupport).toBe(2);
-    expect(r.defenseSupport).toBe(1);
-    expect(r.attack).toBe(3 + 2);
+    expect(r.defenseSupport).toBe(0);
+    expect(r.attack).toBe(4 + 2);
     const next = applyAction(s, { type: 'attack', target: 'F3', unitIds: [a] });
     // Поддержавшая батарея больше не поддерживает в этот ход.
     expect(supportUnits(next, 'attacker', 'F3')).toHaveLength(0);
