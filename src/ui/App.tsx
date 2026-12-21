@@ -39,6 +39,7 @@ import { suppliedTiles } from '../engine/supply';
 import type { FortId, Tile } from '../engine/types';
 import { getPlayerView, hiddenRoles, previewCombat, type ViewUnit } from '../engine/vision';
 import { MapBoard, type PatrolLine, type Verdict } from './MapBoard';
+import { MapView } from './MapView';
 import { diffFx, type Fx, type FxBanner } from './fx';
 import { GamePanel } from './GamePanel';
 import { BattleMenu, Hud, SPEEDS, type SpeedId } from './Hud';
@@ -616,82 +617,87 @@ function Battle({
                 {banner.detail && <span>{banner.detail}</span>}
               </div>
             )}
-            <MapBoard
-              map={pv.map}
-              selected={sortieTarget ?? fireTarget ?? attackTarget ?? tileKey}
-              onSelect={onSelect}
-              targets={targets}
-              attackTargets={game.pending ? pendingTarget : attacks}
-              fireTargets={fireTarget ? new Set([fireTarget]) : fires}
-              airTargets={sorties}
-              hatched={showSupply ? unsupplied : undefined}
-              fogged={fogged}
-              patrols={patrolLines}
-              verdicts={verdicts}
-              effects={fx}
-              renderContent={(key) => {
-                const here = pv.units.filter((u) => u.at === key);
-                const isPlaneV = (u: ViewUnit) => !!u.role && isAircraft(game, { side: u.side, role: u.role });
-                const units = here.filter((u) => !isPlaneV(u));
-                const planes = here.filter(isPlaneV);
-                const t = pv.map.tiles[keyToCoord(key).row * 8 + keyToCoord(key).col];
-                const suppressed = isSuppressed(pv, key);
-                const smoke = !!pv.smoke[key] && (pv.smoke[key].side === pv.viewer || pv.visible.has(key));
-                return (
-                  <>
-                    {(t.forts.length > 0 || suppressed || t.damaged || smoke || t.build || t.terrain === 'pontoon') && (
-                      <span className="tile__badges">
-                        {suppressed && (
-                          <span className="badge badge--suppressed" title="Подавлена">
-                            !
-                          </span>
-                        )}
-                        {t.damaged && (
-                          <span className="badge badge--damaged" title="Разрушен">
-                            ✕
-                          </span>
-                        )}
-                        {t.terrain === 'pontoon' && (
-                          <span className="badge badge--pontoon" title="Понтонная переправа">
-                            Понтон
-                          </span>
-                        )}
-                        {t.build && (
-                          <span className="badge badge--build" title={t.build.what === 'pontoon' ? 'Сапёры наводят понтон' : 'Сапёры строят полевой аэродром'}>
-                            {t.build.what === 'pontoon' ? 'Понтон' : 'Аэр.'} {t.build.done}/
-                            {t.build.what === 'pontoon' ? RULES.engineer.pontoonSteps : RULES.engineer.fieldAirfieldSteps}
-                          </span>
-                        )}
-                        {smoke && (
-                          <span className="badge badge--smoke" title="Дымовая завеса">
-                            Дым
-                          </span>
-                        )}
-                        {t.forts.map((f) => (
-                          <span key={f} className={`badge badge--${f}`}>
-                            {FORT_BADGES[f]}
-                          </span>
-                        ))}
-                      </span>
-                    )}
-                    {planes.length > 0 && (
-                      <span className="tile__air">
-                        {planes.map((u) => (
-                          <UnitToken key={u.id} sides={pv.sides} unit={u} picked={picked.includes(u.id)} air move={moves[u.id]} />
-                        ))}
-                      </span>
-                    )}
-                    {units.length > 0 && (
-                      <span className="tile__units">
-                        {units.map((u) => (
-                          <UnitToken key={u.id} sides={pv.sides} unit={u} picked={picked.includes(u.id) || attackIds.includes(u.id)} move={moves[u.id]} />
-                        ))}
-                      </span>
-                    )}
-                  </>
-                );
-              }}
-            />
+            <MapView focus={fx.length > 0 ? fx[fx.length - 1].at : null} anchor={pv.viewer === 'attacker' ? 'end' : 'center'}>
+              <MapBoard
+                map={pv.map}
+                selected={sortieTarget ?? fireTarget ?? attackTarget ?? tileKey}
+                onSelect={onSelect}
+                targets={targets}
+                attackTargets={game.pending ? pendingTarget : attacks}
+                fireTargets={fireTarget ? new Set([fireTarget]) : fires}
+                airTargets={sorties}
+                hatched={showSupply ? unsupplied : undefined}
+                fogged={fogged}
+                patrols={patrolLines}
+                verdicts={verdicts}
+                effects={fx}
+                renderContent={(key) => {
+                  const here = pv.units.filter((u) => u.at === key);
+                  const isPlaneV = (u: ViewUnit) => !!u.role && isAircraft(game, { side: u.side, role: u.role });
+                  const units = here.filter((u) => !isPlaneV(u));
+                  const planes = here.filter(isPlaneV);
+                  const t = pv.map.tiles[keyToCoord(key).row * 8 + keyToCoord(key).col];
+                  const suppressed = isSuppressed(pv, key);
+                  const smoke = !!pv.smoke[key] && (pv.smoke[key].side === pv.viewer || pv.visible.has(key));
+                  return (
+                    <>
+                      {(t.forts.length > 0 || suppressed || t.damaged || smoke || t.build || t.terrain === 'pontoon') && (
+                        <span className="tile__badges">
+                          {suppressed && (
+                            <span className="badge badge--suppressed" title="Подавлена">
+                              !
+                            </span>
+                          )}
+                          {t.damaged && (
+                            <span className="badge badge--damaged" title="Разрушен">
+                              ✕
+                            </span>
+                          )}
+                          {t.terrain === 'pontoon' && (
+                            <span className="badge badge--pontoon" title="Понтонная переправа">
+                              Понтон
+                            </span>
+                          )}
+                          {t.build && (
+                            <span
+                              className="badge badge--build"
+                              title={t.build.what === 'pontoon' ? 'Сапёры наводят понтон' : 'Сапёры строят полевой аэродром'}
+                            >
+                              {t.build.what === 'pontoon' ? 'Понтон' : 'Аэр.'} {t.build.done}/
+                              {t.build.what === 'pontoon' ? RULES.engineer.pontoonSteps : RULES.engineer.fieldAirfieldSteps}
+                            </span>
+                          )}
+                          {smoke && (
+                            <span className="badge badge--smoke" title="Дымовая завеса">
+                              Дым
+                            </span>
+                          )}
+                          {t.forts.map((f) => (
+                            <span key={f} className={`badge badge--${f}`}>
+                              {FORT_BADGES[f]}
+                            </span>
+                          ))}
+                        </span>
+                      )}
+                      {planes.length > 0 && (
+                        <span className="tile__air">
+                          {planes.map((u) => (
+                            <UnitToken key={u.id} sides={pv.sides} unit={u} picked={picked.includes(u.id)} air move={moves[u.id]} />
+                          ))}
+                        </span>
+                      )}
+                      {units.length > 0 && (
+                        <span className="tile__units">
+                          {units.map((u) => (
+                            <UnitToken key={u.id} sides={pv.sides} unit={u} picked={picked.includes(u.id) || attackIds.includes(u.id)} move={moves[u.id]} />
+                          ))}
+                        </span>
+                      )}
+                    </>
+                  );
+                }}
+              />
+            </MapView>
           </div>
           <aside className="dock">
             {game.winner && winnerSeen && (

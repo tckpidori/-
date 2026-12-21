@@ -213,8 +213,96 @@
 
 .stage {
   position: relative;
-  /* карта — квадрат: во всю ширину, но так, чтобы пульту осталось не меньше 15rem */
-  --map: min(100cqw - 0.8rem, 100cqh - 16rem);
+  /* Окно карты — во всю ширину; пульту остаётся не меньше 16rem. Если окно ниже карты, она двигается пальцем. */
+  width: 100%;
+  height: min(100cqw - 0.8rem, 100cqh - 16rem);
+  min-width: 0;
+}
+
+/* — Окно карты: перетаскивание и масштаб — */
+
+.mapview {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  border-radius: 0.6rem;
+}
+
+.mapview.can-pan {
+  cursor: grab;
+}
+
+.mapview.is-moving,
+.mapview.is-moving .tile {
+  cursor: grabbing;
+}
+
+.mapview__layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  transition: transform 0.2s ease-out;
+  will-change: transform;
+}
+
+.mapview.is-moving .mapview__layer {
+  transition: none;
+}
+
+.mapview__zoom {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
+  z-index: 20;
+  display: grid;
+  gap: 0.3rem;
+}
+
+.mapview__zoom button {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  padding: 0;
+  color: var(--text, #f1ede2);
+  background: rgb(14 18 15 / 0.82);
+  border: 1px solid rgb(255 255 255 / 0.22);
+  border-radius: 0.6rem;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.5);
+  cursor: pointer;
+}
+
+.mapview__zoom button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.mapview__zoom svg {
+  width: 1.25rem;
+  height: 1.25rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (pointer: coarse) {
+  .mapview__zoom button {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mapview__layer {
+    transition: none;
+  }
 }
 
 .dock {
@@ -255,7 +343,7 @@
   }
 
   .stage {
-    --map: min(100cqw - 0.8rem, 100cqh - 19rem);
+    height: min(100cqw - 0.8rem, 100cqh - 19rem);
   }
 
   .hand {
@@ -274,7 +362,8 @@
   }
 
   .stage {
-    --map: min(100cqh - 0.6rem, 100cqw - 21rem);
+    width: min(100cqh - 0.6rem, 100cqw - 21rem);
+    height: 100%;
   }
 
   .dock {
@@ -1657,4 +1746,77 @@ label.sheet__row > span {
   color: var(--on-gold);
   background: var(--gold);
   border-color: var(--gold);
+}
+
+/* Низкий широкий экран (телефон боком): окно карты — всё место слева от пульта, карта двигается пальцем. */
+@container arena (min-aspect-ratio: 6 / 5) and (min-width: 640px) and (max-height: 560px) {
+  .stage {
+    width: calc(100cqw - 20.6rem);
+  }
+
+  /* Рука — узкой лентой, чтобы приказам осталось место. */
+  .hand {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    max-height: none;
+    padding: 0.3rem 0.5rem;
+    overflow: visible;
+  }
+
+  .hand__head {
+    display: block;
+  }
+
+  .hand__decks {
+    display: none;
+  }
+
+  .hand__cards {
+    display: flex;
+    gap: 0.4rem;
+    padding: 0.45rem 0.25rem 0.2rem;
+    overflow-x: auto;
+  }
+
+  .hand__cards li {
+    flex: none;
+    width: 5.6rem;
+  }
+
+  .hcard {
+    height: 3.5rem;
+    aspect-ratio: auto;
+  }
+
+  .hcard__type {
+    display: none;
+  }
+}
+
+/* Очень широкий экран: пульт в две колонки — приказы и рука рядом, без пустого поля. */
+@container arena (min-aspect-ratio: 6 / 5) and (min-width: 1500px) {
+  .dock {
+    grid-template-columns: minmax(0, 1fr) minmax(18rem, 0.62fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: 'banner banner' 'panel hand';
+    column-gap: 0.6rem;
+  }
+
+  .hand {
+    max-height: none;
+    margin-top: 0;
+  }
+}
+
+/* Тесный пульт (телефон): пока подтверждается атака, огонь или вылет, рука прячется — прогнозу нужно место. */
+@container arena (max-width: 599px) {
+  .dock:has(.gpanel__attack) .hand {
+    display: none;
+  }
+}
+
+@container arena (min-aspect-ratio: 6 / 5) and (min-width: 640px) and (max-height: 560px) {
+  .dock:has(.gpanel__attack) .hand {
+    display: none;
+  }
 }
