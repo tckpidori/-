@@ -12,25 +12,21 @@ export interface HudProps {
   /** Кто сейчас решает и как это назвать: «Ваш ход», «Ходит бот»… */
   who: string;
   actor: Side;
-  /** Сейчас решает бот: кнопка хода недоступна. */
-  locked: boolean;
-  onEndTurn: () => void;
   onMenu: () => void;
 }
 
-/** Строка состояния над картой: чей ход, время, ресурсы, цель и «Завершить ход». */
-export function Hud({ game, view, who, actor, locked, onEndTurn, onMenu }: HudProps) {
+/** Строка состояния поверх карты: чей ход, время, ресурсы, цель. */
+export function Hud({ game, view, who, actor, onMenu }: HudProps) {
   const side = view.viewer;
   const s = view.sides[side];
   const { day, part } = timeOf(view);
   const o = objectiveStatus(game);
   const setup = view.phase === 'setup';
   const prep = view.phase === 'prep';
-  const endLabel = setup ? 'Готово' : prep ? 'Начать бой' : 'Завершить ход';
   const flank = side === view.active ? view.flankOrders : 0;
 
   return (
-    <header className="hud">
+    <header className="hud" data-inset="top">
       <div className="hud__lead">
         <span className={`hud__who hud__who--${actor}`}>{who}</span>
         <span className={`hud__weather hud__weather--${view.weather}`} title={WEATHER_NOTES[view.weather]}>
@@ -106,9 +102,6 @@ export function Hud({ game, view, who, actor, locked, onEndTurn, onMenu }: HudPr
       </dl>
 
       <div className="hud__actions">
-        <button className="btn btn--primary hud__end" onClick={onEndTurn} disabled={locked}>
-          {locked ? 'Ход бота…' : endLabel}
-        </button>
         <button className="btn hud__menu" onClick={onMenu} aria-label="Меню партии" title="Меню партии">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
@@ -116,6 +109,75 @@ export function Hud({ game, view, who, actor, locked, onEndTurn, onMenu }: HudPr
         </button>
       </div>
     </header>
+  );
+}
+
+export interface TurnBarProps {
+  view: PlayerView;
+  /** Сейчас решает бот или партия окончена: ход завершить нельзя. */
+  locked: boolean;
+  over: boolean;
+  /** Клетки с ротами, которым ещё можно отдать приказ. */
+  ready: number;
+  /** Сколько советов есть на этот ход. */
+  tips: number;
+  onNext: () => void;
+  onFit: () => void;
+  onAdvice: () => void;
+  onEndTurn: () => void;
+}
+
+/** Угол под большой палец: советы, вид карты, следующая готовая рота и конец хода. */
+export function TurnBar({ view, locked, over, ready, tips, onNext, onFit, onAdvice, onEndTurn }: TurnBarProps) {
+  const [armed, setArmed] = useState(false);
+  const playing = view.phase === 'play';
+  // Конец хода с готовыми ротами переспрашиваем: на сенсоре легко задеть кнопку.
+  const risky = playing && !locked && ready > 0;
+  useEffect(() => {
+    if (!armed) return;
+    const t = setTimeout(() => setArmed(false), 3000);
+    return () => clearTimeout(t);
+  }, [armed]);
+  useEffect(() => setArmed(false), [view.active, ready]);
+
+  const label = over ? 'Партия окончена' : locked ? 'Ход бота…' : view.phase === 'setup' ? 'Готово' : view.phase === 'prep' ? 'Начать бой' : 'Завершить ход';
+  return (
+    <div className="turnbar">
+      <button type="button" className="iconbtn" onClick={onAdvice} aria-label="Советы на этот ход" title="Советы на этот ход">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z" />
+        </svg>
+        {tips > 0 && <b>{tips}</b>}
+      </button>
+      <button type="button" className="iconbtn" onClick={onFit} aria-label="Вся карта или ближе" title="Вся карта / ближе">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" />
+        </svg>
+      </button>
+      {playing && !locked && (
+        <button type="button" className="iconbtn iconbtn--next" onClick={onNext} disabled={ready === 0} title="Показать следующую готовую роту">
+          Готовы <b>{ready}</b>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M9 5l7 7-7 7" />
+          </svg>
+        </button>
+      )}
+      <button
+        type="button"
+        className={`btn btn--primary turnbar__end${armed ? ' is-armed' : ''}`}
+        disabled={locked}
+        onClick={() => {
+          if (risky && !armed) {
+            setArmed(true);
+            return;
+          }
+          setArmed(false);
+          onEndTurn();
+        }}
+      >
+        {armed ? 'Точно? Есть готовые' : label}
+      </button>
+    </div>
   );
 }
 

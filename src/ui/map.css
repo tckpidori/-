@@ -1,118 +1,83 @@
-/* Карта 8×8. Сторона карты задаётся переменной --map (её считает раскладка боя). */
-
-.board-frame {
-  --gutter: clamp(12px, calc(var(--map, 640px) * 0.03), 20px);
-  width: var(--map, 100%);
-  height: var(--map, auto);
-  padding: var(--gutter) 3px 3px var(--gutter);
-}
+/* Карта 8×8. Сторону карты задаёт камера (переменная --map), местность рисует TerrainCanvas. */
 
 .field {
   position: relative;
-  width: 100%;
-  aspect-ratio: 1;
+  width: var(--map);
+  height: var(--map);
   /* мелкие размеры внутри клетки считаются от клетки */
-  --cell: calc((var(--map, 640px) - var(--gutter) - 3px) / 8);
+  --cell: calc(var(--map) / 8);
 }
 
-/* — Плитки — */
+.land {
+  position: absolute;
+  max-width: none;
+  pointer-events: none;
+}
+
+.land--board,
+.land--fog {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.land--board {
+  box-shadow:
+    0 0 0 2px rgb(227 205 140 / 0.55),
+    0 0 calc(var(--cell) * 0.5) rgb(0 0 0 / 0.8);
+}
+
+.land--fog {
+  opacity: 0.62;
+}
+
+/* — Клетки: сетка поверх местности — */
 
 .tile {
-  --tile-fallback: #8fa860;
   position: absolute;
-  width: calc(12.5% - 2px);
-  height: calc(12.5% - 2px);
-  margin: 1px;
+  width: 12.5%;
+  height: 12.5%;
   padding: 0;
+  background: none;
   border: 0;
-  border-radius: calc(var(--cell) * 0.08);
-  background-color: var(--tile-fallback);
-  background-image: var(--tile-art);
-  background-size: cover;
-  background-position: center;
   cursor: pointer;
 }
 
 .tile::after {
-  /* кайма цвета стороны */
   content: '';
   position: absolute;
   inset: 0;
-  border-radius: inherit;
+  box-shadow: inset 0 0 0 0.5px rgb(10 16 12 / 0.55);
   pointer-events: none;
 }
 
+/* Чья земля — лёгкий оттенок, граница — линия фронта. */
 .tile--attacker::after {
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--side-attacker) 70%, transparent);
+  background: color-mix(in srgb, var(--side-attacker) 13%, transparent);
 }
 
 .tile--defender::after {
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--side-defender) 70%, transparent);
+  background: color-mix(in srgb, var(--side-defender) 13%, transparent);
 }
 
 @media (hover: hover) {
-  .tile:hover {
-    filter: brightness(1.15);
-    z-index: 2;
+  .tile:hover::after {
+    box-shadow: inset 0 0 0 2px rgb(255 255 255 / 0.5);
   }
 }
 
 .tile.is-selected {
   outline: 3px solid var(--gold);
-  outline-offset: -1px;
+  outline-offset: -2px;
   z-index: 3;
 }
 
-.tile--field {
-  --tile-fallback: #a7b56b;
-}
-.tile--forest {
-  --tile-fallback: #4f6d34;
-}
-.tile--village {
-  --tile-fallback: #8a9a5c;
-}
-.tile--city {
-  --tile-fallback: #a5765a;
-}
-.tile--ruins {
-  --tile-fallback: #8b8178;
-}
-.tile--height {
-  --tile-fallback: #8a9152;
-}
-.tile--swamp {
-  --tile-fallback: #5f7356;
-}
-.tile--river,
-.tile--bridge,
-.tile--pontoon {
-  --tile-fallback: #5e9bbf;
-}
-.tile--station,
-.tile--command,
-.tile--hq,
-.tile--airfield {
-  --tile-fallback: #94a568;
-}
-
-.tile--river {
-  cursor: default;
-}
-
-/* Туман: клетки вне обзора темнее. */
-.tile.is-fogged {
-  filter: saturate(0.4) brightness(0.55);
-}
-
-@media (hover: hover) {
-  .tile.is-fogged:hover {
-    filter: saturate(0.55) brightness(0.7);
-  }
+.tile:focus-visible {
+  outline-offset: -3px;
 }
 
 .tile.is-unsupplied {
-  background-image: repeating-linear-gradient(135deg, rgb(20 12 8 / 0.6) 0 5px, transparent 5px 12px), var(--tile-art);
+  background-image: repeating-linear-gradient(135deg, rgb(20 12 8 / 0.6) 0 5px, transparent 5px 12px);
 }
 
 /* — Ключевая точка: золотой жетон — */
@@ -150,23 +115,6 @@
 .front-line path {
   stroke-width: 3.5;
   stroke-linecap: round;
-}
-
-/* — Координаты — */
-
-.coord {
-  position: absolute;
-  font: 600 calc(var(--gutter) * 0.72) / 1 var(--font);
-  color: var(--muted);
-  transform: translate(-50%, -50%);
-}
-
-.coord--col {
-  top: calc(var(--gutter) * -0.5);
-}
-
-.coord--row {
-  left: calc(var(--gutter) * -0.5);
 }
 
 /* — Куда можно пойти, кого атаковать, куда стрелять, куда лететь — */
@@ -211,9 +159,9 @@
 
 .tile__units {
   position: absolute;
-  left: 8%;
-  right: 8%;
-  bottom: 7%;
+  left: 4%;
+  right: 4%;
+  bottom: 5%;
   z-index: 2;
   display: flex;
   justify-content: center;
@@ -225,7 +173,7 @@
 .token {
   --rim: var(--side-attacker);
   position: relative;
-  flex: 0 1 44%;
+  flex: 0 0 47%;
   aspect-ratio: 1;
   display: grid;
   place-items: center;
@@ -296,6 +244,23 @@
   background:
     repeating-linear-gradient(45deg, rgb(255 255 255 / 0.08) 0 3px, transparent 3px 7px),
     linear-gradient(160deg, color-mix(in srgb, var(--rim) 60%, #1c1a17), #14120f);
+}
+
+/* Три роты и больше — внахлёст, чтобы жетоны не мельчали. */
+.tile__units:has(.token:nth-child(3)) {
+  gap: 0;
+}
+
+.tile__units:has(.token:nth-child(3)) .token {
+  flex-basis: 37%;
+}
+
+.tile__units:has(.token:nth-child(3)) .token + .token {
+  margin-left: -5.5%;
+}
+
+.tile__units:has(.token:nth-child(4)) .token {
+  flex-basis: 29%;
 }
 
 /* Самолёты на аэродроме — круглые жетоны сверху справа. */

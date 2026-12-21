@@ -4,7 +4,7 @@ import { coordToKey, inBounds, MAP_SIZE, neighbors, tileAt } from '../engine/map
 import type { Side, Tile } from '../engine/types';
 import { TERRAIN } from '../data/terrain';
 import './map.css';
-import { art } from './art';
+import { TerrainCanvas } from './TerrainCanvas';
 import type { Fx } from './fx';
 
 /** Прогноз атаки на клетку: возьмём наверняка, риск или не выйдет. */
@@ -12,7 +12,6 @@ export type Verdict = 'win' | 'risk' | 'lose';
 const VERDICT_MARK: Record<Verdict, string> = { win: '✓', risk: '?', lose: '✕' };
 const VERDICT_TITLE: Record<Verdict, string> = { win: 'Атака возьмёт клетку', risk: 'Рискованно: решают скрытые роты', lose: 'Атака не пройдёт' };
 
-const COLS = 'ABCDEFGH';
 const STEP = 100; // шаг клетки в координатах оверлея (поле 800×800)
 const SIDE_COLOR: Record<Side, string> = { attacker: 'var(--side-attacker)', defender: 'var(--side-defender)' };
 
@@ -111,91 +110,78 @@ export function MapBoard({
 }: MapBoardProps) {
   const edges = frontEdges(map);
   return (
-    <div className="board-frame">
-      <div className="field" role="grid" aria-label="Карта боя">
-        {map.tiles.map((t) => {
-          const key = coordToKey(t.coord);
-          const def = TERRAIN[t.terrain];
-          const style = {
-            left: `${t.coord.col * 12.5}%`,
-            top: `${(MAP_SIZE - 1 - t.coord.row) * 12.5}%`,
-            // Своей иллюстрации у понтона нет — берём мост, а клетку помечает значок.
-            '--tile-art': `url(${art(`tiles/${t.terrain}.webp`)})`,
-          } as CSSProperties;
-          return (
-            <button
-              key={key}
-              type="button"
-              role="gridcell"
-              className={[
-                'tile',
-                `tile--${t.terrain}`,
-                t.owner ? `tile--${t.owner}` : '',
-                selected === key ? 'is-selected' : '',
-                targets?.has(key) ? 'is-target' : '',
-                attackTargets?.has(key) ? 'is-attack' : fireTargets?.has(key) ? 'is-fire' : airTargets?.has(key) ? 'is-air' : '',
-                fogged?.has(key) ? 'is-fogged' : '',
-                hatched?.has(key) ? 'is-unsupplied' : '',
-              ]
-                .filter(Boolean)
-                .join(' ')}
-              style={style}
-              onClick={() => onSelect?.(t)}
-              aria-label={`${key}, ${def.name}${t.keyPoint ? ', ключевая точка' : ''}`}
-              aria-pressed={selected === key}
-            >
-              {t.keyPoint && <span className="tile__objective" title="Ключевая точка" />}
-              {renderContent?.(key)}
-              {verdicts?.has(key) && (
-                <span className={`verdict verdict--${verdicts.get(key)}`} title={VERDICT_TITLE[verdicts.get(key)!]}>
-                  {VERDICT_MARK[verdicts.get(key)!]}
+    <div className="field" role="grid" aria-label="Карта боя">
+      <TerrainCanvas map={map} fogged={fogged} />
+      {map.tiles.map((t) => {
+        const key = coordToKey(t.coord);
+        const def = TERRAIN[t.terrain];
+        const style = {
+          left: `${t.coord.col * 12.5}%`,
+          top: `${(MAP_SIZE - 1 - t.coord.row) * 12.5}%`,
+        } as CSSProperties;
+        return (
+          <button
+            key={key}
+            data-key={key}
+            type="button"
+            role="gridcell"
+            className={[
+              'tile',
+              `tile--${t.terrain}`,
+              t.owner ? `tile--${t.owner}` : '',
+              selected === key ? 'is-selected' : '',
+              targets?.has(key) ? 'is-target' : '',
+              attackTargets?.has(key) ? 'is-attack' : fireTargets?.has(key) ? 'is-fire' : airTargets?.has(key) ? 'is-air' : '',
+              fogged?.has(key) ? 'is-fogged' : '',
+              hatched?.has(key) ? 'is-unsupplied' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+            style={style}
+            onClick={() => onSelect?.(t)}
+            aria-label={`${key}, ${def.name}${t.keyPoint ? ', ключевая точка' : ''}`}
+            aria-pressed={selected === key}
+          >
+            {t.keyPoint && <span className="tile__objective" title="Ключевая точка" />}
+            {renderContent?.(key)}
+            {verdicts?.has(key) && (
+              <span className={`verdict verdict--${verdicts.get(key)}`} title={VERDICT_TITLE[verdicts.get(key)!]}>
+                {VERDICT_MARK[verdicts.get(key)!]}
+              </span>
+            )}
+            {effects
+              ?.filter((f) => f.at === key)
+              .map((f) => (
+                <span key={f.id} className={`fx fx--${f.kind}`} aria-hidden="true">
+                  <span className="fx__burst" />
+                  {f.dmg === 0 && (f.kind === 'fire' || f.kind === 'air') && <span className="fx__dmg fx__dmg--none">подавлена</span>}
+                  {f.dmg > 0 && (
+                    <span className="fx__dmg">
+                      −{f.dmg}
+                      {f.killed > 0 && <small>{f.killed === 1 ? 'рота' : `${f.killed} роты`}</small>}
+                    </span>
+                  )}
                 </span>
-              )}
-              {effects
-                ?.filter((f) => f.at === key)
-                .map((f) => (
-                  <span key={f.id} className={`fx fx--${f.kind}`} aria-hidden="true">
-                    <span className="fx__burst" />
-                    {f.dmg === 0 && (f.kind === 'fire' || f.kind === 'air') && <span className="fx__dmg fx__dmg--none">подавлена</span>}
-                    {f.dmg > 0 && (
-                      <span className="fx__dmg">
-                        −{f.dmg}
-                        {f.killed > 0 && <small>{f.killed === 1 ? 'рота' : `${f.killed} роты`}</small>}
-                      </span>
-                    )}
-                  </span>
-                ))}
-            </button>
-          );
-        })}
+              ))}
+          </button>
+        );
+      })}
 
-        {patrols && patrols.length > 0 && (
-          <svg className="field__front field__patrols" viewBox="0 0 800 800" aria-hidden="true">
-            {patrols.map((p, i) => (
-              <g key={i} className={`patrol${p.preview ? ' patrol--preview' : ''}`} style={{ color: SIDE_COLOR[p.side] }}>
-                <path className="patrol__halo" d={patrolPath(p)} />
-                <path className="patrol__line" d={patrolPath(p)} />
-              </g>
-            ))}
-          </svg>
-        )}
-
-        <svg className="field__front" viewBox="0 0 800 800" aria-hidden="true">
-          <g className="front-halo">{edges}</g>
-          <g className="front-line">{edges}</g>
+      {patrols && patrols.length > 0 && (
+        <svg className="field__front field__patrols" viewBox="0 0 800 800" aria-hidden="true">
+          {patrols.map((p, i) => (
+            <g key={i} className={`patrol${p.preview ? ' patrol--preview' : ''}`} style={{ color: SIDE_COLOR[p.side] }}>
+              <path className="patrol__halo" d={patrolPath(p)} />
+              <path className="patrol__line" d={patrolPath(p)} />
+            </g>
+          ))}
         </svg>
+      )}
 
-        {Array.from({ length: MAP_SIZE }, (_, i) => (
-          <span key={`c${i}`} className="coord coord--col" style={{ left: `${i * 12.5 + 6.25}%` }}>
-            {COLS[i]}
-          </span>
-        ))}
-        {Array.from({ length: MAP_SIZE }, (_, i) => (
-          <span key={`r${i}`} className="coord coord--row" style={{ top: `${(MAP_SIZE - 1 - i) * 12.5 + 6.25}%` }}>
-            {i + 1}
-          </span>
-        ))}
-      </div>
+      <svg className="field__front" viewBox="0 0 800 800" aria-hidden="true">
+        <g className="front-halo">{edges}</g>
+        <g className="front-line">{edges}</g>
+      </svg>
     </div>
   );
 }

@@ -1,7 +1,7 @@
 /*
-  Экран боя: всё на одном экране, страница не прокручивается.
-  Сверху строка состояния, дальше карта и «пульт» (панель приказов + рука).
-  Узкий экран — пульт под картой, широкий — справа от неё.
+  Экран боя, как в сенсорных стратегиях: карта — весь экран, остальное лежит поверх неё.
+  Сверху состояние, снизу рука и угол под большой палец, панель приказов — только когда нужна:
+  на широком экране справа, на узком — снизу вместо руки.
 */
 
 .battle:not([hidden]) {
@@ -9,37 +9,152 @@
 }
 
 .shell {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  --glass: rgb(16 23 19 / 0.84);
+  --edge: 1px solid rgb(255 255 255 / 0.13);
+  position: relative;
   height: 100%;
+  /* clip, а не hidden: иначе браузер сам прокручивает экран к клетке в фокусе */
+  overflow: clip;
+  background: #0d1410;
+  touch-action: manipulation;
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: 0.4rem;
+  padding: max(0.4rem, env(safe-area-inset-top)) max(0.5rem, env(safe-area-inset-right)) max(0.5rem, env(safe-area-inset-bottom))
+    max(0.5rem, env(safe-area-inset-left));
+  pointer-events: none;
+}
+
+/* Слои делят одну колонку: панель ложится поверх, а не раздвигает соседей. */
+.overlay > * {
+  grid-column: 1;
+}
+
+/* Сквозь сами слои карта доступна, нажимаются только кнопки и панели. */
+.overlay :is(button, .gpanel, .stat, .final-banner) {
+  pointer-events: auto;
+}
+
+/* — Камера — */
+
+.mapview {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  cursor: grab;
+}
+
+.mapview.is-moving,
+.mapview.is-moving .tile {
+  cursor: grabbing;
+}
+
+.mapview__layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.mapview.is-moving .mapview__layer {
+  will-change: transform;
+}
+
+.mapview.is-anim .mapview__layer,
+.mapview.is-anim .coord {
+  transition: transform 0.24s ease-out;
+}
+
+.coord {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font: 600 0.8rem / 1 var(--font);
+  color: #dfe8dc;
+  text-shadow:
+    0 0 3px #000,
+    0 0 6px #000;
+  pointer-events: none;
+}
+
+/* Стрелка приказа за пальцем */
+.orderarrow {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  color: #cfd6cf;
+  pointer-events: none;
+}
+
+.orderarrow path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 12;
+  stroke-linecap: round;
+  filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.8));
+}
+
+.orderarrow marker path {
+  fill: currentColor;
+  stroke: none;
+  filter: none;
+}
+
+.orderarrow--none {
+  opacity: 0.45;
+}
+.orderarrow--move {
+  color: #ffe9a3;
+}
+.orderarrow--attack {
+  color: #ff6a4d;
+}
+.orderarrow--fire {
+  color: #ffad4d;
+}
+.orderarrow--air {
+  color: #7fd0ff;
 }
 
 /* — Строка состояния — */
 
 .hud {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem 0.75rem;
-  padding: 0.5rem 0.6rem;
+  gap: 0.4rem;
 }
 
 .hud__lead {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  flex: 1 1 5rem;
-  overflow: hidden;
+  gap: 0.35rem;
 }
 
 .hud__who {
-  padding: 0.4rem 0.75rem;
-  flex: none;
+  display: grid;
+  align-items: center;
+  height: 2.75rem;
+  padding: 0 0.8rem;
   font-weight: 700;
   white-space: nowrap;
   color: #fff;
   background: var(--side-attacker);
-  border-radius: 0.5rem;
+  border-radius: 0.6rem;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.45);
 }
 
 .hud__who--defender {
@@ -47,14 +162,16 @@
 }
 
 .hud__weather {
-  padding: 0.3rem 0.6rem;
+  display: grid;
+  align-items: center;
+  height: 2.75rem;
+  padding: 0 0.7rem;
   font-size: 0.85rem;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--muted);
-  border: 1px solid var(--line);
-  border-radius: 0.5rem;
+  color: #cfdacf;
+  background: var(--glass);
+  border: var(--edge);
+  border-radius: 0.6rem;
 }
 
 .hud__weather--rain,
@@ -65,8 +182,10 @@
 
 .hud__stats {
   display: flex;
-  gap: 0.3rem;
-  margin: 0;
+  margin: 0 auto;
+  background: var(--glass);
+  border: var(--edge);
+  border-radius: 0.6rem;
 }
 
 .stat {
@@ -74,9 +193,12 @@
   justify-items: center;
   align-content: center;
   min-width: 4.4rem;
-  padding: 0.25rem 0.6rem 0.3rem;
-  background: rgb(0 0 0 / 0.3);
-  border-radius: 0.5rem;
+  height: 2.65rem;
+  padding: 0 0.6rem;
+}
+
+.stat + .stat {
+  border-left: 1px solid rgb(255 255 255 / 0.09);
 }
 
 .stat dd {
@@ -84,7 +206,7 @@
   align-items: baseline;
   gap: 0.15em;
   margin: 0;
-  font: 600 1.3rem / 1.1 var(--display);
+  font: 600 1.2rem / 1.1 var(--display);
   color: #fff;
 }
 
@@ -95,8 +217,8 @@
 }
 
 .stat dt {
-  font-size: 0.75rem;
-  line-height: 1.2;
+  font-size: 0.72rem;
+  line-height: 1.15;
   white-space: nowrap;
   color: var(--muted);
 }
@@ -122,24 +244,15 @@
 
 .stat--night {
   background: #1a2140;
-}
-
-.hud__actions {
-  display: flex;
-  gap: 0.4rem;
-  margin-left: auto;
-}
-
-.hud__end {
-  min-height: 2.75rem;
-  padding-inline: 1.1rem;
-  white-space: nowrap;
+  border-radius: 0.55rem 0 0 0.55rem;
 }
 
 .hud__menu {
   width: 2.75rem;
-  min-height: 2.75rem;
+  height: 2.75rem;
   padding: 0;
+  background: var(--glass);
+  border: var(--edge);
 }
 
 .hud__menu svg {
@@ -147,27 +260,11 @@
   height: 1.4rem;
 }
 
-@media (max-width: 780px) {
+/* Узко — показатели отдельной строкой во всю ширину. */
+@media (max-width: 700px) {
   .hud {
-    gap: 0.3rem 0.5rem;
-    padding: 0.35rem 0.4rem;
-  }
-
-  .hud__lead {
-    gap: 0.35rem;
-  }
-
-  .hud__who {
-    padding-inline: 0.6rem;
-  }
-
-  .hud__weather {
-    padding-inline: 0.4rem;
-    font-size: 0.8rem;
-  }
-
-  .hud__end {
-    padding-inline: 0.8rem;
+    flex-wrap: wrap;
+    justify-content: space-between;
   }
 
   .hud__stats {
@@ -176,221 +273,214 @@
   }
 
   .stat {
-    flex: 1 1 0;
+    flex: 1 1 auto;
     min-width: 0;
-    padding-inline: 0.2rem;
-  }
-
-  .stat:last-child {
-    flex-grow: 1.45;
-  }
-
-  .stat {
-    padding-block: 0.15rem 0.2rem;
+    height: 2.4rem;
+    padding: 0 0.2rem;
   }
 
   .stat dd {
     font-size: 1.1rem;
   }
+
+  .stat dt {
+    font-size: 0.68rem;
+  }
 }
 
-/* — Арена: карта и пульт — */
-
-.arena {
-  container: arena / size;
-  min-height: 0;
+@media (max-width: 380px) {
+  .stat dt {
+    font-size: 0.6rem;
+  }
 }
 
-.board {
+/* — Последнее событие и подсказка — */
+
+.ticker {
+  grid-row: 2;
+  justify-self: start;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: 0.4rem;
-  justify-items: center;
-  height: 100%;
-  padding: 0 0.4rem 0.4rem;
+  justify-items: start;
+  gap: 0.25rem;
+  max-width: min(30rem, 100%);
+  font-size: 0.85rem;
+  line-height: 1.3;
 }
 
-.stage {
-  position: relative;
-  /* Окно карты — во всю ширину; пульту остаётся не меньше 16rem. Если окно ниже карты, она двигается пальцем. */
-  width: 100%;
-  height: min(100cqw - 0.8rem, 100cqh - 16rem);
-  min-width: 0;
-}
-
-/* — Окно карты: перетаскивание и масштаб — */
-
-.mapview {
-  position: relative;
-  width: 100%;
-  height: 100%;
+.ticker__last span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  border-radius: 0.6rem;
 }
 
-.mapview.can-pan {
-  cursor: grab;
-}
-
-.mapview.is-moving,
-.mapview.is-moving .tile {
-  cursor: grabbing;
-}
-
-.mapview__layer {
-  position: absolute;
-  top: 0;
-  left: 0;
-  transform-origin: 0 0;
-  transition: transform 0.2s ease-out;
-  will-change: transform;
-}
-
-.mapview.is-moving .mapview__layer {
-  transition: none;
-}
-
-.mapview__zoom {
-  position: absolute;
-  top: 0.4rem;
-  right: 0.4rem;
-  z-index: 20;
-  display: grid;
-  gap: 0.3rem;
-}
-
-.mapview__zoom button {
-  display: grid;
-  place-items: center;
-  width: 2.5rem;
-  height: 2.5rem;
-  padding: 0;
-  color: var(--text, #f1ede2);
-  background: rgb(14 18 15 / 0.82);
-  border: 1px solid rgb(255 255 255 / 0.22);
-  border-radius: 0.6rem;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.5);
+.ticker__last {
+  padding: 0.3rem 0.65rem;
+  text-align: left;
+  color: #e3eadf;
+  background: rgb(16 23 19 / 0.72);
+  border: 0;
+  border-radius: 0.5rem;
   cursor: pointer;
 }
 
-.mapview__zoom button:disabled {
-  opacity: 0.35;
-  cursor: default;
+.ticker__hint {
+  padding: 0.3rem 0.65rem;
+  color: var(--hint-text);
+  background: rgb(38 35 20 / 0.82);
+  border-radius: 0.5rem;
 }
 
-.mapview__zoom svg {
-  width: 1.25rem;
-  height: 1.25rem;
+.has-panel .ticker__hint {
+  display: none;
+}
+
+.toast {
+  position: absolute;
+  top: 7.5rem;
+  left: 50%;
+  z-index: 31;
+  max-width: min(26rem, 92%);
+  padding: 0.55rem 0.9rem;
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: var(--warn-text);
+  background: var(--warn-bg);
+  border-radius: 0.6rem;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.6);
+  transform: translateX(-50%);
+}
+
+.final-banner {
+  grid-row: 3;
+  align-self: start;
+  justify-self: center;
+  padding: 0.6rem 0.9rem;
+  font-weight: 600;
+  background: #3a3115;
+  border-radius: 0.6rem;
+}
+
+/* — Низ экрана: рука и угол под большой палец — */
+
+.tray {
+  grid-row: 4;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.6rem;
+  align-items: end;
+}
+
+.turnbar {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 0.4rem;
+}
+
+.iconbtn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  min-width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--glass);
+  border: var(--edge);
+  border-radius: 0.6rem;
+  cursor: pointer;
+}
+
+.iconbtn svg {
+  width: 1.35rem;
+  height: 1.35rem;
   fill: none;
   stroke: currentColor;
-  stroke-width: 2.4;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
-@media (pointer: coarse) {
-  .mapview__zoom button {
-    width: 2.75rem;
-    height: 2.75rem;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .mapview__layer {
-    transition: none;
-  }
-}
-
-.dock {
+.iconbtn > b:not(.iconbtn--next b) {
+  position: absolute;
+  top: -0.35rem;
+  right: -0.35rem;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  grid-template-areas: 'banner' 'panel' 'hand';
-  width: 100%;
-  min-height: 0;
+  place-items: center;
+  min-width: 1.2rem;
+  height: 1.2rem;
+  font: 600 0.75rem / 1 var(--display);
+  color: var(--on-gold);
+  background: var(--gold);
+  border-radius: 0.6rem;
 }
 
-.final-banner {
-  grid-area: banner;
-  margin-bottom: 0.4rem;
-  padding: 0.6rem 0.8rem;
-  font-weight: 600;
-  background: var(--gold-soft);
-  border-left: 4px solid var(--gold);
-  border-radius: 0.5rem;
+.iconbtn--next {
+  padding: 0 0.5rem 0 0.8rem;
 }
 
-.gpanel {
-  grid-area: panel;
+.iconbtn--next b {
+  font: 600 1.15rem / 1 var(--display);
+  color: var(--gold);
 }
 
-.hand {
-  grid-area: hand;
-  margin-top: 0.4rem;
+.iconbtn:disabled {
+  color: var(--muted);
+  cursor: default;
 }
 
-/* Пульт пошире — панель и рука рядом. */
-@container arena (min-width: 600px) {
-  .dock {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
-    grid-template-rows: auto minmax(0, 1fr);
-    grid-template-areas: 'banner banner' 'panel hand';
-    column-gap: 0.5rem;
-  }
-
-  .stage {
-    height: min(100cqw - 0.8rem, 100cqh - 19rem);
-  }
-
-  .hand {
-    margin-top: 0;
-  }
+.turnbar__end {
+  grid-column: 1 / -1;
+  min-width: 13.5rem;
+  min-height: 3.4rem;
+  font-size: 1.1rem;
+  box-shadow: 0 3px 12px rgb(0 0 0 / 0.5);
 }
 
-/* Широкий экран — пульт справа от карты. */
-@container arena (min-aspect-ratio: 6 / 5) and (min-width: 640px) {
-  .board {
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-    gap: 0.6rem;
-    justify-items: stretch;
-    padding: 0 0.6rem 0.6rem;
-  }
+.turnbar__end:disabled {
+  color: #d8dfd4;
+  background: var(--raised);
+  border-color: var(--line);
+  opacity: 1;
+}
 
-  .stage {
-    width: min(100cqh - 0.6rem, 100cqw - 21rem);
-    height: 100%;
-  }
-
-  .dock {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr) auto;
-    grid-template-areas: 'banner' 'panel' 'hand';
-  }
-
-  .hand {
-    margin-top: 0.5rem;
-  }
+.turnbar__end.is-armed {
+  color: #fff;
+  background: var(--danger);
+  border-color: var(--danger);
 }
 
 /* — Панель приказов — */
 
 .gpanel {
+  grid-row: 2 / 4;
+  grid-column: 1;
+  align-self: end;
+  justify-self: end;
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  width: 23rem;
+  max-height: 100%;
   background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 0.75rem;
+  border: var(--edge);
+  border-radius: 0.9rem;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.55);
   overflow: hidden;
+  animation: panel-in 0.16s ease-out;
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+  }
 }
 
 .gpanel__body {
-  flex: 1 1 0;
+  flex: 0 1 auto;
   min-height: 0;
   padding: 0.65rem 0.75rem 0;
   overflow-y: auto;
@@ -399,18 +489,6 @@
 
 .gpanel__body > :last-child {
   padding-bottom: 0.75rem;
-}
-
-.gpanel__error {
-  padding: 0.5rem 0.75rem;
-  font-size: 0.9rem;
-  font-weight: 500;
-  color: var(--warn-text);
-  background: var(--warn-bg);
-}
-
-.gpanel__wait {
-  color: var(--muted);
 }
 
 .gpanel__hint {
@@ -679,11 +757,48 @@
   border-radius: 0.3rem;
 }
 
-@container arena (max-width: 420px) {
-  .unums {
-    gap: 0.35rem;
-    font-size: 0.85rem;
-  }
+/* Роты плитками: крупная цель для пальца, и вся клетка видна без прокрутки. */
+.gpanel__tile .gpanel__units,
+.gpanel__attack .gpanel__units {
+  grid-template-columns: repeat(auto-fill, minmax(6.4rem, 1fr));
+}
+
+.gpanel__tile .urow,
+.gpanel__attack .urow {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.25rem 0.45rem;
+  align-content: start;
+  height: 100%;
+  padding: 0.4rem;
+}
+
+.gpanel__tile .urow__name,
+.gpanel__attack .urow__name {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  font-size: 0.95rem;
+}
+
+.gpanel__tile .urow__name small,
+.gpanel__attack .urow__name small {
+  font-size: 0.75rem;
+}
+
+.gpanel__tile .urow__hp,
+.gpanel__attack .urow__hp {
+  grid-row: 1;
+  grid-column: 2;
+  align-self: center;
+  justify-self: end;
+}
+
+.gpanel__tile .unums,
+.gpanel__attack .unums {
+  grid-column: 1 / -1;
+  justify-content: space-between;
+  font-size: 0.9rem;
 }
 
 /* Прогноз боя, огня, вылета */
@@ -776,6 +891,17 @@
   margin-top: 0;
   font-size: 0.9rem;
   color: var(--text);
+}
+
+.forecast__more {
+  margin-top: 0.4rem;
+  font-size: 0.85rem;
+}
+
+.forecast__more summary {
+  padding: 0.25rem 0;
+  color: var(--muted);
+  cursor: pointer;
 }
 
 /* Кнопки действия всегда на виду, даже если блок длинный */
@@ -892,106 +1018,20 @@
   border-left: 3px solid var(--gold);
 }
 
-/* Ход бота: последние события прямо в панели, свежее сверху. */
-.recent h3 {
-  margin-bottom: 0.4rem;
-  font-size: 0.8rem;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.recent ol {
+.gpanel .advice {
   display: grid;
-  gap: 0.35rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.recent li {
-  padding-left: 0.6rem;
-  font-size: 0.9rem;
-  line-height: 1.35;
-  color: var(--muted);
-  border-left: 2px solid var(--line);
-}
-
-.recent li:first-child {
-  color: var(--text);
-  border-left-color: var(--gold);
-}
-
-/* — Журнал: последняя запись всегда на виду — */
-
-.log {
-  flex: none;
-  border-bottom: 1px solid var(--line);
-}
-
-.log.is-open {
-  flex: 1 1 0;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  border-bottom: 0;
-}
-
-.log.is-open ~ * {
-  display: none;
-}
-
-.log__head {
-  display: flex;
   gap: 0.6rem;
-  align-items: center;
-  width: 100%;
-  min-height: 2.4rem;
-  padding: 0.35rem 0.75rem;
-  text-align: left;
-  background: rgb(0 0 0 / 0.22);
-  border: 0;
-  cursor: pointer;
 }
 
-.log__head:hover {
-  background: rgb(0 0 0 / 0.36);
+.tilehead--sticky {
+  position: sticky;
+  top: -0.65rem;
+  z-index: 1;
+  margin-bottom: 0.4rem;
+  background: var(--surface);
 }
 
-.log__label {
-  flex: none;
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--gold);
-}
-
-.log__last {
-  flex: 1;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 1;
-  overflow: hidden;
-  font-size: 0.85rem;
-  line-height: 1.3;
-}
-
-.log__chevron {
-  flex: none;
-  width: 1.1rem;
-  height: 1.1rem;
-  color: var(--muted);
-}
-
-.log__all {
-  flex: 1;
-  min-height: 0;
-  padding: 0.5rem 0.75rem 0.75rem;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
+/* — Журнал — */
 
 .log ol {
   display: grid;
@@ -1001,7 +1041,7 @@
   list-style: none;
   font-size: 0.85rem;
   line-height: 1.35;
-  color: var(--muted);
+  color: #c3cfc4;
 }
 
 .log__group + .log__group {
@@ -1009,43 +1049,42 @@
 }
 
 .log__round {
-  position: sticky;
-  top: -0.5rem;
   margin-bottom: 0.25rem;
-  padding: 0.25rem 0;
   font-size: 0.8rem;
   font-weight: 700;
-  color: var(--text);
-  background: var(--surface);
 }
 
-/* — Рука — */
+/* — Рука: карты лежат прямо на поле боя — */
 
 .hand {
+  --card-w: 5.7rem;
+  --card-h: 7.6rem;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 0.5rem;
-  align-items: center;
-  min-height: 0;
-  padding: 0.4rem 0.5rem;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 0.75rem;
+  gap: 0.15rem;
 }
 
 .is-bot-turn .hand {
-  opacity: 0.7;
+  opacity: 0.6;
+}
+
+.hand__head {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  justify-self: center;
+  padding: 0.05rem 0.6rem;
+  background: rgb(16 23 19 / 0.72);
+  border-radius: 0.5rem;
 }
 
 .hand__head h2 {
-  font: 600 0.95rem / 1.1 var(--display);
-  letter-spacing: 0.03em;
+  font: 600 0.85rem / 1.2 var(--display);
   text-transform: uppercase;
 }
 
 .hand__head p {
-  font-size: 0.8rem;
-  color: var(--muted);
+  font-size: 0.78rem;
+  color: #c3cfc4;
 }
 
 .hand__head b {
@@ -1057,28 +1096,28 @@
   color: var(--warn-text);
 }
 
-.hand__decks {
-  display: none;
-}
-
 .hand__empty {
+  justify-self: center;
   font-size: 0.85rem;
   color: var(--muted);
 }
 
 .hand__cards {
   display: flex;
-  gap: 0.4rem;
+  justify-content: safe center;
   margin: 0;
-  padding: 0.5rem 0.25rem 0.25rem;
-  overflow-x: auto;
+  padding: 0.6rem 0.6rem 0;
   list-style: none;
-  scrollbar-width: thin;
 }
 
+/* Карт много — ложатся внахлёст, а не уезжают в прокрутку. */
 .hand__cards li {
-  flex: none;
-  width: 5.6rem;
+  flex: 0 1 calc(var(--card-w) + 0.4rem);
+  min-width: 2.6rem;
+}
+
+.hand__cards li:last-child {
+  flex-shrink: 0;
 }
 
 .hcard {
@@ -1087,11 +1126,12 @@
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  width: 100%;
-  height: 3.5rem;
+  width: var(--card-w);
+  height: var(--card-h);
   padding: 0;
   text-align: left;
   color: #fff;
+  touch-action: none;
   background: linear-gradient(170deg, color-mix(in srgb, var(--cat) 80%, #000), color-mix(in srgb, var(--cat) 28%, #101010)) center 25% / cover;
   border: 0;
   border-top: 4px solid var(--cat);
@@ -1167,7 +1207,7 @@
 .hcard__type {
   display: none;
   flex: 1;
-  padding: 0.75rem 0.3rem 0;
+  padding: 0.3rem 0.3rem 0 1.4rem;
   font-size: 0.7rem;
   line-height: 1.2;
   color: rgb(255 255 255 / 0.8);
@@ -1182,66 +1222,136 @@
   border-radius: 0 0 0.45rem 0.45rem;
 }
 
-/* Пульт под картой: пока выбрана клетка или карта, строка журнала прячется. */
-@container arena not ((min-aspect-ratio: 6 / 5) and (min-width: 640px)) {
-  .gpanel.is-busy .log:not(.is-open) {
+.hcard__type {
+  display: block;
+}
+
+.hcard--ghost {
+  position: fixed;
+  z-index: 60;
+  width: 5.2rem;
+  height: 7rem;
+  opacity: 0.92;
+  pointer-events: none;
+  transform: translate(-50%, -80%) rotate(-3deg);
+  box-shadow: 0 10px 24px rgb(0 0 0 / 0.7);
+}
+
+/* Невысокий экран (телефон боком): карты ниже, панель во всю высоту справа. */
+@media (max-height: 560px) {
+  .hand {
+    --card-w: 4.9rem;
+    --card-h: 3.9rem;
+  }
+
+  .hand__head,
+  .hcard__type {
     display: none;
+  }
+
+  .turnbar__end {
+    min-height: 2.75rem;
+    min-width: 11.5rem;
+    font-size: 1rem;
+  }
+
+  .stat {
+    min-width: 3.7rem;
+  }
+
+  /* Журнал и подсказка — в поле слева от карты. */
+  .ticker {
+    max-width: 11.5rem;
+    font-size: 0.8rem;
+  }
+
+  .gpanel .tilehead {
+    margin-bottom: 0.3rem;
+  }
+
+  .gpanel__attack .forecast {
+    padding: 0.4rem 0.6rem;
+  }
+
+  .gpanel__actions .btn {
+    min-height: 2.6rem;
+    padding-inline: 0.6rem;
+    font-size: 0.95rem;
+    white-space: nowrap;
   }
 }
 
-/* Пульт пошире или справа: рука — сеткой, с подписью сверху. */
-@container arena (min-width: 600px) {
-  .hand {
-    grid-template-columns: minmax(0, 1fr);
-    align-content: start;
-    align-items: start;
-    padding: 0.55rem 0.65rem 0.65rem;
-    overflow-y: auto;
+@media (max-height: 560px) and (min-width: 600px) {
+  .gpanel {
+    grid-row: 2 / 5;
+    width: 19.5rem;
   }
 
-  .hand__head {
-    display: flex;
-    gap: 0.6rem;
-    align-items: baseline;
+  .has-panel:not(.is-setup) .turnbar {
+    visibility: hidden;
+  }
+
+  .has-panel .hand {
+    margin-right: 6.5rem;
+  }
+
+  .is-setup .gpanel {
+    grid-row: 2 / 4;
+  }
+}
+
+/* Узкий или высокий экран: панель — снизу вместо руки. */
+@media (max-width: 599px), (max-aspect-ratio: 1 / 1) {
+  .tray {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .turnbar {
+    order: -1;
+    grid-template-columns: auto auto auto minmax(0, 1fr);
+  }
+
+  .turnbar__end {
+    grid-column: auto / -1;
+    min-width: 0;
+    min-height: 2.75rem;
+    padding-inline: 0.5rem;
+    font-size: 1rem;
+  }
+
+  .gpanel {
+    grid-row: 3 / 5;
+    justify-self: stretch;
+    width: auto;
+    max-height: 26rem;
+  }
+
+  .has-panel .hand,
+  .has-panel:not(.is-setup) .turnbar {
+    display: none;
+  }
+
+  .is-setup .gpanel {
+    grid-row: 3;
+  }
+}
+
+@media (max-width: 599px) {
+  .ticker__last span {
+    -webkit-line-clamp: 1;
+  }
+
+  .hand {
+    --card-w: 4.9rem;
+    --card-h: 6.2rem;
   }
 
   .hand__decks {
-    display: inline;
-  }
-
-  .log__last {
-    -webkit-line-clamp: 2;
+    display: none;
   }
 
   .hand__cards {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(4.4rem, 1fr));
-    gap: 0.7rem 0.5rem;
-    padding: 0.55rem 0.2rem 0.1rem;
-    overflow: visible;
-  }
-
-  .hand__cards li {
-    width: auto;
-  }
-
-  .hcard {
-    height: auto;
-    aspect-ratio: 3 / 4;
-  }
-
-  .hcard__type {
-    display: block;
-  }
-
-  .hcard__title {
-    font-size: 0.85rem;
-  }
-}
-
-@container arena (min-aspect-ratio: 6 / 5) and (min-width: 640px) {
-  .hand {
-    max-height: 46cqh;
+    padding-inline: 0.2rem;
   }
 }
 
@@ -1746,77 +1856,4 @@ label.sheet__row > span {
   color: var(--on-gold);
   background: var(--gold);
   border-color: var(--gold);
-}
-
-/* Низкий широкий экран (телефон боком): окно карты — всё место слева от пульта, карта двигается пальцем. */
-@container arena (min-aspect-ratio: 6 / 5) and (min-width: 640px) and (max-height: 560px) {
-  .stage {
-    width: calc(100cqw - 20.6rem);
-  }
-
-  /* Рука — узкой лентой, чтобы приказам осталось место. */
-  .hand {
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    max-height: none;
-    padding: 0.3rem 0.5rem;
-    overflow: visible;
-  }
-
-  .hand__head {
-    display: block;
-  }
-
-  .hand__decks {
-    display: none;
-  }
-
-  .hand__cards {
-    display: flex;
-    gap: 0.4rem;
-    padding: 0.45rem 0.25rem 0.2rem;
-    overflow-x: auto;
-  }
-
-  .hand__cards li {
-    flex: none;
-    width: 5.6rem;
-  }
-
-  .hcard {
-    height: 3.5rem;
-    aspect-ratio: auto;
-  }
-
-  .hcard__type {
-    display: none;
-  }
-}
-
-/* Очень широкий экран: пульт в две колонки — приказы и рука рядом, без пустого поля. */
-@container arena (min-aspect-ratio: 6 / 5) and (min-width: 1500px) {
-  .dock {
-    grid-template-columns: minmax(0, 1fr) minmax(18rem, 0.62fr);
-    grid-template-rows: auto minmax(0, 1fr);
-    grid-template-areas: 'banner banner' 'panel hand';
-    column-gap: 0.6rem;
-  }
-
-  .hand {
-    max-height: none;
-    margin-top: 0;
-  }
-}
-
-/* Тесный пульт (телефон): пока подтверждается атака, огонь или вылет, рука прячется — прогнозу нужно место. */
-@container arena (max-width: 599px) {
-  .dock:has(.gpanel__attack) .hand {
-    display: none;
-  }
-}
-
-@container arena (min-aspect-ratio: 6 / 5) and (min-width: 640px) and (max-height: 560px) {
-  .dock:has(.gpanel__attack) .hand {
-    display: none;
-  }
 }

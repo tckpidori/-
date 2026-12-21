@@ -35,7 +35,7 @@ import type { FortId } from '../engine/types';
 import { hiddenRoles, previewCombat, type CombatPreview, type PlayerView, type ViewUnit } from '../engine/vision';
 import { WEATHER_NAMES, WEATHER_NOTES } from '../engine/random';
 import { cardInfo } from './Hand';
-import { LogBlock } from './Log';
+import { LogList } from './Log';
 import { art } from './art';
 import { IconAttack, IconDefense, IconFire, IconMove, IconRange, IconStrike } from './icons';
 import { UnitGlyph } from './UnitGlyph';
@@ -51,6 +51,8 @@ export interface GamePanelProps {
   game: GameState;
   view: PlayerView;
   tileKey: string | null;
+  /** Открыт журнал или советы вместо приказов. */
+  drawer: 'log' | 'advice' | null;
   unsupplied: Set<string>;
   picked: string[];
   moveCount: number;
@@ -73,7 +75,6 @@ export interface GamePanelProps {
   /** По цели атаки можно и стрелять выбранными батареями. */
   canFireAtAttack: boolean;
   showSupply: boolean;
-  error: string | null;
   onToggleUnit: (unit: ViewUnit) => void;
   onToggleAttacker: (unit: ViewUnit) => void;
   onAttack: () => void;
@@ -94,27 +95,21 @@ export interface GamePanelProps {
   locked?: boolean;
 }
 
+/** Панель приказов: появляется, только когда есть что показать. */
 export function GamePanel(props: GamePanelProps) {
   const { view, tileKey } = props;
-  // Идёт работа с клеткой или картой: на узком экране журнал уступает ей место.
-  const setup = view.phase === 'setup';
-  const busy = setup ? !props.locked : !!(props.sortieTarget || props.fireTarget || props.attackTarget || props.cardUid || tileKey);
-
-  // Ход бота, ничего не выбрано: в панели лента последних событий.
-  const feed = !setup && !busy && !!props.locked && !props.game.winner;
-
   return (
-    <section className={`gpanel${busy ? ' is-busy' : ''}`} aria-label="Приказы">
-      <LogBlock log={view.log} brief={feed} />
-      {props.error && (
-        <p className="gpanel__error" role="alert">
-          {props.error}
-        </p>
-      )}
+    <section className="gpanel" aria-label="Приказы" data-inset="panel">
       <div className="gpanel__body">
-        {setup && props.locked ? (
-          <p className="gpanel__wait">Бот расставляет свои роты. Как закончит — ваша очередь.</p>
-        ) : setup ? (
+        {props.drawer === 'log' ? (
+          <DrawerBlock title="Журнал" onClose={props.onClear}>
+            <LogList log={view.log} />
+          </DrawerBlock>
+        ) : props.drawer === 'advice' ? (
+          <DrawerBlock title="Советы на этот ход" onClose={props.onClear}>
+            <AdviceList advice={adviceFor(props.game, view, props.unsupplied)} />
+          </DrawerBlock>
+        ) : view.phase === 'setup' ? (
           <>
             <SetupBlock {...props} />
             {tileKey && <TileBlock {...props} tileKey={tileKey} />}
@@ -127,37 +122,51 @@ export function GamePanel(props: GamePanelProps) {
           <AttackBlock {...props} target={props.attackTarget} />
         ) : props.cardUid ? (
           <CardBlock {...props} uid={props.cardUid} />
-        ) : tileKey ? (
-          <TileBlock {...props} tileKey={tileKey} />
-        ) : view.phase === 'prep' && !props.locked ? (
-          <p className="gpanel__hint gpanel__hint--box">
-            Выберите клетку со своими батареями: оранжевым подсвечено всё, куда они достают, — обзор не нужен. Каждая батарея стреляет один раз, приказы не
-            тратятся. Затем — «Начать бой».
-          </p>
-        ) : props.game.winner ? (
-          <p className="gpanel__wait">Партия окончена. Карту можно рассмотреть: нажмите на клетку, чтобы увидеть, что на ней стояло.</p>
-        ) : feed ? (
-          <div className="recent">
-            <h3>Ходит бот</h3>
-            <ol>
-              {view.log
-                .slice(-6)
-                .reverse()
-                .map((e, i) => (
-                  <li key={view.log.length - i}>{e.text}</li>
-                ))}
-            </ol>
-          </div>
         ) : (
-          <Advice {...props} />
+          tileKey && <TileBlock {...props} tileKey={tileKey} />
         )}
       </div>
     </section>
   );
 }
 
-/** Что делать сейчас и на что обратить внимание — когда ничего не выбрано. */
-function Advice({ game, view, unsupplied }: GamePanelProps) {
+function CloseButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button className="gpanel__close" onClick={onClick} aria-label={label} title={label}>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+      </svg>
+    </button>
+  );
+}
+
+function DrawerBlock({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  return (
+    <section>
+      <div className="tilehead tilehead--sticky">
+        <h2 className="tilehead__text">{title}</h2>
+        <CloseButton label="Закрыть" onClick={onClose} />
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function AdviceList({ advice }: { advice: { main: string; tips: string[] } }) {
+  return (
+    <div className="advice">
+      <p className="advice__main">{advice.main}</p>
+      {advice.tips.map((t) => (
+        <p key={t} className="advice__tip">
+          {t}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+/** Что делать сейчас и на что обратить внимание. */
+export function adviceFor(game: GameState, view: PlayerView, unsupplied: Set<string>): { main: string; tips: string[] } {
   const side = view.active;
   const orders = view.sides[side].orders + view.flankOrders;
   const supply = view.sides[side].supply;
@@ -167,9 +176,9 @@ function Advice({ game, view, unsupplied }: GamePanelProps) {
 
   const main =
     orders > 0
-      ? `Нажмите на клетку со своими ротами, чтобы отдать приказ (осталось ${orders}), или выберите карту в руке внизу.`
+      ? `Нажмите на роту, потом на цель. Приказов: ${orders}.`
       : affordable > 0
-        ? 'Приказы закончились. Можно ещё сыграть карты из руки за ⛽ — или завершайте ход.'
+        ? 'Приказы закончились. Можно сыграть карты за ⛽ — или завершить ход.'
         : 'Приказы закончились, карт по карману нет — завершайте ход.';
 
   const tips: string[] = [];
@@ -211,19 +220,8 @@ function Advice({ game, view, unsupplied }: GamePanelProps) {
   if (view.morale[side] <= 8) tips.push(`Боевой дух ${view.morale[side]}: при 0 — поражение. Берегите роты.`);
   if (view.hand.length > RULES.handLimit) tips.push(`В руке больше ${RULES.handLimit} карт — в конце хода старые лишние сбросятся.`);
 
-  return (
-    <div className="advice">
-      <p className="advice__main">{main}</p>
-      <p className="advice__tip gpanel__hint">
-        {WEATHER_NAMES[view.weather]}: {WEATHER_NOTES[view.weather].replace(/\.$/, '').toLowerCase()}.
-      </p>
-      {tips.slice(0, 3).map((t) => (
-        <p key={t} className="advice__tip gpanel__hint">
-          {t}
-        </p>
-      ))}
-    </div>
-  );
+  tips.push(`${WEATHER_NAMES[view.weather]}: ${WEATHER_NOTES[view.weather].replace(/\.$/, '').toLowerCase()}.`);
+  return { main, tips };
 }
 
 /** Характеристики роты одной строкой: значок и число. */
@@ -463,7 +461,7 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
           {view.sides[view.active].orders === 0
             ? 'Приказы закончились — завершите ход.'
             : moveCount + attackCount > 0
-              ? 'Жёлтые клетки — куда можно пойти (1 приказ), красные — кого атаковать, оранжевые — куда достанут батареи.'
+              ? 'Жёлтые клетки — идти, красные — атаковать, оранжевые — обстрелять. Нажмите на клетку или тяните роту пальцем.'
               : 'Выбранной группе некуда пойти: снимите часть рот (по клику) или освободите место рядом.'}
         </p>
       )}
@@ -560,14 +558,18 @@ function AttackBlock({
         ))}
       </ul>
 
-      <h3>Защитники</h3>
-      <ul className="gpanel__units">
-        {defenders.map((u) => (
-          <li key={u.id}>
-            <UnitRow view={view} unit={u} picked={false} disabled note={u.revealed ? 'вскрыт' : 'противник'} onClick={() => {}} />
-          </li>
-        ))}
-      </ul>
+      {defenders.some((u) => u.role) && (
+        <>
+          <h3>Защитники</h3>
+          <ul className="gpanel__units">
+            {defenders.map((u) => (
+              <li key={u.id}>
+                <UnitRow view={view} unit={u} picked={false} disabled note={u.revealed ? 'вскрыт' : 'противник'} onClick={() => {}} />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
       <div className="gpanel__actions">
         <button className="btn btn--attack" disabled={attackIds.length === 0} onClick={onAttack}>
@@ -685,45 +687,51 @@ function AttackForecast({
         </p>
       )}
       {tips.length > 0 && (
-        <ul className="forecast__tips">
-          {tips.map((t) => (
-            <li key={t}>{t}</li>
-          ))}
-        </ul>
+        <details className="forecast__more">
+          <summary>Как поднять шансы</summary>
+          <ul className="forecast__tips">
+            {tips.map((t) => (
+              <li key={t}>{t}</li>
+            ))}
+          </ul>
+        </details>
       )}
-      {support.length > 0 && (
-        <p className="forecast__note">
-          В атаке поддержка батарей: +{p.attackSupport} ({support.join(', ')}).
-        </p>
-      )}
-      {p.angle.attack > 0 && (
-        <p className="forecast__note">
-          Направление удара:{' '}
-          {[p.angle.flank ? `с фланга +${p.angle.flank * RULES.combat.flank}` : '', p.angle.rear ? `с тыла +${p.angle.rear * RULES.combat.rear}` : '']
-            .filter(Boolean)
-            .join(', ')}{' '}
-          к атаке
-          {p.angle.rear > 0 && `; при успехе защитники теряют ещё ${RULES.combat.rearDamage} прочности`}.
-        </p>
-      )}
-      {p.angle.defense > 0 && (
-        <p className="forecast__note">
-          Удар только в лоб: оборона +{p.angle.defense}. Зайдите сбоку (+{RULES.combat.flank} за роту) или с тыла (+{RULES.combat.rear} за роту).
-        </p>
-      )}
-      {p.overrun > 0 && <p className="forecast__note">Танки давят пехоту: +{p.overrun} к атаке — на клетке нет ни ПТ-пушек, ни техники.</p>}
-      {p.overrunPossible > 0 && (
-        <p className="forecast__note">Если под рубашками нет ПТ-пушек и техники, танки задавят пехоту: ещё +{p.overrunPossible} к атаке.</p>
-      )}
-      {p.enemySupportMax + p.hiddenSupportMax > 0 && (
-        <p className="forecast__note">
-          Батареи противника могут добавить обороне до +{p.enemySupportMax + p.hiddenSupportMax}
-          {p.hiddenSupportMax > 0 ? `, из них скрытые — до +${p.hiddenSupportMax}` : ''} (учтено в верхней границе).
-        </p>
-      )}
-      {p.unknown > 0 && (
-        <p className="forecast__note">Скрытых рот: {p.unknown}. Верхняя граница — если под рубашками самые сильные из невскрытых рот противника.</p>
-      )}
+      <details className="forecast__more">
+        <summary>Как посчитано</summary>
+        {support.length > 0 && (
+          <p className="forecast__note">
+            В атаке поддержка батарей: +{p.attackSupport} ({support.join(', ')}).
+          </p>
+        )}
+        {p.angle.attack > 0 && (
+          <p className="forecast__note">
+            Направление удара:{' '}
+            {[p.angle.flank ? `с фланга +${p.angle.flank * RULES.combat.flank}` : '', p.angle.rear ? `с тыла +${p.angle.rear * RULES.combat.rear}` : '']
+              .filter(Boolean)
+              .join(', ')}{' '}
+            к атаке
+            {p.angle.rear > 0 && `; при успехе защитники теряют ещё ${RULES.combat.rearDamage} прочности`}.
+          </p>
+        )}
+        {p.angle.defense > 0 && (
+          <p className="forecast__note">
+            Удар только в лоб: оборона +{p.angle.defense}. Зайдите сбоку (+{RULES.combat.flank} за роту) или с тыла (+{RULES.combat.rear} за роту).
+          </p>
+        )}
+        {p.overrun > 0 && <p className="forecast__note">Танки давят пехоту: +{p.overrun} к атаке — на клетке нет ни ПТ-пушек, ни техники.</p>}
+        {p.overrunPossible > 0 && (
+          <p className="forecast__note">Если под рубашками нет ПТ-пушек и техники, танки задавят пехоту: ещё +{p.overrunPossible} к атаке.</p>
+        )}
+        {p.enemySupportMax + p.hiddenSupportMax > 0 && (
+          <p className="forecast__note">
+            Батареи противника могут добавить обороне до +{p.enemySupportMax + p.hiddenSupportMax}
+            {p.hiddenSupportMax > 0 ? `, из них скрытые — до +${p.hiddenSupportMax}` : ''} (учтено в верхней границе).
+          </p>
+        )}
+        {p.unknown > 0 && (
+          <p className="forecast__note">Скрытых рот: {p.unknown}. Верхняя граница — если под рубашками самые сильные из невскрытых рот противника.</p>
+        )}
+      </details>
     </div>
   );
 }
