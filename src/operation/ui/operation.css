@@ -782,7 +782,28 @@
 }
 
 .opstart__links {
-  text-align: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.4rem;
+  align-items: center;
+  justify-content: center;
+}
+
+.opstart__demo {
+  min-height: 2.85rem;
+  padding: 0.56rem 1.08rem;
+  color: #ffe5aa;
+  background: linear-gradient(#34453a, #233129);
+  border: 1px solid #f8d38564;
+  box-shadow:
+    inset 0 1px #fff1,
+    0 4px 10px #0002;
+}
+
+.opstart__demo svg {
+  width: 1rem;
+  height: 1rem;
+  margin-right: 0.15rem;
 }
 
 .oppage .topbar {
@@ -868,5 +889,291 @@
   .oppanel {
     border-top: 0;
     border-left: 1px solid var(--line);
+  }
+}
+
+/* — Движение на карте операции — mapMotion.tsx — */
+
+.oproutes,
+.optracks {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.optracks path {
+  fill: none;
+  stroke: #ffe594;
+  stroke-dasharray: 100;
+  stroke-width: 3;
+  stroke-linecap: round;
+  filter: drop-shadow(0 1px 2px #060901);
+}
+
+.oproute {
+  --thread: #fff1ae;
+  fill: none;
+  opacity: 0.9;
+}
+
+.oproute--attack {
+  --thread: #ff8862;
+}
+
+.oproute--ready {
+  --thread: #ffb058;
+  opacity: 1;
+}
+
+.oproute path {
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.oproute__under {
+  stroke: #101914bb;
+  stroke-width: 6.6px;
+}
+
+.oproute__flow {
+  stroke: var(--thread);
+  stroke-width: 3.4px;
+  stroke-dasharray: 6 8;
+  animation: route-flow 0.8s linear infinite;
+}
+
+.oproute__tip {
+  fill: var(--thread);
+  stroke: #201e19;
+  stroke-width: 1.2px;
+  animation: route-tip 1.15s ease-in-out infinite;
+}
+
+@keyframes route-flow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+@keyframes route-tip {
+  50% {
+    transform: translateX(4px);
+  }
+}
+
+/* — Показательный бой из меню — */
+
+.app:has(> .app--battle) {
+  height: 100dvh;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+}
+
+.app:has(> .opstart) {
+  padding-bottom: 0;
+}
+
+.demo .mapview .tile {
+  cursor: grab;
+}
+
+.demo .filmbar__title {
+  font-size: clamp(1rem, 4.5vw, 1.25rem);
+}
+
+.demo .filmbar__time {
+  color: #ffd674;
+}
+
+.demo .filmbar__skip {
+  min-height: 2.5rem;
+}
+
+/* — Живое меню и мягкие появления — */
+
+.opside {
+  position: relative;
+  isolation: isolate;
+}
+
+.opside span {
+  position: relative;
+  z-index: 1;
+}
+
+@keyframes op-rise {
+  from {
+    opacity: 0;
+    transform: translateY(9px);
+  }
+}
+
+@keyframes op-pick {
+  from {
+    filter: brightness(1.6);
+    transform: translateY(4px) scale(0.95);
+  }
+}
+
+@keyframes op-dust {
+  0% {
+    opacity: 0;
+    transform: scale(0.35) translateY(18%);
+  }
+  32% {
+    opacity: 0.64;
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.24) translateY(-18%);
+  }
+}
+
+@keyframes op-sparks {
+  0% {
+    opacity: 0;
+    transform: translate(0, 2rem);
+  }
+  22% {
+    opacity: 0.76;
+  }
+  90% {
+    opacity: 0.1;
+  }
+  to {
+    opacity: 0;
+    transform: translate(2rem, -6rem);
+  }
+}
+
+@keyframes op-haze {
+  0% {
+    opacity: 0.12;
+    transform: translate(-9%, 7%);
+  }
+  55% {
+    opacity: 0.46;
+  }
+  to {
+    opacity: 0.13;
+    transform: translate(12%, -7%);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .opstart header,
+  .opside,
+  .opstart__links {
+    animation: op-rise 0.38s ease-out both;
+  }
+
+  .opside {
+    animation-delay: 0.06s;
+  }
+
+  .opside--de {
+    animation-delay: 0.12s;
+  }
+
+  .opstart__links {
+    animation-delay: 0.16s;
+  }
+
+  .opside::before,
+  .opside::after {
+    position: absolute;
+    pointer-events: none;
+    content: '';
+  }
+
+  .opside::before {
+    bottom: 21%;
+    left: -20%;
+    width: 130%;
+    height: 47%;
+    background: radial-gradient(ellipse at 35% 58%, #edca9380, transparent 52%), radial-gradient(ellipse at 66% 49%, #b5b5a56b, transparent 41%);
+    animation: op-haze 7s ease-in-out alternate infinite;
+  }
+
+  .opside::after {
+    top: 65%;
+    left: 14%;
+    width: 2px;
+    height: 2px;
+    background: #ffcf84;
+    border-radius: 50%;
+    box-shadow:
+      2rem -1rem #fff3cd,
+      5rem -3.5rem #ffb056,
+      7rem 0.3rem #f8da82,
+      3rem -5rem #fa9,
+      11rem -1rem #ff995a,
+      -1.3rem -2.2rem #ff923d;
+    animation: op-sparks 5s linear -1.8s infinite;
+  }
+
+  .opside--de::before,
+  .opside--de::after {
+    animation-delay: -4.6s;
+  }
+
+  .opdiv.is-picked,
+  .token.is-picked {
+    animation: op-pick 0.22s ease-out;
+  }
+
+  .opdiv__bar i {
+    transition: width 0.64s ease;
+  }
+
+  .opactions,
+  .oppanel .optext,
+  .oporders,
+  .opdialog,
+  .sheet__body {
+    animation: op-rise 0.22s ease-out;
+  }
+
+  .shell:not(.has-film) .token:not(.token--moving, .token--air, .is-picked) {
+    animation: op-rise 0.26s ease-out;
+  }
+
+  .shell:not(.has-film) .tile:has(.token--moving) .tile__units::before {
+    position: absolute;
+    inset: -20% -5%;
+    pointer-events: none;
+    content: '';
+    background: radial-gradient(ellipse, #efda97d9, #b5966147 52%, transparent 70%);
+    animation: op-dust 0.64s 0.38s ease-out both;
+  }
+}
+
+@media (max-width: 520px) {
+  .opstart {
+    gap: 1.05rem;
+    padding-inline: 0.8rem;
+  }
+
+  .opstart__links {
+    gap: 1rem;
+  }
+}
+
+@media (max-height: 700px) {
+  .opstart {
+    gap: 0.75rem;
+  }
+
+  .opside {
+    min-height: 39dvh;
+  }
+
+  .opstart header p {
+    font-size: 0.91rem;
   }
 }

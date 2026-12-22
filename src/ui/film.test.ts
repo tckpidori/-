@@ -87,4 +87,20 @@ describe('показ хода', () => {
     }
     expect(found).toBe(true);
   });
+
+  it('сбитый чужой самолёт не числится целым', () => {
+    let downed = 0;
+    for (const viewer of ['attacker', 'defender'] as const)
+      for (const steps of all)
+        for (const s of scenesOf(steps, viewer, true)) {
+          if (s.type !== 'strike' || s.kind !== 'air') continue;
+          for (const x of s.shooters) {
+            const lost = !s.after.units.some((u) => u.id === x.id);
+            expect(x.dead).toBe(lost);
+            expect(x.value === 'сбит').toBe(lost);
+            if (lost && s.side !== viewer) downed += 1;
+          }
+        }
+    expect(downed).toBeGreaterThan(0);
+  });
 });

@@ -28,6 +28,7 @@ import {
 } from '../operation';
 import { clearOperation, readOperation, writeOperation } from '../save';
 import { at, SECTOR, SECTOR_BY_ID, SECTORS, WORLD } from '../world';
+import { BattleDemo } from './BattleDemo';
 import { OperationMap } from './OperationMap';
 import { OperationRules } from './OperationRules';
 import { BattlePrompt, DivisionPanel, DivisionRow, EndDialog, ReportDialog, SectorPanel, StrikePanel } from './panels';
@@ -193,6 +194,8 @@ function StartScreen({
   onStart: (n: NationId) => void;
   onRules: () => void;
 }) {
+  const [demo, setDemo] = useState(false);
+  if (demo) return <BattleDemo onClose={() => setDemo(false)} />;
   return (
     <main className="opstart">
       <header>
@@ -229,11 +232,17 @@ function StartScreen({
           </span>
         </button>
       </div>
-      <p className="opstart__links">
+      <div className="opstart__links">
+        <button className="btn opstart__demo" onClick={() => setDemo(true)}>
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path fill="currentColor" d="M4 2v16l13-8z" />
+          </svg>
+          Посмотреть бой
+        </button>
         <button className="btn btn--link" onClick={onRules}>
           Правила
         </button>
-      </p>
+      </div>
     </main>
   );
 }
@@ -378,7 +387,17 @@ function OperationScreen({
       </header>
 
       <div className="opstage">
-        <OperationMap op={op} selected={picked} sector={sector} marches={marches} strikes={strikes} onSector={pickSector} onDivision={pickDivision} />
+        <OperationMap
+          op={op}
+          selected={picked}
+          sector={sector}
+          marches={marches}
+          strikes={strikes}
+          target={target}
+          chosen={chosen}
+          onSector={pickSector}
+          onDivision={pickDivision}
+        />
       </div>
 
       <section className="oppanel" aria-label="Приказы">

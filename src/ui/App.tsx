@@ -43,11 +43,12 @@ import { suppliedTiles } from '../engine/supply';
 import type { FortId, TerrainId, Tile } from '../engine/types';
 import { getPlayerView, hiddenRoles, previewCombat, type PlayerView, type ViewUnit } from '../engine/vision';
 import { art } from './art';
-import { HIT_DELAY, type Shot } from './BattleFx';
+import type { Shot } from './BattleFx';
 import { MapBoard, type PatrolLine, type Verdict } from './MapBoard';
 import { MapView, type DragTone, type Focus } from './MapView';
 import { diffFx, type Fx, type FxBanner } from './fx';
-import { sceneTime, scenesOf, strikeUnits, type Step } from './film';
+import { CINEMA_SIZE, useCinema } from './cinema';
+import { scenesOf, strikeUnits, type Step } from './film';
 import { FilmBar, FilmOverlay, FilmPanel } from './Film';
 import { adviceFor, GamePanel } from './GamePanel';
 import { Flipped } from './orient';
@@ -134,10 +135,8 @@ interface FilmState {
   /** Растёт с каждым переходом: тот же эпизод можно показать заново. */
   n: number;
 }
-/** Сколько показываем, кто бьёт, прежде чем ударить, мс. */
-const AIM_MS = { own: 550, film: 1000 };
 const FILM_RATE: Record<SpeedId, { rate: number; label: string }> = {
-  slow: { rate: 0.6, label: '½×' },
+  slow: { rate: 0.5, label: '½×' },
   normal: { rate: 1, label: '1×' },
   fast: { rate: 2, label: '2×' },
 };
@@ -354,7 +353,8 @@ export function Battle({
     if (prev === stage || was !== sceneId) return;
     const game = stage;
     const pv = spv;
-    if (prev.seed === game.seed && prev.phase !== 'setup') {
+    // В эпизоде с манёврами жетоны уже довезли часы фильма.
+    if (prev.seed === game.seed && prev.phase !== 'setup' && scene?.type !== 'march') {
       const before = new Map(prev.units.map((u) => [u.id, u.at]));
       const fresh: Record<string, TokenMove & { n: number }> = {};
       for (const u of game.units) {
@@ -383,12 +383,8 @@ export function Battle({
         );
       }
     }
-    if (scene) {
-      // Цифры потерь в показе рисует разметка эпизода, здесь — только вспышки.
-      const { fx: fresh } = diffFx(prev, game, viewer, pv.visible);
-      if (fresh.length) showFx(fresh.map((f) => ({ ...f, dmg: 0, blank: false })));
-      return;
-    }
+    // Взрывы, потери и звук в показе ведёт сам фильм.
+    if (scene) return;
     if (game.log.length <= prev.log.length) return;
     const a = lastAction.current;
     const uid = a?.type === 'play' || a?.type === 'react' ? a.uid : null;
@@ -450,56 +446,48 @@ export function Battle({
     setSolo(null);
     setPaused(false);
     setFilm({ mode: 'own', steps, done: false, index: 0, n: ++filmNo.current });
-    lookAt(s.at, 1);
   }
 
   function seek(index: number) {
     setSolo(null);
+    setPaused(false);
     const n = ++filmNo.current;
     setFilm((f) => f && { ...f, index: Math.max(0, Math.min(scenes.length - 1, index)), n });
   }
 
   function closeFilm() {
-    if (film && film.mode !== 'own') setFocus(null);
+    // Камера возвращается, куда смотрел игрок; после своего удара — так, чтобы цель осталась в кадре.
+    if (film?.mode === 'own' && scene?.type === 'strike') lookAt(scene.at, 1);
+    else if (film) setFocus(null);
     setFilm(null);
     setSolo(null);
     setPaused(false);
   }
 
-  // Эпизод: сначала видно, кто бьёт, потом выстрел, потом потери.
+  // Камера наезжает на эпизод: кто бьёт, по кому и откуда прилетело.
   useEffect(() => {
-    if (!scene || !film) return;
-    if (film.mode !== 'own') setFocus((f) => ({ keys: scene.type === 'strike' && scene.fog ? [...scene.cells, scene.fog] : scene.cells, n: (f?.n ?? 0) + 1 }));
-    if (scene.type === 'summary') return;
-    const timers: ReturnType<typeof setTimeout>[] = [];
-    const aim = (film.mode === 'own' ? AIM_MS.own : AIM_MS.film) / rate;
-    if (scene.type === 'card') play('card');
-    let flight = 0;
-    if ((scene.type === 'strike' && !scene.awaiting) || scene.type === 'card') {
-      const after = getPlayerView(scene.after, viewer);
-      const seen = new Set([...getPlayerView(scene.before, viewer).visible, ...after.visible]);
-      const { fx: fresh } = diffFx(scene.before, scene.after, viewer, seen);
-      const shot = shotOf(scene.before, scene.after, scene.action, fresh, viewer, seen, flip);
-      if (shot) {
-        flight = HIT_DELAY[shot.kind];
-        timers.push(setTimeout(() => setShots((list) => [...list.slice(-6), shot]), aim));
-      }
-    }
-    timers.push(setTimeout(() => setHitOf(sceneId), scene.type === 'march' ? aim / 2 : aim + flight));
-    return () => timers.forEach(clearTimeout);
+    if (!scene) return;
+    const keys = scene.type === 'strike' ? [...scene.cells, ...scene.flak, ...(scene.fog ? [scene.fog] : [])] : scene.cells;
+    setFocus((f) => ({ keys, n: (f?.n ?? 0) + 1 }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sceneId]);
 
-  // Следующий эпизод — сам, если показ не на паузе.
+  // Эпизод идёт сам и сменяется следующим, если показ не на паузе.
   const filmPlaying = !paused && !menuOpen && !solo;
-  const sceneMs = scene ? sceneTime(scene) / rate : 0;
-  useEffect(() => {
-    if (!scene || !film || !filmPlaying || awaiting || scene.type === 'summary') return;
-    const last = film.index >= scenes.length - 1;
-    const t = setTimeout(() => (film.mode === 'own' ? closeFilm() : last ? undefined : seek(film.index + 1)), sceneMs);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sceneId, filmPlaying, sceneMs, scenes.length]);
+  const canvas = useCinema({
+    scene,
+    id: sceneId,
+    flip,
+    quick: !showing,
+    running: filmPlaying,
+    rate,
+    onHit: () => setHitOf(sceneId),
+    onEnd: () => {
+      if (!film || awaiting) return;
+      if (film.mode === 'own') closeFilm();
+      else if (film.index < scenes.length - 1) seek(film.index + 1);
+    },
+  });
 
   // Победный или траурный сигнал — вместе с окном итога, а не до показа.
   const over = !!game.winner && !scene;
@@ -514,10 +502,10 @@ export function Battle({
     const onKey = (e: KeyboardEvent) => {
       if (awaiting && hit) return;
       if (e.key === 'Escape') closeFilm();
+      else if (e.key === ' ') setPaused((x) => !x);
       else if (film.mode === 'own') return;
       else if (e.key === 'ArrowLeft') seek(film.index - 1);
       else if (e.key === 'ArrowRight') seek(film.index + 1);
-      else if (e.key === ' ') setPaused((x) => !x);
       else return;
       e.preventDefault();
     };
@@ -1200,7 +1188,7 @@ export function Battle({
     <Flipped value={flip}>
       <div
         style={colors}
-        className={`shell${botTurn ? ' is-bot-turn' : ''}${hints ? '' : ' hints-off'}${panelOpen ? ' has-panel' : ''}${setupHere ? ' is-setup' : ''}${scene ? ' has-film' : ''}`}
+        className={`shell${botTurn ? ' is-bot-turn' : ''}${hints ? '' : ' hints-off'}${panelOpen ? ' has-panel' : ''}${setupHere ? ' is-setup' : ''}${scene ? ' has-film' : ''}${scene && !filmPlaying ? ' is-still' : ''}`}
       >
         <MapView
           focus={focus}
@@ -1227,7 +1215,7 @@ export function Battle({
             fogged={fogged}
             patrols={patrolLines}
             verdicts={scene ? undefined : verdicts}
-            effects={fx}
+            effects={scene ? undefined : fx}
             scars={scars}
             smolder={smolder}
             outside={extras?.outside}
@@ -1291,11 +1279,14 @@ export function Battle({
             }}
           />
           {scene && <FilmOverlay key={sceneId} scene={scene} hit={hit} solo={solo} />}
+          {scene && scene.type !== 'summary' && (
+            <canvas key={`c${sceneId}`} ref={canvas} className="cinema" width={CINEMA_SIZE} height={CINEMA_SIZE} aria-hidden="true" />
+          )}
         </MapView>
 
         <div className="overlay">
           {showing ? (
-            <FilmBar scenes={scenes} index={film!.index} viewer={viewer} playing={filmPlaying} duration={sceneMs} done={film!.done} onSeek={seek} />
+            <FilmBar scenes={scenes} index={film!.index} viewer={viewer} done={film!.done} onSeek={seek} />
           ) : (
             <Hud game={stage} view={spv} who={who} actor={actor} onMenu={() => setMenuOpen(true)} />
           )}

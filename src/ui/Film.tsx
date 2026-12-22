@@ -22,17 +22,12 @@ export function FilmBar({
   scenes,
   index,
   viewer,
-  playing,
-  duration,
   done,
   onSeek,
 }: {
   scenes: Scene[];
   index: number;
   viewer: Side;
-  playing: boolean;
-  /** Сколько длится текущий эпизод, мс: за это время заполняется его отрезок. */
-  duration: number;
   done: boolean;
   onSeek: (index: number) => void;
 }) {
@@ -63,9 +58,8 @@ export function FilmBar({
             aria-label={`Эпизод ${i + 1}: ${sceneTitle(s, viewer)}`}
             aria-current={i === index}
           >
-            <i>
-              {i === index && <b key={`${i}-${duration}`} style={{ animationDuration: `${duration}ms`, animationPlayState: playing ? 'running' : 'paused' }} />}
-            </i>
+            {/* Отрезок заполняют часы эпизода: cinema.ts. */}
+            <i>{i === index && <b key={i} />}</i>
           </button>
         ))}
       </div>
@@ -93,7 +87,7 @@ function StrikeInfo({ scene, hit, solo, onSolo }: { scene: StrikeScene; hit: boo
         <h2 className="panel__title">
           {scene.kind === 'attack' ? 'Штурм' : 'Удар по'} {scene.at}
         </h2>
-        {hit && <b className={`film__tag film__tag--${scene.tone}`}>{scene.tag}</b>}
+        {hit ? <b className={`film__tag film__tag--${scene.tone}`}>{scene.tag}</b> : <b className="film__phase" />}
       </div>
       {scene.hits.length > 0 && (
         <ul className="film__hits">
@@ -143,7 +137,7 @@ function StrikeInfo({ scene, hit, solo, onSolo }: { scene: StrikeScene; hit: boo
                 <small>{s.note}</small>
               </span>
               <em>
-                {s.value}
+                {!hit && scene.kind === 'air' ? 'в пути' : s.value}
                 {s.label && <small>{s.label}</small>}
                 {hit && s.lost > 0 && <small className="is-loss">{s.dead ? 'погибла' : `потери −${s.lost}`}</small>}
               </em>
@@ -248,6 +242,8 @@ export interface FilmPanelProps {
   short: boolean;
   playing: boolean;
   speed: string;
+  /** Показательный ролик из меню: идёт по кругу, без итогов. */
+  demo?: boolean;
   solo: string | null;
   onSolo: (id: string | null) => void;
   onSeek: (index: number) => void;
@@ -256,9 +252,25 @@ export interface FilmPanelProps {
   onClose: () => void;
 }
 
-export function FilmPanel({ scenes, index, viewer, first, hit, short, playing, speed, solo, onSolo, onSeek, onPlay, onSpeed, onClose }: FilmPanelProps) {
+export function FilmPanel({
+  scenes,
+  index,
+  viewer,
+  first,
+  hit,
+  short,
+  playing,
+  speed,
+  demo = false,
+  solo,
+  onSolo,
+  onSeek,
+  onPlay,
+  onSpeed,
+  onClose,
+}: FilmPanelProps) {
   const scene = scenes[index];
-  const last = index === scenes.length - 1;
+  const last = !demo && index === scenes.length - 1;
   const awaiting = scene.type === 'strike' && scene.awaiting;
   let body: ReactNode;
   if (scene.type === 'strike') body = <StrikeInfo scene={scene} hit={hit} solo={solo} onSolo={onSolo} />;
@@ -282,6 +294,12 @@ export function FilmPanel({ scenes, index, viewer, first, hit, short, playing, s
       </div>
       {short ? (
         <div className="film__transport">
+          <button type="button" className="btn film__pause" onClick={onPlay}>
+            {playing ? 'Пауза' : 'Пуск'}
+          </button>
+          <button type="button" className="btn film__rate" onClick={onSpeed} aria-label={`Скорость показа: ${speed}`}>
+            {speed}
+          </button>
           <button type="button" className="btn btn--primary" onClick={onClose}>
             Дальше
           </button>
@@ -306,14 +324,20 @@ export function FilmPanel({ scenes, index, viewer, first, hit, short, playing, s
               </>
             )}
           </button>
-          <button type="button" className="iconbtn" onClick={() => onSeek(index + 1)} disabled={last} aria-label="Следующий эпизод">
+          <button
+            type="button"
+            className="iconbtn"
+            onClick={() => onSeek(demo ? (index + 1) % scenes.length : index + 1)}
+            disabled={last}
+            aria-label="Следующий эпизод"
+          >
             <Icon d="M18 5v14M5 5l10 7-10 7z" />
           </button>
           <button type="button" className="iconbtn" onClick={onSpeed} aria-label={`Скорость показа: ${speed}`}>
             {speed}
           </button>
           <button type="button" className="btn btn--primary film__leave" onClick={onClose}>
-            {awaiting ? 'Ответить' : 'К приказам'}
+            {demo ? 'В меню' : awaiting ? 'Ответить' : 'К приказам'}
           </button>
         </div>
       )}

@@ -43,7 +43,7 @@ interface Particle {
 const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
 const rand = (spread: number) => (Math.random() - 0.5) * spread;
 const sprites = new Map<string, HTMLImageElement>();
-function sprite(url: string): HTMLImageElement {
+export function sprite(url: string): HTMLImageElement {
   let img = sprites.get(url);
   if (!img) {
     img = new Image();
@@ -55,7 +55,7 @@ function sprite(url: string): HTMLImageElement {
 
 /** Силуэт самолёта для тени на земле. */
 const shadows = new Map<HTMLImageElement, HTMLCanvasElement>();
-function shadowOf(img: HTMLImageElement): HTMLCanvasElement {
+export function shadowOf(img: HTMLImageElement): HTMLCanvasElement {
   let c = shadows.get(img);
   if (!c) {
     c = document.createElement('canvas');

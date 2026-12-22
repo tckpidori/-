@@ -26,7 +26,7 @@ export function UnitToken({
   const moveStyle = move ? ({ '--dx': move.dx, '--dy': move.dy } as React.CSSProperties) : undefined;
   if (!unit.role) {
     return (
-      <span className={`token token--${unit.side} token--back${move ? ' token--moving' : ''}`} style={moveStyle} title="Неизвестная рота">
+      <span data-unit={unit.id} className={`token token--${unit.side} token--back${move ? ' token--moving' : ''}`} style={moveStyle} title="Неизвестная рота">
         ?
       </span>
     );
@@ -34,6 +34,7 @@ export function UnitToken({
   const def = unitDef({ sides }, { side: unit.side, role: unit.role });
   return (
     <span
+      data-unit={unit.id}
       className={[
         'token',
         `token--${unit.side}`,

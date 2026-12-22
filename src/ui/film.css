@@ -85,18 +85,12 @@
   display: block;
   height: 100%;
   background: var(--gold);
+  transform: scaleX(0);
   transform-origin: 0 50%;
-  animation: tick-fill linear both;
 }
 
 .tick--end.is-now i {
   background: var(--gold);
-}
-
-@keyframes tick-fill {
-  from {
-    transform: scaleX(0);
-  }
 }
 
 /* — Панель эпизода — */
@@ -727,5 +721,220 @@ button.filmunit {
 
   .farrow__run {
     display: none;
+  }
+}
+
+/* — Кино боя: холст, часы эпизода — cinema.ts — */
+
+/* Холст в клетках поля и шире его на четверть: самолёты заходят из-за края, а щипок и сдвиг карты двигают всё вместе. */
+.cinema {
+  position: absolute;
+  inset: -25% auto auto -25%;
+  z-index: 13;
+  width: 150%;
+  max-width: none;
+  height: 150%;
+  pointer-events: none;
+}
+
+/* Разметка тише: главное теперь — сам выстрел. */
+.has-film .fdim {
+  fill: #070d0b78;
+}
+
+.has-film .fcell {
+  stroke-width: 3.5px;
+}
+
+.has-film .farrow:not(.is-faint) {
+  opacity: 0.62;
+}
+
+.has-film .farrow .farrow__halo {
+  stroke-width: 11px;
+}
+
+.has-film .farrow .farrow__line {
+  stroke-width: 5px;
+}
+
+.has-film .farrow .farrow__run {
+  stroke-width: 3.5px;
+  opacity: 0.73;
+}
+
+/* Пауза останавливает и то, что движется стилями. */
+.is-still :is(.filmlayer *, .patrolplane, .patrol__line, .smolder i, .tile__smoke, .is-hit, .token--moving) {
+  animation-play-state: paused !important;
+}
+
+.has-film .battlefx {
+  display: none;
+}
+
+/* Что происходит прямо сейчас: «Наводка», «Залп», «В полёте». */
+.film__phase {
+  display: flex;
+  gap: 0.38rem;
+  align-items: center;
+  margin-left: auto;
+  font: 500 1rem / 1.05 var(--display);
+  color: #ffdc91;
+  white-space: nowrap;
+}
+
+.film__phase::before {
+  width: 6px;
+  height: 6px;
+  content: '';
+  background: #ffbe52;
+  border-radius: 50%;
+  box-shadow: 0 0 10px #ffac4e;
+}
+
+.is-still .film__phase::before {
+  background: #abae9d;
+  box-shadow: none;
+}
+
+.film--short .film__transport .film__pause {
+  flex: 0 0 5.2rem;
+}
+
+.film--short .film__transport .film__rate {
+  flex: 0 0 3.1rem;
+}
+
+.film--short .film__transport .btn--primary {
+  flex: 1 1 auto;
+}
+
+@media (max-width: 440px) {
+  .film__phase {
+    font-size: 0.91rem;
+  }
+
+  .film__head .panel__title {
+    font-size: 1.17rem;
+  }
+}
+
+/* Телефон: двое стрелявших — рядом, трое и больше — плитками в три колонки с картинкой на фоне. */
+@media (max-width: 599px), (max-aspect-ratio: 1 / 1) {
+  .film--short {
+    max-height: min(18.5rem, 100%);
+  }
+
+  .film__from {
+    margin-top: 0.3rem;
+  }
+
+  .film__why {
+    margin-top: 0.26rem;
+    font-size: 0.83rem;
+    line-height: 1.26;
+  }
+
+  .film__reply {
+    margin-top: 0.3rem;
+    font-size: 0.78rem;
+    line-height: 1.2;
+  }
+
+  .film__reply img {
+    width: 2rem;
+    height: 2rem;
+  }
+
+  .film__hits {
+    margin-top: 0.28rem;
+  }
+
+  .film__hits .filmunit {
+    min-height: 2.55rem;
+  }
+
+  .film__hits .filmunit > img {
+    width: 2.1rem;
+    height: 2rem;
+  }
+
+  .film__from + .film__guns:has(> li + li) {
+    & li {
+      flex: 1 0 calc(50% - 0.19rem);
+    }
+
+    & .filmunit {
+      gap: 0.32rem;
+      min-height: 3.15rem;
+      padding: 0.2rem 0.28rem;
+    }
+
+    & .filmunit > img,
+    & .filmunit__fog {
+      width: 2rem;
+      height: 2.25rem;
+    }
+
+    & .filmunit em {
+      font-size: 0.98rem;
+    }
+
+    & .filmunit b {
+      font-size: 0.91rem;
+    }
+  }
+
+  .film__from + .film__guns:has(> li + li + li) {
+    & li {
+      flex: 1 0 calc(33.333% - 0.27rem);
+    }
+
+    & .filmunit {
+      position: relative;
+      display: block;
+      min-height: 4.35rem;
+      padding: 0.25rem;
+      overflow: hidden;
+      isolation: isolate;
+    }
+
+    & .filmunit > img,
+    & .filmunit__fog {
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      width: 100%;
+      height: 100%;
+      opacity: 0.24;
+    }
+
+    & .filmunit b {
+      padding-left: 1.31rem;
+      text-align: left;
+      text-shadow: 0 1px 2px #000;
+    }
+
+    & .filmunit small {
+      font-size: 0.76rem;
+      color: #f1f1de;
+    }
+
+    & .filmunit em {
+      display: flex;
+      gap: 0.18rem;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.94rem;
+    }
+
+    /* Свои потери важнее подписи «атака»: на плитке место только для одного. */
+    & .filmunit em:has(.is-loss) small:not(.is-loss) {
+      display: none;
+    }
+
+    & .filmunit em .is-loss {
+      color: #ffad8e;
+    }
   }
 }

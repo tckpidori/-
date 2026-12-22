@@ -8,7 +8,8 @@ export interface ScarCell {
   scar: Scar;
 }
 
-function random(seed: number) {
+/** Случайные числа от зерна: одинаковое зерно рисует одинаково. */
+export function random(seed: number) {
   let s = (seed * 2654435761) | 0;
   return () => {
     s = (s + 0x6d2b79f5) | 0;

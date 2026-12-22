@@ -3,6 +3,7 @@ import { UnitGlyph } from '../../ui/UnitGlyph';
 import type { Division } from '../army';
 import { divisionsAt, isScouted, NATION_NAME, strengthOf, suppliedSectors, type Operation } from '../operation';
 import { GRID, sectorNeighbors, SECTOR_BY_ID, SECTORS } from '../world';
+import { Routes, useMapMotion } from './mapMotion';
 import { WorldCanvas } from './WorldCanvas';
 
 export const KIND_GLYPH: Record<Division['kind'], string> = { rifle: 'rifle', guards: 'assault', tank: 'mediumtank', army: 'howitzer' };
@@ -14,6 +15,9 @@ export interface OperationMapProps {
   sector: string | null;
   marches: Set<string>;
   strikes: Set<string>;
+  /** Участок, по которому готовится удар, и дивизии в нём. */
+  target: string | null;
+  chosen: string[];
   onSector: (id: string) => void;
   onDivision: (id: string) => void;
 }
@@ -41,17 +45,19 @@ function front(op: Operation, place: (id: string) => [number, number]): ReactNod
   return out;
 }
 
-export function OperationMap({ op, selected, sector, marches, strikes, onSector, onDivision }: OperationMapProps) {
+export function OperationMap({ op, selected, sector, marches, strikes, target, chosen, onSector, onDivision }: OperationMapProps) {
   const flip = op.player === 'de';
   const place = (id: string): [number, number] => {
     const s = SECTOR_BY_ID[id];
     return flip ? [GRID - 1 - s.col, GRID - 1 - s.row] : [s.col, s.row];
   };
+  const motion = useMapMotion(op);
   const supplied = suppliedSectors(op, op.player);
   const edges = front(op, place);
   return (
-    <div className="opmap" role="group" aria-label="Карта операции">
+    <div className="opmap" ref={motion} role="group" aria-label="Карта операции">
       <WorldCanvas land={op.land} flip={flip} />
+      <Routes op={op} selected={selected} target={target} chosen={chosen} marches={marches} strikes={strikes} place={place} />
       {SECTORS.map((s) => {
         const [x, y] = place(s.id);
         const st = op.sectors[s.id];
