@@ -2,6 +2,7 @@ import { CARDS } from '../data/cards';
 import { RULES } from '../data/rules';
 import { TERRAIN } from '../data/terrain';
 import {
+  airDamage,
   airfieldAt,
   airPenalty,
   interceptors,
@@ -851,7 +852,7 @@ function FireBlock({ game, view, target, fireIds, onFire, onCancelAttack }: Game
       <div className="forecast forecast--fire">
         <div className="forecast__nums">
           <span>
-            <b>{total}</b> урона
+            урон <b>{total}</b>
           </span>
           <span className="forecast__vs">
             {enemies.length > 0 ? `по ${enemies.length} рот${enemies.length === 1 ? 'е' : 'ам'}, сначала по самой дорогой` : 'на клетке не видно противника'}
@@ -1025,12 +1026,11 @@ function SortieBlock({ game, view, target, picked, onSortie, onCancelAttack }: G
   const object = ['airfield', 'bridge', 'command', 'station'].includes(tile.terrain);
   const lines = roles.map((r) => {
     if (r.airRole === 'recon') return `${r.title}: откроет квадрат 2×2 от ${target} вправо и вверх`;
-    if (r.airRole === 'bomber' && object)
-      return `${r.title}: разрушит объект (${terrain.name.toLowerCase()}) + ${Math.max(1, 2 - cover - penalty)} урона ротам`;
+    if (r.airRole === 'bomber' && object) return `${r.title}: разрушит объект (${terrain.name.toLowerCase()}) и снимет ${STRAFE_DAMAGE} прочности у рот`;
     if (r.airRole === 'fighter') return `${r.title}: прочешет клетку из пулемётов, −${STRAFE_DAMAGE} прочности`;
     const vehicles = enemies.some((u) => u.role && unitDef(view, { side: enemy, role: u.role }).kind === 'vehicle');
-    const dmg = Math.max(1, (r.strike ?? 0) + (r.airRole === 'attack' && vehicles ? 2 : 0) - cover - penalty);
-    return `${r.title}: ${dmg} урона${r.airRole === 'attack' && vehicles ? ', сначала по технике' : ''}`;
+    const dmg = airDamage(r, vehicles, cover, penalty);
+    return `${r.title}: урон ${dmg}${r.airRole === 'attack' && vehicles ? ', сначала по технике' : ''}`;
   });
 
   return (

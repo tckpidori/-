@@ -1,6 +1,8 @@
 import { CARDS } from '../data/cards';
 import { TERRAIN } from '../data/terrain';
 import {
+  airDamage,
+  airPenalty,
   applyAction,
   canAttack,
   enemyOf,
@@ -359,7 +361,7 @@ function scoreSortie(ctx: Ctx, ids: string[], target: string): number {
       hits += STRAFE_DAMAGE;
       if (v.count > 0) score += Math.min(STRAFE_DAMAGE, fireCapacity(ctx, target)) * BOT_WEIGHTS.fireDamage;
     } else if (v.count > 0) {
-      const dmg = Math.max(1, (d.strike ?? 0) + (d.airRole === 'attack' && v.vehicles > 0 ? 2 : 0) - cover);
+      const dmg = airDamage(d, v.vehicles > 0, cover, airPenalty(ctx.state));
       hits += dmg;
       score += Math.min(dmg, fireCapacity(ctx, target)) * BOT_WEIGHTS.fireDamage * Math.max(1, v.value / v.count / 1.5);
     }

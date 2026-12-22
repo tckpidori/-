@@ -1386,13 +1386,12 @@ function resolveSortie(state: GameState, action: SortieAction) {
       continue;
     }
     if (def.airRole === 'bomber' && (INFRASTRUCTURE.includes(target.terrain) || airfieldAt(state, action.target))) {
-      distribute(state, victims, Math.max(1, 2 - cover - airPenalty(state)));
+      distribute(state, victims, STRAFE_DAMAGE);
       heavyHit(state, action.target, true);
       continue;
     }
     const vehicles = victims.filter((u) => unitDef(state, u).kind === 'vehicle');
-    const bonus = def.airRole === 'attack' && vehicles.length > 0 ? 2 : 0;
-    const dmg = Math.max(1, (def.strike ?? 0) + bonus - cover - airPenalty(state));
+    const dmg = airDamage(def, vehicles.length > 0, cover, airPenalty(state));
     // Штурмовики бьют сначала по технике.
     if (def.airRole === 'attack' && vehicles.length > 0) {
       const rest = victims.filter((u) => !vehicles.includes(u));
@@ -1416,8 +1415,13 @@ function resolveSortie(state: GameState, action: SortieAction) {
   removeDead(state, 'авиаудар и воздушный бой');
 }
 
-/** Сколько прочности снимает штурмовка истребителя — укрытия её не уменьшают. */
+/** Сколько прочности снимает штурмовка истребителя (укрытия её не уменьшают) и бомбардировщик, занятый объектом. */
 export const STRAFE_DAMAGE = 1;
+
+/** Урон одного штурмовика или бомбардировщика по ротам на клетке. Штурмовик сильнее бьёт по технике. */
+export function airDamage(def: UnitDef, vehicles: boolean, cover: number, penalty: number): number {
+  return Math.max(1, (def.strike ?? 0) + (def.airRole === 'attack' && vehicles ? 1 : 0) - cover - penalty);
+}
 
 /** Куда можно перебазировать самолёты. */
 export function rebaseTargets(state: GameState, unitIds: string[]): Set<string> {

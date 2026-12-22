@@ -112,16 +112,16 @@ describe('аэродромы', () => {
 });
 
 describe('вылеты', () => {
-  it('штурмовики: +2 по технике и урон сначала по ней; один вылет за ход', () => {
+  it('штурмовики: +1 по технике и урон сначала по ней; один вылет за ход', () => {
     let s = empty();
     const il2 = place(s, 'attacker', 'attackplane', 'E1');
     place(s, 'attacker', 'rifle', 'H2'); // обзор
     const tank = place(s, 'defender', 'mediumtank', 'H3', 3);
     const rifle = place(s, 'defender', 'rifle', 'H3');
-    // Ил-2: удар 3 +2 по технике, поле без укрытия → 5 урона: танк 3, пехота 2.
+    // Ил-2: удар 1 +1 по технике, поле без укрытия → 2 урона, и оба по танку.
     s = applyAction(s, { type: 'sortie', unitIds: [il2], target: 'H3' });
-    expect(unit(s, tank)).toBeUndefined();
-    expect(unit(s, rifle)).toBeUndefined(); // авиаудар может выбить с клетки всех
+    expect(unit(s, tank)!.hp).toBe(1);
+    expect(unit(s, rifle)!.hp).toBe(2);
     // В этот ход второй раз не летит, к следующему своему ходу снова готов.
     expect(sortieTargets(s, [il2]).size).toBe(0);
     s = applyAction(applyAction(s, { type: 'endTurn' }), { type: 'endTurn' });
@@ -209,13 +209,13 @@ describe('вылеты', () => {
   it('ночью авиация летает, урон удара −1', () => {
     let s = empty();
     s.round = 3;
-    const il2 = place(s, 'attacker', 'attackplane', 'E1');
+    const pe2 = place(s, 'attacker', 'bomber', 'E1');
     place(s, 'attacker', 'rifle', 'E3');
     const a = place(s, 'defender', 'rifle', 'E4', 3); // поле, без укрытия
     const b = place(s, 'defender', 'rifle', 'E4', 3);
-    expect(sortieTargets(s, [il2]).has('E4')).toBe(true);
-    s = applyAction(s, { type: 'sortie', unitIds: [il2], target: 'E4' });
-    expect(unit(s, a)!.hp + unit(s, b)!.hp).toBe(6 - 2); // Ил-2: удар 3, ночью 2
+    expect(sortieTargets(s, [pe2]).has('E4')).toBe(true);
+    s = applyAction(s, { type: 'sortie', unitIds: [pe2], target: 'E4' });
+    expect(unit(s, a)!.hp + unit(s, b)!.hp).toBe(6 - 1); // бомбардировщик: удар 2, ночью 1
   });
 
   it('разведчик вскрывает квадрат 2×2 до конца следующего хода противника', () => {
