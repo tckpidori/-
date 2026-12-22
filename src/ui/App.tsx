@@ -8,6 +8,8 @@ import {
   attackTargets,
   canAttack,
   cardCost,
+  deployLimit,
+  deploysSpent,
   deployTargets,
   fireBlock,
   fireTargets,
@@ -313,6 +315,7 @@ function Battle({
     if (def.type === 'reaction') return 'Играется в ответ на атаку противника';
     const cost = cardCost(game, side, c);
     if (cost > game.sides[side].supply) return `Нужно ${cost} ⛽, есть ${game.sides[side].supply}`;
+    if (def.type === 'unit' && !c.free && deploysSpent(game, side)) return `Лимит выкладки на этот ход исчерпан: ${deployLimit(game, side)}`;
     if (def.type === 'unit' && deployTargets(game, side, def.unitId!).size === 0) return 'Некуда выложить';
     if (def.type === 'unit' && !c.free && game.sides[side].orders + game.effects.flankOrders < 1) return 'Нужен приказ: выложить роту стоит 1 приказ';
     if (TARGETED_TACTICS.includes(c.cardId) && tacticTargets(game, c.cardId).size === 0) return 'Нет подходящей своей клетки';
@@ -693,15 +696,16 @@ function Battle({
   const setupHere = game.phase === 'setup' && !botTurn;
   const panelOpen = !carrying && !!(drawer || setupHere || busy || card || tileKey);
   const advice = playing && !botTurn && !game.winner ? adviceFor(game, pv, unsupplied) : null;
-  const hint = !hints || game.pending
-    ? null
-    : game.phase === 'setup'
-      ? botTurn
-        ? 'Бот расставляет роты. Как закончит — ваша очередь.'
-        : null
-      : game.phase === 'prep' && !botTurn
-        ? 'Артподготовка: нажмите на батарею, потом на цель. Каждая стреляет один раз, приказы не тратятся.'
-        : (advice?.main ?? null);
+  const hint =
+    !hints || game.pending
+      ? null
+      : game.phase === 'setup'
+        ? botTurn
+          ? 'Бот расставляет роты. Как закончит — ваша очередь.'
+          : null
+        : game.phase === 'prep' && !botTurn
+          ? 'Артподготовка: нажмите на батарею, потом на цель. Каждая стреляет один раз, приказы не тратятся.'
+          : (advice?.main ?? null);
 
   // Пока Оборона решает про реакцию, атакованная клетка подсвечена на карте.
   const pendingTarget = game.pending ? new Set([game.pending.action.target]) : undefined;

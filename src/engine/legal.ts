@@ -1,10 +1,10 @@
-import { RULES } from '../data/rules';
 import { CARDS } from '../data/cards';
 import {
   attackTargets,
   canAttack,
   cardCost,
   computeCombat,
+  deploysSpent,
   deployTargets,
   engineerOptions,
   isEngineer,
@@ -148,8 +148,7 @@ export function getLegalActions(state: GameState, side: Side): Action[] {
     if (def.type === 'reaction' || cardCost(state, side, card) > supply) continue;
     if (def.type === 'unit') {
       for (const at of deployTargets(state, side, def.unitId!))
-        if (card.free || (ordersAvailable(state, [at]) && (state.effects.deploys ?? 0) < RULES.deployPerTurn[side]))
-          out.push({ type: 'deploy', uid: card.uid, at });
+        if (card.free || (ordersAvailable(state, [at]) && !deploysSpent(state, side))) out.push({ type: 'deploy', uid: card.uid, at });
     } else if (TARGETED_TACTICS.includes(card.cardId)) {
       for (const target of tacticTargets(state, card.cardId)) out.push({ type: 'play', uid: card.uid, target });
     } else {

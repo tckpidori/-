@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { calmGame } from './testing';
 import { applyAction, fortPointsUsed, moveTargets, newGame, sortieTargets, tileOf, type GameState } from './game';
 import { getPlayerView, visibleTiles } from './vision';
+import { getLegalActions } from './legal';
 import type { Side } from './types';
 
 function empty(): GameState {
@@ -38,6 +39,28 @@ const hpOf = (s: GameState, id: string) => s.units.find((u) => u.id === id)?.hp;
 const at = (s: GameState, id: string) => s.units.find((u) => u.id === id)?.at;
 
 describe('время, эшелоны, боевой дух', () => {
+  it('из руки — одна рота за ход, у Обороны по чётным суткам — две', () => {
+    const deployed = (side: Side, round: number) => {
+      const s = newGame({ seed: 7 });
+      s.active = side;
+      s.round = round;
+      s.sides[side].orders = 6;
+      s.sides[side].supply = 15;
+      let cur = s;
+      let done = 0;
+      for (const id of ['rifle', 'rifle', 'rifle'].map((c) => give(s, side, c))) {
+        const move = getLegalActions(cur, side).find((x) => x.type === 'deploy' && x.uid === id);
+        if (!move) continue;
+        cur = applyAction(cur, move);
+        done += 1;
+      }
+      return done;
+    };
+    // Раунды 1–3 — первые сутки, 4–6 — вторые, 7 — третьи.
+    expect([1, 3, 4, 6, 7].map((r) => deployed('defender', r))).toEqual([1, 1, 2, 2, 1]);
+    expect([1, 4].map((r) => deployed('attacker', r))).toEqual([1, 1]);
+  });
+
   it('эшелон Атакующего прибывает утром дня 4 картами с ценой 0', () => {
     let s = newGame({ seed: 7 });
     s = pass(s, 17); // сутки 1–3 и ход Обороны не трогаем

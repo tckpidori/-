@@ -58,6 +58,16 @@ export function ordersFor(state: GameState, side: Side): number {
   return RULES.baseOrders + posts * RULES.ordersPerCommandPost;
 }
 
+/** Сколько рот сторона может выложить из руки за этот ход: Оборона по чётным суткам — больше. */
+export function deployLimit(state: Pick<GameState, 'round'>, side: Side): number {
+  return side === 'defender' && timeOf(state).day % 2 === 0 ? RULES.deployPerTurnDefenderEven : RULES.deployPerTurn;
+}
+
+/** Выложить из руки за этот ход больше нельзя. */
+export function deploysSpent(state: Pick<GameState, 'round' | 'effects'>, side: Side): boolean {
+  return (state.effects.deploys ?? 0) >= deployLimit(state, side);
+}
+
 export function incomeFor(state: GameState, side: Side, scenario: ScenarioDef = STANDARD): number {
   const supplied = suppliedTiles(state.map, side);
   let income = scenario.income[side];
@@ -1787,8 +1797,8 @@ export function applyAction(prev: GameState, action: Action): GameState {
       if (!deployTargets(state, side, cdef.unitId!).has(action.at)) {
         throw new Error(`Сюда нельзя выложить ${def.title}`);
       }
-      if (!card.free && (state.effects.deploys ?? 0) >= RULES.deployPerTurn[side]) {
-        throw new Error(`За ход можно выложить не больше ${RULES.deployPerTurn[side]} рот`);
+      if (!card.free && deploysSpent(state, side)) {
+        throw new Error(`Лимит выкладки на этот ход исчерпан: ${deployLimit(state, side)}`);
       }
       if (!card.free) state.effects.deploys = (state.effects.deploys ?? 0) + 1;
       // Выложить роту — приказ (кроме эшелона): подкрепления спорят за приказы с атакой и огнём.

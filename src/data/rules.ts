@@ -42,7 +42,9 @@ export const RULES = {
   /** Огонь батарей и авиаудары не очищают клетку: последняя рота на ней остаётся хотя бы с 1 HP — добивает только штурм. */
   fireKeepsLast: true,
   /** Сколько рот можно выложить из руки за ход (эшелон не в счёт). */
-  deployPerTurn: { attacker: 1, defender: 2 } as Record<'attacker' | 'defender', number>,
+  deployPerTurn: 1,
+  /** Оборона по чётным суткам (2-е, 4-е, 6-е…) выкладывает за ход столько. */
+  deployPerTurnDefenderEven: 2,
   observation: {
     base: 2,
     night: 1,
