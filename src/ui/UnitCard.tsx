@@ -59,14 +59,15 @@ export interface UnitCardProps {
   nation: NationId;
   role: string;
   state?: UnitCardState;
-  width?: number;
+  /** Ширина в пикселях; null — её задаёт место, где лежит карточка (--card-w). */
+  width?: number | null;
 }
 
 export function UnitCard({ nation, role, state = {}, width = 250 }: UnitCardProps) {
   const u = nationalUnit(nation, role);
   const [artFailed, setArtFailed] = useState(false);
   const hp = state.hp ?? u.hp;
-  const style = { '--card-w': `${width}px` } as React.CSSProperties;
+  const style = (width === null ? {} : { '--card-w': `${width}px` }) as React.CSSProperties;
 
   // Штрафы от статусов показываем прямо в цифрах
   const statuses = state.statuses ?? [];

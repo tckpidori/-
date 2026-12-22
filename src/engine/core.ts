@@ -31,6 +31,18 @@ export interface Unit {
   home?: string;
   /** Операция: ветераны — +1 к атаке. */
   veteran?: boolean;
+  /** Истребитель улетел на штурмовку: до этого хода включительно его нет на линии патруля. */
+  awayUntil?: number;
+}
+
+/** Ручная расстановка: роты ждут, пока игрок сам поставит их на поле. Кто остался — уходит в резерв картами. */
+export interface Bench {
+  side: Side;
+  /** Сколько рот помещается на поле в начале боя. */
+  limit: number;
+  units: Unit[];
+  /** Авто-расстановка уже добрала роты. */
+  filled?: boolean;
 }
 
 /** Следы боя на клетке: воронки, пожарище и подбитые машины. */
@@ -88,15 +100,16 @@ export interface SideCards {
 
 /** Действующие эффекты тактик (номер хода, до которого включительно). */
 export interface Effects {
+  /** «Внезапная атака»: ход, в который она действует. */
   nightAttack: Record<Side, number>;
-  /** Дополнительные приказы «Обходного манёвра» на этот ход (только столбцы A, B, G, H). */
-  flankOrders: number;
-  /** «Смена огневой позиции»: ход, в который можно сдвинуть одну батарею после выстрела. */
-  scoot: { turn: number; side: Side } | null;
+  /** «Обходной манёвр»: ход, в который удары с фланга и с тыла сильнее. */
+  flank?: { turn: number; side: Side } | null;
   /** Дымовая завеса: клетка → сторона и ход, до которого включительно. */
   smoke: Record<string, { side: Side; until: number }>;
   /** Сколько рот выложено из руки в этот ход. */
   deploys?: number;
+  /** «Подход резервов»: столько рот можно выложить сверх лимита в этот ход. */
+  extraDeploys?: number;
 }
 
 /** Атака ждёт ответа Обороны: сыграть реакцию или нет. */
@@ -121,6 +134,10 @@ export interface GameState {
   custom?: ScenarioDef;
   /** Следы боя по клеткам; ведутся, только если поле задано при создании боя. */
   scars?: Record<string, Scar>;
+  /** Операция: роты, которые игрок ещё не поставил на поле (только при подготовке). */
+  bench?: Bench;
+  /** Операция: номера рот, которые игрок оставил в резерве, — их карты в колоде. */
+  reserved?: Partial<Record<Side, string[]>>;
   seed: number;
   /** Текущее состояние генератора случайных чисел. */
   rng: number;
@@ -179,7 +196,7 @@ export interface ReconSquare {
 
 export interface SortieAction {
   type: 'sortie';
-  /** Ударные самолёты и разведчики одного аэродрома (истребители не летают в налёт — они патрулируют). */
+  /** Самолёты одного аэродрома. Истребитель бьёт слабее всех, но подавляет клетку и прикрывает группу. */
   unitIds: string[];
   target: string;
 }
@@ -200,17 +217,18 @@ export type Action =
   | { type: 'patrol'; unitId: string; axis: 'row' | 'col'; index: number }
   | { type: 'deploy'; uid: string; at: string }
   | AttackAction
-  /** Тактика из руки; target — клетка для дыма и «Окопаться». */
+  /** Тактика из руки; target — клетка, если карта требует цель. */
   | { type: 'play'; uid: string; target?: string }
   /** Ответ Обороны на атаку: реакция из руки или null. */
   | { type: 'react'; uid: string | null }
-  /** «Смена огневой позиции»: батарея после выстрела сдвигается на 1. */
-  | { type: 'scoot'; unitId: string; to: string }
   | { type: 'discard'; uid: string }
   /** Инженерный приказ сапёров (8): задача и клетка — своя или соседняя. */
   | { type: 'engineer'; unitId: string; task: EngineerTask; at: string }
   /* Подготовка к бою. */
   | { type: 'relocate'; unitId: string; to: string }
+  /** Операция: поставить роту с лавки на поле и убрать обратно. */
+  | { type: 'place'; unitId: string; to: string }
+  | { type: 'recall'; unitId: string }
   | { type: 'fortify'; at: string; fort: FortId }
   | { type: 'unfortify'; at: string; fort: FortId }
   | { type: 'autoSetup' }
@@ -255,11 +273,6 @@ export function airPenalty(state: Pick<GameState, 'round' | 'weather'>): number 
 export function isSmoked(state: Pick<GameState, 'effects' | 'turn'>, key: string): boolean {
   const s = state.effects.smoke[key];
   return !!s && s.until >= state.turn;
-}
-
-/** Столбцы «Обходного манёвра». */
-export function isFlankTile(key: string): boolean {
-  return 'ABGH'.includes(key[0]);
 }
 
 /** Номер следующего хода стороны (включительно — до его конца). */
@@ -331,5 +344,19 @@ export function angleBonus(defenderSide: Side, sources: string[], target: string
     rear,
     attack: flank * RULES.combat.flank + rear * RULES.combat.rear,
     defense: sources.length > 0 && flank + rear === 0 ? RULES.combat.frontal : 0,
+  };
+}
+
+/** Что добавляют к атаке карты: «Внезапная атака» — +1 каждой роте, «Обходной манёвр» — +1 каждой роте с фланга и с тыла. */
+export function cardAttackBonus(
+  state: Pick<GameState, 'effects' | 'turn'>,
+  side: Side,
+  companies: number,
+  angle: AngleBonus,
+): { surprise: number; flank: number } {
+  const f = state.effects.flank;
+  return {
+    surprise: state.effects.nightAttack[side] === state.turn ? companies : 0,
+    flank: f && f.turn === state.turn && f.side === side ? angle.flank + angle.rear : 0,
   };
 }

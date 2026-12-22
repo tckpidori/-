@@ -84,6 +84,8 @@ export interface MapBoardProps {
   fireTargets?: Set<string>;
   /** Клетки, куда долетят выбранные самолёты. */
   airTargets?: Set<string>;
+  /** Что накроет выбранная карта: дым, окопы, разведка. */
+  area?: Set<string>;
   /** Клетки без снабжения (оверлей котлов). */
   hatched?: Set<string>;
   /** Прогноз на клетках-целях атаки. */
@@ -114,6 +116,7 @@ export function MapBoard({
   attackTargets,
   fireTargets,
   airTargets,
+  area,
   hatched,
   fogged,
   patrols,
@@ -152,6 +155,7 @@ export function MapBoard({
               attackTargets?.has(key) ? 'is-attack' : fireTargets?.has(key) ? 'is-fire' : airTargets?.has(key) ? 'is-air' : '',
               fogged?.has(key) ? 'is-fogged' : '',
               hatched?.has(key) ? 'is-unsupplied' : '',
+              area?.has(key) ? 'is-area' : '',
             ]
               .filter(Boolean)
               .join(' ')}
@@ -182,6 +186,7 @@ export function MapBoard({
                     <span className="fx__dmg">
                       −{f.dmg}
                       {f.killed > 0 && <small>{f.killed === 1 ? 'рота' : `${f.killed} роты`}</small>}
+                      {f.killed === 0 && f.pinned && <small>подавлена</small>}
                     </span>
                   )}
                 </span>

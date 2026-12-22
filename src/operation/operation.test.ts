@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { botAction } from '../bot/bot';
-import { applyAction, sortieTargets, type GameState } from '../engine/game';
+import { applyAction, fieldCount, relocateTargets, sortieTargets, type GameState } from '../engine/game';
 import { coordToKey } from '../engine/map';
 import type { NationId } from '../data/nations';
 import {
@@ -91,6 +91,42 @@ describe('сутки операции', () => {
       }
       expect(op.phase).toBe('over');
     }
+  });
+
+  it('роты игрока ждут на лавке: он ставит их сам, остальные уходят в резерв картами', () => {
+    let op = newOperation('su', 5);
+    op = strike(op, [strikers(op, 'su', 'brody')[0].id], 'brody');
+    let s = op.battle!.state;
+    expect(s.phase).toBe('setup');
+    expect(s.active).toBe('attacker');
+    const waiting = s.bench!.units.length;
+    expect(waiting).toBeGreaterThan(5);
+    expect(fieldCount(s, 'attacker')).toBe(0);
+    expect(fieldCount(s, 'defender')).toBeGreaterThan(0);
+    expect(() => applyAction(s, { type: 'ready' })).toThrow(/пустое/);
+    // Ставим одну роту, убираем и ставим снова.
+    const first = s.bench!.units[0];
+    const to = [...relocateTargets(s, first.id)][0];
+    s = applyAction(s, { type: 'place', unitId: first.id, to });
+    expect(s.units.find((u) => u.id === first.id)!.at).toBe(to);
+    s = applyAction(s, { type: 'recall', unitId: first.id });
+    expect(s.bench!.units).toHaveLength(waiting);
+    s = applyAction(s, { type: 'place', unitId: first.id, to });
+    const begun = applyAction(s, { type: 'ready' });
+    expect(begun.bench).toBeUndefined();
+    expect(begun.reserved!.attacker).toHaveLength(waiting - 1);
+    // Первая рота — не батарея: артподготовки нет, сразу первый ход и ещё 2 карты.
+    expect(begun.cards.attacker.hand).toHaveLength(begun.phase === 'prep' ? 5 : 7);
+    // Авто-расстановка не трогает то, что игрок поставил сам, и не выходит за предел поля.
+    const limit = s.bench!.limit;
+    s = applyAction(s, { type: 'autoSetup' });
+    expect(s.units.find((u) => u.id === first.id)!.at).toBe(to);
+    expect(fieldCount(s, 'attacker')).toBe(Math.min(limit, waiting));
+    // Рота, которая так и осталась картой, после боя цела.
+    const before = op.divisions.flatMap((d) => d.companies).length;
+    op = finishBattle({ ...op, battle: { ...op.battle!, state: begun } }, autoplay(begun));
+    const kept = new Set(op.divisions.flatMap((d) => d.companies).map((c) => c.id));
+    expect(before - kept.size).toBe(op.report!.lost.su + op.report!.lost.de);
   });
 
   it('победитель собирает больше остатков, чем проигравший, и опыт копится', () => {

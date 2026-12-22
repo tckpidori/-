@@ -1,7 +1,8 @@
 import { CARDS } from '../data/cards';
-import { art } from './art';
 import { cardCost, objectiveStatus, reactionOptions, SIDE_NAMES, timeOf, unitDef, type GameState } from '../engine/game';
 import type { PlayerView } from '../engine/vision';
+import { replyForecast, type ReplyForecast } from './cardPlay';
+import { PlayCard } from './PlayCard';
 
 /** Передача экрана в игре вдвоём: прячет карту, пока к экрану не сядет нужный игрок. */
 export function Handover({ title, text, button = 'Я готов', onDone }: { title: string; text: string; button?: string; onDone: () => void }) {
@@ -18,42 +19,62 @@ export function Handover({ title, text, button = 'Я готов', onDone }: { ti
   );
 }
 
-/** Окно реакции: Оборона видит, кто и куда атакует, и решает, сыграть ли реакцию. */
+/** Чем кончится бой: удержим ли клетку и кто сколько потеряет. */
+function Outcome({ f, target }: { f: ReplyForecast; target: string }) {
+  const loss = (l: ReplyForecast['own']) => (l.hp === 0 ? 'без потерь' : `−${l.hp}${l.dead ? `, погибнет рот: ${l.dead}` : ''}`);
+  return (
+    <span className="outcome">
+      <b className={`outcome__chip outcome__chip--${f.held ? 'good' : 'bad'}`}>{f.held ? `${target} удержим` : `${target} потеряем`}</b>
+      <span>вы: {loss(f.own)}</span>
+      <span>враг: {loss(f.foe)}</span>
+    </span>
+  );
+}
+
+/** Окно ответа: кто и куда атакует и чем точно кончится бой с каждой картой и без неё. */
 export function ReactionDialog({ game, view, onReact }: { game: GameState; view: PlayerView; onReact: (uid: string | null) => void }) {
   const action = game.pending!.action;
   const side = view.viewer;
   const attackers = action.unitIds.map((id) => view.units.find((u) => u.id === id));
   const names = attackers.map((u) => (u?.role ? unitDef(view, { side: u.side, role: u.role }).title : 'скрытая рота'));
   const defenders = view.units.filter((u) => u.at === action.target && u.side === side && u.role);
-  const options = reactionOptions(game);
+  // Одинаковые карты — одной строкой: выбор между ними ничего не меняет.
+  const options = reactionOptions(game).filter((o, i, all) => all.findIndex((x) => x.card.cardId === o.card.cardId) === i);
+  const plain = replyForecast(game, null);
 
   return (
     <div className="handover handover--react" role="dialog" aria-modal="true" aria-labelledby="react-title">
       <div className="react">
-        <p className="react__kicker">
-          {SIDE_NAMES[side]} · {view.sides[side].supply} ⛽
-        </p>
         <h2 id="react-title">Атака на {action.target}</h2>
         <p className="react__who">
           Атакуют: {names.join(', ')}.<br />
           Держат клетку: {defenders.map((u) => unitDef(view, { side, role: u.role! }).title).join(', ')}.
         </p>
-        <p className="react__hint">Можно сыграть одну реакцию на этот бой.</p>
+        <div className="react__plain">
+          <span>Без ответа{plain.numbers && ` · ${plain.numbers}`}</span>
+          <Outcome f={plain} target={action.target} />
+        </div>
         <ul className="react__cards">
-          {options.map(({ card, block }) => (
-            <li key={card.uid}>
-              <button className="rcard" disabled={!!block} onClick={() => onReact(card.uid)}>
-                <img className="rcard__art" src={art(`cards/tac_${card.cardId}.webp`)} alt="" />
-                <span className="hcard__cost">{cardCost(game, side, card)}</span>
-                <b>{CARDS[card.cardId].name}</b>
-                <span>{CARDS[card.cardId].text}</span>
-                {block && <em>{block}</em>}
-              </button>
-            </li>
-          ))}
+          {options.map(({ card, block }) => {
+            const cost = cardCost(game, side, card);
+            const f = block ? null : replyForecast(game, card.uid);
+            return (
+              <li key={card.uid}>
+                <button className="rcard" disabled={!!block} onClick={() => onReact(card.uid)}>
+                  <PlayCard cardId={card.cardId} cost={cost} />
+                  <span className="rcard__text">
+                    <span>{CARDS[card.cardId].text}</span>
+                    {f && <Outcome f={f} target={action.target} />}
+                    {f?.numbers && <small>{f.numbers}</small>}
+                    {block && <em>{block}</em>}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
         </ul>
         <button className="btn react__skip" onClick={() => onReact(null)}>
-          Без реакции
+          Не отвечать
         </button>
       </div>
     </div>

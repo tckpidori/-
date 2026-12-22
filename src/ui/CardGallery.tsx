@@ -3,6 +3,8 @@ import { NATIONS, ROSTERS, type NationId } from '../data/nations';
 import { UNITS } from '../data/units';
 import type { UnitDef } from '../engine/types';
 import { UnitCard } from './UnitCard';
+import { CARDS } from '../data/cards';
+import { PlayCard } from './PlayCard';
 
 const GROUPS: { title: string; kinds: UnitDef['kind'][] }[] = [
   { title: 'Пехота', kinds: ['infantry'] },
@@ -56,6 +58,26 @@ export function CardGallery() {
           </section>
         );
       })}
+
+      {(['tactic', 'reaction'] as const).map((type) => (
+        <section key={type} className="gallery__group">
+          <div className="gallery__head">
+            <h2>{type === 'tactic' ? 'Тактики' : 'Ответы на атаку'}</h2>
+            <p>
+              {type === 'tactic'
+                ? 'Играются в свой ход и приказов не тратят.'
+                : 'Бесплатны. Выбираются в окне, которое появляется, когда атакуют вашу клетку: там сразу виден точный исход боя.'}
+            </p>
+          </div>
+          <div className="gallery__cards">
+            {Object.values(CARDS)
+              .filter((c) => c.type === type)
+              .map((c) => (
+                <PlayCard key={c.id} cardId={c.id} width={250} full />
+              ))}
+          </div>
+        </section>
+      ))}
     </div>
   );
 }

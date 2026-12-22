@@ -95,6 +95,8 @@ export interface ViewUnit {
   reloading: boolean;
   /** Линия патруля истребителя (видна обеим сторонам). */
   patrol: Patrol | null;
+  /** Истребитель на штурмовке: на линию вернётся к следующему своему ходу. */
+  away?: boolean;
   /** Операция: ветераны, +1 к атаке. */
   veteran?: boolean;
 }
@@ -110,9 +112,9 @@ export interface PlayerView {
   /** Своя рука; у противника видно только число карт. */
   hand: CardInst[];
   cardCounts: Record<Side, { hand: number; deck: number; reserve: number; discard: number }>;
-  /** Своя «Ночная атака» в этот ход. */
+  /** Своя «Внезапная атака» и «Обходной манёвр» в этот ход. */
   nightAttack: boolean;
-  flankOrders: number;
+  flankAttack: boolean;
   smoke: GameState['effects']['smoke'];
   /** Атака ждёт реакции (цель и атакующие видны обеим сторонам). */
   pending: GameState['pending'];
@@ -148,6 +150,7 @@ export function getPlayerView(state: GameState, viewer: Side): PlayerView {
             revealed: isRevealed(state, u),
             reloading: u.reloadUntil >= state.turn,
             patrol: u.patrol ?? null,
+            ...((u.awayUntil ?? 0) >= state.turn ? { away: true } : {}),
             ...(u.veteran ? { veteran: true } : {}),
           }
         : {
@@ -186,7 +189,7 @@ export function getPlayerView(state: GameState, viewer: Side): PlayerView {
     hand: structuredClone(state.cards[viewer].hand),
     cardCounts: { attacker: counts('attacker'), defender: counts('defender') },
     nightAttack: state.effects.nightAttack[viewer] === state.turn,
-    flankOrders: viewer === state.active ? state.effects.flankOrders : 0,
+    flankAttack: state.effects.flank?.side === viewer && state.effects.flank.turn === state.turn,
     smoke: Object.fromEntries(Object.entries(state.effects.smoke).filter(([, v]) => v.until >= state.turn)),
     pending: structuredClone(state.pending),
     round: state.round,
@@ -221,6 +224,8 @@ export interface CombatPreview {
   overrunPossible: number;
   /** Бонусы за направление удара (уже учтены в атаке и обороне). */
   angle: AngleBonus;
+  /** Что добавили сыгранные карты: «Внезапная атака» и «Обходной манёвр» (уже в атаке). */
+  cards: { surprise: number; flank: number };
   /** Под рубашкой может оказаться противотанковая пушка, а в атаке идёт техника (+RULES.combat.antitank обороне). */
   antitankRisk: boolean;
 }
@@ -278,7 +283,6 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
     if (isNight(view) && !view.nightAttack) v -= 1;
     attack += Math.max(0, v);
   }
-  if (view.nightAttack && attackers.length > 0) attack += 1;
 
   const defenders = view.units.filter(
     (u) => u.at === target && u.side === enemy && !(u.role && unitDef(view, { side: enemy, role: u.role }).kind === 'aircraft'),
@@ -320,6 +324,11 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
     target,
   );
   attack += angle.attack;
+  const cards = {
+    surprise: view.nightAttack ? attackers.length : 0,
+    flank: view.flankAttack ? angle.flank + angle.rear : 0,
+  };
+  attack += cards.surprise + cards.flank;
   const min = known + (holds ? terrain.defenseBonus : 0) + fort - malus + angle.defense;
   // pool — кто у противника ещё не вскрыт: худший случай — самые сильные из них, плюс скрытые батареи.
   const hidden = (pool ?? []).map((role) => unitDef(view, { side: enemy, role }));
@@ -366,6 +375,7 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
     overrun,
     overrunPossible: unknown > 0 ? overrunPossible : 0,
     angle,
+    cards,
     antitankRisk,
     defenseMin: Math.max(0, min),
     defenseMax: Math.max(0, max),

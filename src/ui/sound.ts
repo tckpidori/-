@@ -75,7 +75,7 @@ function tone(a: AudioContext, at: number, len: number, vol: number, type: Oscil
   o.stop(at + len);
 }
 
-export type Sound = 'boom' | 'gun' | 'rifles' | 'plane' | 'move' | 'tap' | 'win' | 'lose';
+export type Sound = 'card' | 'boom' | 'gun' | 'rifles' | 'plane' | 'move' | 'tap' | 'win' | 'lose';
 
 /** delay — через сколько миллисекунд. */
 export function play(sound: Sound, delay = 0) {
@@ -96,6 +96,9 @@ export function play(sound: Sound, delay = 0) {
     tone(a, t + 0.03, 1.8, 0.12, 'sawtooth', 132, 71);
   } else if (sound === 'move') {
     hiss(a, t, 0.22, 0.09, 'lowpass', 700, 200);
+  } else if (sound === 'card') {
+    hiss(a, t, 0.16, 0.22, 'highpass', 1400, 4200);
+    tone(a, t + 0.12, 0.22, 0.2, 'sine', 170, 80);
   } else if (sound === 'tap') {
     tone(a, t, 0.05, 0.07, 'triangle', 660, 440);
   } else {

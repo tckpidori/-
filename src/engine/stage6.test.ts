@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { calmGame } from './testing';
-import { applyAction, fortPointsUsed, moveTargets, newGame, sortieTargets, tileOf, type GameState } from './game';
+import { CARDS } from '../data/cards';
+import {
+  applyAction,
+  computeCombat,
+  deployLimit,
+  fortPointsUsed,
+  isSuppressed,
+  moveTargets,
+  newGame,
+  sortieTargets,
+  tacticTargets,
+  tileOf,
+  type GameState,
+} from './game';
 import { getPlayerView, visibleTiles } from './vision';
 import { getLegalActions } from './legal';
 import type { Side } from './types';
@@ -227,17 +240,21 @@ describe('колоды и рука', () => {
 });
 
 describe('тактики', () => {
-  it('«Ночная атака»: нет ночного штрафа и +1 к атаке', () => {
+  it('«Внезапная атака»: нет ночного штрафа, +1 каждой роте, ответить картой нельзя', () => {
     const s = empty();
     s.round = 3;
     const a = place(s, 'attacker', 'rifle', 'E3');
     const b = place(s, 'attacker', 'rifle', 'E3');
     place(s, 'defender', 'recon', 'F3'); // 1 + лес 1 = 2
+    give(s, 'defender', 'noStepBack');
     const uid = give(s, 'attacker', 'nightAttack');
     const lit = applyAction(s, { type: 'play', uid });
-    expect(lit.sides.attacker.supply).toBe(9);
+    expect(lit.sides.attacker.supply).toBe(8);
     const next = applyAction(lit, { type: 'attack', target: 'F3', unitIds: [a, b] });
-    expect(next.log.some((e) => e.text.includes('атака 9 (с фланга +2) против 2'))).toBe(true);
+    expect(next.pending).toBeNull();
+    // 3 + 3 + фланг 2 + карта 2
+    expect(next.log.some((e) => e.text.includes('атака 10 (с фланга +2, внезапная атака +2) против 2'))).toBe(true);
+    expect(computeCombat(lit, { type: 'attack', target: 'F3', unitIds: [a, b] }).attack).toBe(10);
   });
 
   it('«Дымовая завеса»: юниты скрыты, по клетке нельзя стрелять', () => {
@@ -260,44 +277,81 @@ describe('тактики', () => {
     expect(getPlayerView(next, 'attacker').smoke.C5).toBeUndefined();
   });
 
-  it('«Окопаться»: окоп на клетку с пехотой без приказа', () => {
+  it('«Окопаться»: окопы на клетке и на соседних своих с пехотой, без приказа', () => {
     const s = empty();
-    place(s, 'attacker', 'rifle', 'C3');
+    place(s, 'attacker', 'rifle', 'C2');
+    place(s, 'attacker', 'rifle', 'B2');
     const uid = give(s, 'attacker', 'digIn');
     expect(() => applyAction(s, { type: 'play', uid, target: 'B1' })).toThrow();
-    const next = applyAction(s, { type: 'play', uid, target: 'C3' });
-    expect(tileOf(next, 'C3').forts).toContain('trench');
+    const next = applyAction(s, { type: 'play', uid, target: 'C2' });
+    expect(tileOf(next, 'C2').forts).toContain('trench');
+    expect(tileOf(next, 'B2').forts).toContain('trench');
+    expect(tileOf(next, 'C1').forts).not.toContain('trench');
     expect(next.sides.attacker.orders).toBe(6);
   });
 
-  it('«Обходной манёвр»: +2 приказа только для столбцов A, B, G, H', () => {
+  it('«Обходной манёвр»: +2 приказа и +1 каждой роте с фланга', () => {
     let s = empty();
     s.sides.attacker.orders = 0;
-    const a = place(s, 'attacker', 'rifle', 'B2');
-    const c = place(s, 'attacker', 'rifle', 'C2');
+    const a = place(s, 'attacker', 'rifle', 'E3');
+    const b = place(s, 'attacker', 'rifle', 'E3');
+    place(s, 'defender', 'recon', 'F3');
     s = applyAction(s, { type: 'play', uid: give(s, 'attacker', 'flank') });
-    expect(moveTargets(s, [c]).size).toBe(0);
-    expect(moveTargets(s, [a]).has('B1')).toBe(true);
-    s = applyAction(s, { type: 'move', unitIds: [a], to: 'B1' });
-    expect(s.effects.flankOrders).toBe(1);
+    expect(s.sides.attacker.orders).toBe(2);
+    const next = applyAction(s, { type: 'attack', target: 'F3', unitIds: [a, b] });
+    expect(next.log.some((e) => e.text.includes('с фланга +2, обходной манёвр +2'))).toBe(true);
   });
 
-  it('«Смена огневой позиции»: батарея сдвигается на 1 после выстрела', () => {
+  it('«Смена огневой позиции»: батарея стреляет второй раз', () => {
     let s = empty();
     const gun = place(s, 'attacker', 'mortar', 'C2');
     place(s, 'defender', 'rifle', 'B3');
-    s = applyAction(s, { type: 'play', uid: give(s, 'attacker', 'shootAndScoot') });
+    const uid = give(s, 'attacker', 'shootAndScoot');
+    expect(tacticTargets(s, 'shootAndScoot').size).toBe(0);
     s = applyAction(s, { type: 'fire', unitIds: [gun], target: 'B3' });
-    s = applyAction(s, { type: 'scoot', unitId: gun, to: 'B2' });
-    expect(at(s, gun)).toBe('B2');
-    expect(s.sides.attacker.orders).toBe(5);
+    s = applyAction(s, { type: 'play', uid, target: 'C2' });
+    s = applyAction(s, { type: 'fire', unitIds: [gun], target: 'B3' });
+    expect(s.sides.attacker.orders).toBe(4);
   });
 
-  it('«Подход резервов»: +2 карты и +2 ⛽', () => {
+  it('«Развить успех»: роты, которые уже действовали, идут ещё раз', () => {
+    let s = empty();
+    const a = place(s, 'attacker', 'rifle', 'B1');
+    const uid = give(s, 'attacker', 'breakthrough');
+    s = applyAction(s, { type: 'move', unitIds: [a], to: 'B2' });
+    expect(moveTargets(s, [a]).size).toBe(0);
+    s = applyAction(s, { type: 'play', uid, target: 'B2' });
+    expect(moveTargets(s, [a]).size).toBeGreaterThan(0);
+  });
+
+  it('«Артналёт»: −2 прочности, клетка подавлена, последнюю роту не добивает', () => {
+    const s = empty();
+    place(s, 'attacker', 'recon', 'E3');
+    const d = place(s, 'defender', 'rifle', 'F3');
+    const e = place(s, 'defender', 'rifle', 'F3');
+    const uid = give(s, 'attacker', 'fireRaid');
+    const next = applyAction(s, { type: 'play', uid, target: 'F3' });
+    expect((hpOf(next, d) ?? 0) + (hpOf(next, e) ?? 0)).toBe((hpOf(s, d) ?? 0) + (hpOf(s, e) ?? 0) - 2);
+    expect(isSuppressed(next, 'F3')).toBe(true);
+    expect(next.sides.attacker.orders).toBe(6);
+  });
+
+  it('«Разведгруппа» вскрывает роты в квадрате 3×3', () => {
+    const s = empty();
+    const d = place(s, 'defender', 'rifle', 'F6');
+    tileOf(s, 'F6').terrain = 'forest';
+    expect(getPlayerView(s, 'attacker').units.some((u) => u.id === d && u.role)).toBe(false);
+    const next = applyAction(s, { type: 'play', uid: give(s, 'attacker', 'scouts'), target: 'E5' });
+    expect(getPlayerView(next, 'attacker').units.find((u) => u.id === d)?.role).toBe('rifle');
+  });
+
+  it('«Подход резервов»: две роты из колоды, +3 ⛽ и ещё одна выкладка', () => {
     const s = empty();
     const next = applyAction(s, { type: 'play', uid: give(s, 'attacker', 'reserves') });
     expect(next.cards.attacker.hand.length).toBe(2);
-    expect(next.sides.attacker.supply).toBe(12);
+    expect(next.cards.attacker.hand.every((c) => CARDS[c.cardId].type === 'unit')).toBe(true);
+    expect(next.sides.attacker.supply).toBe(13);
+    expect(deployLimit(next, 'attacker')).toBe(deployLimit(s, 'attacker') + 1);
   });
 });
 
@@ -322,13 +376,15 @@ describe('реакции', () => {
     expect(done.log.some((e) => e.text.includes('атака 8 (с фланга +2) против 3'))).toBe(true);
   });
 
-  it('без снабжения реакцию не предлагают', () => {
-    const { s, a, b } = attackSetup('noStepBack');
+  it('реакция бесплатна: её предлагают и без снабжения', () => {
+    const { s, a, b, uid } = attackSetup('noStepBack');
     s.sides.defender.supply = 0;
-    expect(applyAction(s, { type: 'attack', target: 'F3', unitIds: [a, b] }).pending).toBeNull();
+    const waiting = applyAction(s, { type: 'attack', target: 'F3', unitIds: [a, b] });
+    expect(waiting.pending).not.toBeNull();
+    expect(applyAction(waiting, { type: 'react', uid }).sides.defender.supply).toBe(0);
   });
 
-  it('«Ни шагу назад»: +2 к обороне, защитники не отступают', () => {
+  it('«Ни шагу назад»: +2 к обороне, защитники не отступают и теряют не больше 1', () => {
     const { s, a, d, uid } = attackSetup('noStepBack');
     const tank = place(s, 'attacker', 'mediumtank', 'F2');
     tileOf(s, 'F3').terrain = 'field';
@@ -338,18 +394,24 @@ describe('реакции', () => {
     // (3 + фланг 1) + (6 + 2 поле + 2 давит пехоту) = 14 против 2 + 2 = 4 → разгром, но защитник стоит
     expect(done.log.some((e) => e.text.includes('атака 14 (танки давят пехоту +2, с фланга +1) против 4'))).toBe(true);
     expect(at(done, d)).toBe('F3');
-    expect(hpOf(done, d)).toBe(1);
+    expect(hpOf(done, d)).toBe(2);
     expect(tileOf(done, 'F3').owner).toBe('defender');
-    expect(done.sides.defender.supply).toBe(9);
+    expect(done.sides.defender.supply).toBe(10);
   });
 
-  it('«Контратака»: +1 к обороне, отбитые атакующие получают ещё 1 урон', () => {
+  it('«Контратака»: атакующие теряют 2 прочности до боя, погибшие не участвуют', () => {
     const { s, a, b, uid } = attackSetup('counterattack');
-    place(s, 'defender', 'rifle', 'F3');
-    tileOf(s, 'F3').forts = ['trench', 'bunker']; // 2 + 2 + 1 + 1 + 2 + реакция 1 = 9 против 3 + 3 + фланг 2 = 8 — отбита
-    const done = applyAction(applyAction(s, { type: 'attack', target: 'F3', unitIds: [a, b] }), { type: 'react', uid });
-    // Отбита: 1 HP на двоих, плюс контратака по 1 каждой — одна рота гибнет, другая остаётся с 1 HP.
-    expect([hpOf(done, a), hpOf(done, b)].filter((x) => x !== undefined)).toEqual([1]);
+    s.units.find((u) => u.id === a)!.hp = 1;
+    const waiting = applyAction(s, { type: 'attack', target: 'F3', unitIds: [a, b] });
+    const done = applyAction(waiting, { type: 'react', uid });
+    expect(hpOf(done, a)).toBeUndefined();
+    // Осталась одна рота: 3 + фланг 1 против 2 + лес 1 + реакция 1
+    expect(done.log.some((e) => e.text.includes('атака 4 (с фланга +1) против 4'))).toBe(true);
+    // Обе роты с 1 прочности погибли — атаки нет.
+    s.units.find((u) => u.id === b)!.hp = 1;
+    const none = applyAction(applyAction(s, { type: 'attack', target: 'F3', unitIds: [a, b] }), { type: 'react', uid });
+    expect(none.log.some((e) => e.text.includes('атака сорвана контратакой'))).toBe(true);
+    expect(tileOf(none, 'F3').owner).toBe('defender');
   });
 
   it('«Заградительный огонь»: +3, нужна своя батарея в дальности', () => {
@@ -363,13 +425,13 @@ describe('реакции', () => {
     void uid;
   });
 
-  it('«Отход на запасные позиции»: защитники уходят целыми, атакующие не потрёпаны', () => {
+  it('«Отход на запасные позиции»: защитники уходят целыми, вошедшие подрываются на минах', () => {
     const { s, a, b, d, uid } = attackSetup('fallBack');
     const done = applyAction(applyAction(s, { type: 'attack', target: 'F3', unitIds: [a, b] }), { type: 'react', uid });
     expect(hpOf(done, d)).toBe(2);
     expect(at(done, d)).not.toBe('F3');
     expect(tileOf(done, 'F3').owner).toBe('attacker');
-    expect(done.units.find((u) => u.id === a)!.battered).toBe(false);
+    expect(hpOf(done, a)).toBe(hpOf(s, a)! - 1);
   });
 });
 

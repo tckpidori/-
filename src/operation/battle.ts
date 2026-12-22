@@ -28,8 +28,8 @@ SYMBOL.airfield = 'А';
 
 /** Тактики и реакции, которые получает каждая сторона в бою операции. */
 const TACTICS: Record<Side, Record<string, number>> = {
-  attacker: { nightAttack: 2, smoke: 2, digIn: 1, flank: 2, shootAndScoot: 2, reserves: 1, noStepBack: 1, barrage: 1 },
-  defender: { smoke: 1, digIn: 2, shootAndScoot: 1, reserves: 1, nightAttack: 1, noStepBack: 2, counterattack: 2, barrage: 2, fallBack: 1 },
+  attacker: { nightAttack: 2, breakthrough: 2, flank: 1, fireRaid: 2, scouts: 1, shootAndScoot: 1, smoke: 1, digIn: 1, reserves: 1, counterattack: 1 },
+  defender: { fireRaid: 1, breakthrough: 1, scouts: 1, smoke: 1, digIn: 1, reserves: 1, noStepBack: 2, counterattack: 2, barrage: 2, fallBack: 1 },
 };
 
 export interface BattleSetup {
@@ -43,6 +43,8 @@ export interface BattleSetup {
   dug: number;
   /** Есть ли у стороны снабжение в операции. */
   supplied: Record<Side, boolean>;
+  /** Эта сторона расставляет роты сама: они ждут на лавке, а не стоят на поле. */
+  manual?: Side;
 }
 
 export interface BuiltBattle {
@@ -110,10 +112,15 @@ export function buildBattle(b: BattleSetup): BuiltBattle {
     total[side] = all.length;
     const ground = all.filter((c) => UNITS[c.role].kind !== 'aircraft');
     const { field, rest } = pickField(ground, FIELD_LIMIT[side]);
-    for (const c of rest) {
-      reserve[side].push(c.id);
-      decks[side][c.role] = (decks[side][c.role] ?? 0) + 1;
-    }
+    // Кто не поместился: обычно — картами в колоду, при ручной расстановке — на лавку без подсказки, куда встать.
+    const later: Placed[] = [];
+    const spare = (c: Company) => {
+      if (b.manual === side) later.push(entry(side, c, ''));
+      else {
+        reserve[side].push(c.id);
+        decks[side][c.role] = (decks[side][c.role] ?? 0) + 1;
+      }
+    };
     for (const c of all.filter((x) => UNITS[x.role].kind === 'aircraft').slice(0, 4)) companies.push(entry(side, c, fields[side]));
     for (const c of field) {
       const kind = UNITS[c.role].kind;
@@ -126,14 +133,15 @@ export function buildBattle(b: BattleSetup): BuiltBattle {
         if (!best || score > best.score) best = { key, score };
       }
       if (!best) {
-        reserve[side].push(c.id);
-        decks[side][c.role] = (decks[side][c.role] ?? 0) + 1;
+        spare(c);
         continue;
       }
       const unit = entry(side, c, best.key);
       cells.get(best.key)!.units.push(unit);
       companies.push(unit);
     }
+    rest.forEach(spare);
+    companies.push(...later);
   }
 
   const scenario: ScenarioDef = {
@@ -157,7 +165,15 @@ export function buildBattle(b: BattleSetup): BuiltBattle {
   };
   const nations = { attacker: b.attacker, defender: b.attacker === 'su' ? 'de' : 'su' } as Record<Side, NationId>;
   return {
-    state: newGame({ scenario, custom: true, companies, setup: true, seed: b.seed, nations }),
+    state: newGame({
+      scenario,
+      custom: true,
+      companies,
+      setup: true,
+      seed: b.seed,
+      nations,
+      ...(b.manual ? { bench: { side: b.manual, limit: FIELD_LIMIT[b.manual] } } : {}),
+    }),
     flip,
     reserve,
     fielded: companies.map((c) => c.company!),

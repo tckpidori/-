@@ -258,6 +258,7 @@ export function strike(prev: Operation, divisions: string[], target: string): Op
     forces: { attacker: [...att, armyOf(op, nation)], defender: [...def, armyOf(op, enemy)] },
     dug: op.sectors[target].dug,
     supplied: { attacker: att.some((d) => suppliedSectors(op, nation).has(d.sector!)), defender: suppliedSectors(op, enemy).has(target) },
+    manual: nation === op.player ? 'attacker' : 'defender',
   });
   // Противник расставляет роты сразу: игрок видит уже готовую оборону.
   while (built.state.phase === 'setup' && (built.state.active === 'attacker') !== (nation === op.player))
@@ -283,7 +284,8 @@ export function finishBattle(prev: Operation, state: GameState): Operation {
   const op = copy(prev);
   const b = op.battle!;
   const companies = new Map(op.divisions.flatMap((d) => d.companies.map((c) => [c.id, c] as const)));
-  const results = companyResults(state, b.reserve, companies);
+  // Резерв той стороны, что расставлялась сама, известен только после расстановки.
+  const results = companyResults(state, { ...b.reserve, ...state.reserved }, companies);
   const lost: Record<NationId, number> = { su: 0, de: 0 };
   const notes: string[] = [];
   const fought = [...b.divisions.attacker, ...b.divisions.defender, 'army-su', 'army-de'].map((id) => divisionById(op, id)).filter(Boolean);

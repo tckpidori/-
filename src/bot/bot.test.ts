@@ -67,7 +67,7 @@ describe('бот', () => {
     expect(a.type).toBe('attack');
   });
 
-  it('Оборона играет «Ни шагу назад», если реакция спасает клетку', () => {
+  it('Оборона играет реакцию, если она спасает клетку', () => {
     const s = calmGame();
     s.units = [];
     for (const t of s.map.tiles) t.forts = [];
@@ -99,6 +99,9 @@ describe('бот', () => {
     s.cards.defender.hand.push({ uid: 'ca', cardId: 'counterattack' });
     const pending = applyAction(s, { type: 'attack', target: 'F3', unitIds: [a, b] });
     expect(pending.pending).not.toBeNull();
-    expect(botAction(pending)).toEqual({ type: 'react', uid: 'nsb' });
+    const reply = botAction(pending);
+    expect(reply).toMatchObject({ type: 'react', uid: expect.any(String) });
+    expect(tileOf(applyAction(pending, { type: 'react', uid: null }), 'F3').owner).toBe('attacker');
+    expect(tileOf(applyAction(pending, reply), 'F3').owner).toBe('defender');
   });
 });

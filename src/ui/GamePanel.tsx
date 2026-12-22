@@ -28,6 +28,9 @@ import {
   SIDE_NAMES,
   timeOf,
   unitDef,
+  STRAFE_DAMAGE,
+  TARGETED_TACTICS,
+  type Action,
   type EngineerOption,
   type GameState,
   type Patrol,
@@ -41,6 +44,9 @@ import { LogList } from './Log';
 import { art } from './art';
 import { IconAttack, IconDefense, IconFire, IconMove, IconRange, IconStrike } from './icons';
 import { UnitGlyph } from './UnitGlyph';
+import { attackBoosts, cardNow, verdictOf } from './cardPlay';
+import { PlayCard } from './PlayCard';
+import { UnitCard } from './UnitCard';
 
 export const FORT_NAMES: Record<FortId, string> = {
   trench: 'Окоп',
@@ -59,12 +65,15 @@ export interface GamePanelProps {
   picked: string[];
   moveCount: number;
   attackCount: number;
-  /** Выбранная карта руки и число клеток, куда её можно сыграть. */
+  /** Выбранная карта руки, число клеток, куда её можно сыграть, и клетка, на которую уже нацелились. */
   cardUid: string | null;
+  cardTarget: string | null;
   cardTargets: number;
   cardBlock: string | null;
   onPlayCard: () => void;
   onDiscardCard: () => void;
+  /** Ручная расстановка: вернуть выбранные роты на лавку; null — такой расстановки нет. */
+  onRecall: (() => void) | null;
   /** Подготовка: выбранный тип укрепления. */
   fortTool: FortId | null;
   onFortTool: (fort: FortId | null) => void;
@@ -90,6 +99,8 @@ export interface GamePanelProps {
   /** Инженерный приказ выбранных сапёров. */
   onEngineer: (unitId: string, option: EngineerOption) => void;
   onSwitchToFire: () => void;
+  /** Усилить выбранную атаку картой или штурмовкой, не закрывая прогноз. */
+  onBoost: (action: Action) => void;
   onToggleSupply: () => void;
   /** Снять выбор клетки и рот. */
   onClear: () => void;
@@ -113,7 +124,7 @@ export function GamePanel(props: GamePanelProps) {
           </DrawerBlock>
         ) : view.phase === 'setup' ? (
           <>
-            <SetupBlock {...props} />
+            {(!props.onRecall || !tileKey) && <SetupBlock {...props} />}
             {tileKey && <TileBlock {...props} tileKey={tileKey} />}
           </>
         ) : props.sortieTarget ? (
@@ -170,7 +181,7 @@ function AdviceList({ advice }: { advice: { main: string; tips: string[] } }) {
 /** Что делать сейчас и на что обратить внимание. */
 export function adviceFor(game: GameState, view: PlayerView, unsupplied: Set<string>): { main: string; tips: string[] } {
   const side = view.active;
-  const orders = view.sides[side].orders + view.flankOrders;
+  const orders = view.sides[side].orders;
   const supply = view.sides[side].supply;
   const affordable = view.hand.filter((c) => CARDS[c.cardId].type !== 'reaction' && cardCost(game, side, c) <= supply).length;
   const { day, part } = timeOf(view);
@@ -200,8 +211,10 @@ export function adviceFor(game: GameState, view: PlayerView, unsupplied: Set<str
   const idle = game.units.filter((u) => u.side === side && unitDef(game, u).airRole === 'fighter' && !u.patrol);
   if (idle.length > 0 && view.phase === 'play') {
     tips.push(
-      `Истребители без дела: ${idle.map((u) => unitDef(game, u).title).join(', ')}. Нажмите на аэродром, выберите истребитель и назначьте ему ряд или колонну.`,
+      `Истребители без дела: ${idle.map((u) => unitDef(game, u).title).join(', ')}. Нажмите на аэродром и назначьте истребителю ряд или колонну — или отправьте на штурмовку.`,
     );
+  } else if (view.phase === 'play' && orders > 1 && game.units.some((u) => u.side === side && !u.acted && unitDef(game, u).airRole === 'fighter')) {
+    tips.push('Крепкая оборона? Истребитель подавит клетку перед атакой: её оборона −2, батареи и зенитки молчат.');
   }
   if (part === 2) tips.push('Ночь: атаки −1, обзор 1, авиаудары −1 урона. После хода Обороны — ночная фаза.');
   else if (view.weather === 'rain') tips.push('Дождь: авиаудары −1 урона.');
@@ -329,6 +342,7 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
   const rebase = pickedPlanes.length > 0 ? [...rebaseTargets(game, pickedPlanes)] : [];
   const fighter = view.phase === 'play' && pickedPlanes.length === 1 ? planes.find((u) => u.id === pickedPlanes[0] && isFighterV(view, u)) : undefined;
   const pickedStrikers = pickedPlanes.length > 0 && !fighter;
+  const recall = view.phase === 'setup' && props.onRecall && picked.length > 0 ? props.onRecall : null;
   const isSupplied = !unsupplied.has(tileKey);
   const suppressed = isSuppressed(view, tileKey);
   const single = picked.length === 1 ? units.find((u) => u.id === picked[0]) : undefined;
@@ -391,20 +405,28 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
           <h3>
             {af.kind === 'city' ? 'Городской аэродром' : 'Аэродром'} · самолётов {planes.length}/{af.capacity}
           </h3>
-          {ownAf && (
-            <p className={problem ? 'gpanel__warn' : 'gpanel__ok'}>
-              {problem ? `Не работает: ${problem}` : 'Работает: можно взлетать и выкладывать самолёты.'}
+          {/* Выбран истребитель — вместо состояния аэродрома сразу видно, что им можно сделать: на телефоне ниже списка это не прочитать. */}
+          {fighter && !problem ? (
+            <p className="gpanel__do gpanel__do--air">
+              <b>Штурмовка · 1 приказ.</b> Нажмите на голубую клетку: оборона там −{RULES.combat.suppressed}, батареи и зенитки замолчат, снято {STRAFE_DAMAGE}{' '}
+              прочности. Или выберите линию патруля ниже.
             </p>
+          ) : (
+            ownAf && (
+              <p className={problem ? 'gpanel__warn' : 'gpanel__ok'}>
+                {problem ? `Не работает: ${problem}` : 'Работает: можно взлетать и выкладывать самолёты.'}
+              </p>
+            )
           )}
           {planes.length > 0 && (
             <ul className="gpanel__units">
               {planes.map((u) => {
                 const own = u.side === view.active;
-                const patrol = isFighterV(view, u) ? (u.patrol ? `патруль: ${patrolName(u.patrol)}` : 'без линии патруля') : null;
+                const patrol = isFighterV(view, u) ? (u.away ? 'на штурмовке' : u.patrol ? `патруль: ${patrolName(u.patrol)}` : 'без линии патруля') : null;
                 const note = !own
                   ? (patrol ?? 'противник')
                   : patrol
-                    ? patrol + (u.acted ? ' · линию сменит в следующий ход' : '')
+                    ? patrol + (u.acted ? ' · свободен в следующий ход' : '')
                     : u.acted
                       ? 'уже летал в этот ход'
                       : 'готов к вылету';
@@ -441,7 +463,8 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
                 </div>
               ))}
               <p className="gpanel__hint">
-                Бесплатно. Над всей линией истребитель перехватывает чужие самолёты и прикрывает ваши налёты. Сменить можно раз в ход.
+                <b>Патруль — бесплатно.</b> Над всей линией истребитель перехватывает чужие самолёты и прикрывает ваши налёты. За ход — либо патруль, либо
+                штурмовка: улетев, он вернётся на линию к вашему следующему ходу.
               </p>
             </div>
           )}
@@ -461,6 +484,13 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
       )}
       {picked.length > 0 && pickedPlanes.length === 0 && view.phase === 'setup' && (
         <p className="gpanel__hint">Жёлтые клетки — куда можно переставить выбранные роты.</p>
+      )}
+      {recall && (
+        <div className="gpanel__actions">
+          <button className="btn" onClick={recall}>
+            Убрать с поля{picked.length > 1 ? ` · ${picked.length}` : ''}
+          </button>
+        </div>
       )}
       {picked.length > 0 && pickedPlanes.length === 0 && view.phase === 'play' && (
         <p className="gpanel__hint">
@@ -512,6 +542,7 @@ function AttackBlock({
   onAttack,
   onCancelAttack,
   onSwitchToFire,
+  onBoost,
 }: GamePanelProps & { target: string }) {
   const side = view.active;
   const adj = new Set(neighbors(keyToCoord(target)).map(coordToKey));
@@ -519,12 +550,15 @@ function AttackBlock({
   const defenders = view.units.filter((u) => u.at === target && u.side !== side);
   const support = supportUnits(game, side, target);
   const ownSupport = support.reduce((sum, b) => sum + (unitDef(game, b).support ?? 0), 0);
-  const p = attackIds.length > 0 ? previewCombat(view, attackIds, target, ownSupport, hiddenRoles(game, view)) : null;
+  const pool = hiddenRoles(game, view);
+  const p = attackIds.length > 0 ? previewCombat(view, attackIds, target, ownSupport, pool) : null;
   const sources = new Set(candidates.filter((u) => attackIds.includes(u.id)).map((u) => u.at)).size;
   const best = p ? outcomeOf(p.attack - p.defenseMin) : null;
   const worst = p ? outcomeOf(p.attack - p.defenseMax) : null;
   const { row, col } = keyToCoord(target);
   const tile = view.map.tiles[row * 8 + col];
+  // Атака ещё не верная — сразу под прогнозом то, чем её можно усилить.
+  const boosts = p && verdictOf(p) !== 'win' ? attackBoosts(game, view, target, p, (v) => previewCombat(v, attackIds, target, ownSupport, pool), sources) : [];
 
   return (
     <section className="gpanel__attack">
@@ -546,6 +580,25 @@ function AttackBlock({
           picked={candidates.filter((u) => attackIds.includes(u.id))}
           spare={candidates.filter((u) => !attackIds.includes(u.id))}
         />
+      )}
+
+      {boosts.length > 0 && (
+        <div className="boosts">
+          <h3>Усилить атаку</h3>
+          {boosts.map((b) => (
+            <button key={b.key} type="button" className={`boost boost--${b.verdict}`} onClick={() => onBoost(b.action)}>
+              <span className="boost__art" style={{ backgroundImage: `url(${b.art})` }} aria-hidden="true" />
+              <span className="boost__text">
+                <b>{b.title}</b>
+                <small>{b.gain}</small>
+              </span>
+              <span className="boost__price">{b.price}</span>
+              <span className={`boost__mark boost__mark--${b.verdict}`} title={VERDICT_TEXT[b.verdict]}>
+                {VERDICT_SIGN[b.verdict]}
+              </span>
+            </button>
+          ))}
+        </div>
       )}
 
       <h3>Кто атакует</h3>
@@ -593,6 +646,9 @@ function AttackBlock({
     </section>
   );
 }
+
+const VERDICT_SIGN = { win: '✓', risk: '?', lose: '✕' } as const;
+const VERDICT_TEXT = { win: 'Тогда атака возьмёт клетку', risk: 'Тогда всё решат скрытые роты', lose: 'Этого одного не хватит' } as const;
 
 /** Прогноз атаки: шанс взять клетку, цена неудачи и как поднять шансы. */
 function AttackForecast({
@@ -724,6 +780,8 @@ function AttackForecast({
             Удар только в лоб: оборона +{p.angle.defense}. Зайдите сбоку (+{RULES.combat.flank} за роту) или с тыла (+{RULES.combat.rear} за роту).
           </p>
         )}
+        {p.cards.surprise > 0 && <p className="forecast__note">«Внезапная атака»: +{p.cards.surprise} к атаке, картой противник не ответит.</p>}
+        {p.cards.flank > 0 && <p className="forecast__note">«Обходной манёвр»: +{p.cards.flank} к атаке за удары с фланга и с тыла.</p>}
         {p.overrun > 0 && <p className="forecast__note">Танки давят пехоту: +{p.overrun} к атаке — на клетке нет ни ПТ-пушек, ни техники.</p>}
         {p.overrunPossible > 0 && (
           <p className="forecast__note">Если под рубашками нет ПТ-пушек и техники, танки задавят пехоту: ещё +{p.overrunPossible} к атаке.</p>
@@ -835,16 +893,25 @@ function FireBlock({ game, view, target, fireIds, onFire, onCancelAttack }: Game
   );
 }
 
-function CardBlock({ game, view, uid, cardTargets, cardBlock, onPlayCard, onDiscardCard, onClear }: GamePanelProps & { uid: string }) {
+const CARD_AIM: Record<string, string> = {
+  smoke: 'Выберите свою клетку с ротами.',
+  digIn: 'Выберите свою клетку с пехотой.',
+  shootAndScoot: 'Выберите клетку с батареей, которая уже стреляла.',
+  breakthrough: 'Выберите клетку с ротами, которые уже действовали.',
+  fireRaid: 'Выберите клетку противника.',
+  scouts: 'Выберите середину квадрата 3×3.',
+};
+
+function CardBlock({ game, view, uid, cardTarget, cardTargets, cardBlock, onPlayCard, onDiscardCard, onClear }: GamePanelProps & { uid: string }) {
   const side = view.active;
   const card = view.hand.find((c) => c.uid === uid);
   if (!card) return null;
   const def = CARDS[card.cardId];
   const info = cardInfo(view, side, card);
   const cost = cardCost(game, side, card);
-  const targeted = def.type === 'unit' || card.cardId === 'smoke' || card.cardId === 'digIn';
-  let hint: string;
-  if (def.type === 'reaction') hint = 'Реакцию играют в ход противника, когда он атакует вашу клетку: окно появится само.';
+  const aimed = TARGETED_TACTICS.includes(card.cardId);
+  let hint: string | null = null;
+  if (def.type === 'reaction') hint = 'Сама появится в окне, когда противник атакует вашу клетку. Там же будет точный исход боя с ней и без неё.';
   else if (cardBlock) hint = cardBlock;
   else if (def.type === 'unit') {
     hint =
@@ -853,40 +920,37 @@ function CardBlock({ game, view, uid, cardTargets, cardBlock, onPlayCard, onDisc
         : info.category === 'aircraft'
           ? 'Самолёт — на свой работающий аэродром со свободным местом. В этот ход он не летает.'
           : 'Выберите подсвеченную клетку: тыл, КП, станция или клетка без соседства с противником.';
-  } else if (targeted) hint = card.cardId === 'smoke' ? 'Выберите свою клетку с ротами.' : 'Выберите свою клетку с пехотой без окопа.';
-  else hint = 'Тактика без цели: действует сразу, приказ не тратит.';
+  } else if (aimed && !cardTarget) hint = `${CARD_AIM[card.cardId]} Подходящих: ${cardTargets}.`;
+  const now = def.type === 'tactic' && !cardBlock ? cardNow(game, view, card.cardId, cardTarget) : [];
 
   return (
     <section className="gpanel__cardsel">
-      <div className="tilehead">
-        {info.art ? (
-          <span className="tilehead__thumb tilehead__thumb--card" style={{ backgroundImage: `url(${info.art})` }} aria-hidden="true" />
-        ) : (
-          <span className={`tilehead__thumb tilehead__thumb--${def.type}`} aria-hidden="true">
-            {def.type === 'tactic' ? 'Т' : 'Р'}
-          </span>
-        )}
-        <div className="tilehead__text">
-          <h2>{info.title}</h2>
-          <p>
-            {info.sub} · {card.free ? 'эшелон, бесплатно' : `цена ${cost} ⛽ из ${view.sides[side].supply}`}
-          </p>
+      <div className="cardsel">
+        <div className="cardsel__card">
+          {def.type === 'unit' ? <UnitCard nation={view.sides[side].nation} role={def.unitId!} width={null} /> : <PlayCard cardId={card.cardId} cost={cost} />}
         </div>
-        <button className="gpanel__close" onClick={onClear} aria-label="Отложить карту" title="Отложить карту">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-          </svg>
-        </button>
+        <div className="cardsel__text">
+          <CloseButton label="Отложить карту" onClick={onClear} />
+          <h2>{info.title}</h2>
+          <p className="cardsel__sub">
+            {info.sub} · {card.free ? 'эшелон, бесплатно' : cost === 0 ? 'бесплатно' : `${cost} ⛽ из ${view.sides[side].supply}`}
+          </p>
+          <p className="gpanel__rule">{info.text}</p>
+        </div>
       </div>
-      <p className="gpanel__rule">{info.text}</p>
-      <p className={cardBlock && def.type !== 'reaction' ? 'gpanel__warn' : 'gpanel__hint'}>
-        {hint}
-        {targeted && !cardBlock && def.type !== 'reaction' && ` Подходящих клеток: ${cardTargets}.`}
-      </p>
+      {now.length > 0 && (
+        <div className="cardsel__now">
+          <h3>{cardTarget ? `Если сыграть на ${cardTarget}` : 'Сейчас'}</h3>
+          {now.map((l) => (
+            <p key={l}>{l}</p>
+          ))}
+        </div>
+      )}
+      {hint && <p className={cardBlock && def.type !== 'reaction' ? 'gpanel__warn' : 'gpanel__do'}>{hint}</p>}
       <div className="gpanel__actions">
-        {!targeted && def.type === 'tactic' && (
+        {def.type === 'tactic' && (!aimed || cardTarget) && (
           <button className="btn btn--attack" disabled={!!cardBlock} onClick={onPlayCard}>
-            Разыграть · {cost} ⛽
+            Разыграть{cardTarget ? ` на ${cardTarget}` : ''} · {cost} ⛽
           </button>
         )}
         <button className="btn" onClick={onDiscardCard} title="Сбросить карту, чтобы освободить руку">
@@ -905,13 +969,14 @@ const FORT_NOTES: Record<FortId, string> = {
   obstacle: 'технике вход запрещён',
 };
 
-function SetupBlock({ game, view, fortTool, onFortTool, onAutoSetup }: GamePanelProps) {
+function SetupBlock({ game, view, fortTool, onFortTool, onAutoSetup, onRecall, onClear }: GamePanelProps) {
   const side = view.active;
   const left = fortPointsOf(game) - fortPointsUsed(game);
   return (
     <section className="gpanel__setup">
       {side === 'defender' && (
         <div className="forts">
+          {onRecall && <CloseButton label="Вернуться к ротам" onClick={onClear} />}
           <h3>
             Укрепления · осталось {left} из {fortPointsOf(game)}
           </h3>
@@ -935,13 +1000,17 @@ function SetupBlock({ game, view, fortTool, onFortTool, onAutoSetup }: GamePanel
         </div>
       )}
       <p className="gpanel__hint">
-        {side === 'defender'
-          ? 'Роты: нажмите на свою клетку, затем на жёлтую — куда поставить. Укрепления: выберите тип и нажмите на свою клетку, второе нажатие снимает. Атакующий вашей расстановки не видит.'
-          : 'Нажмите на свою клетку, чтобы выбрать роты, затем на жёлтую — куда их поставить. После расстановки будет артподготовка.'}
+        {onRecall
+          ? 'Выберите укрепление и нажмите на свою клетку; второе нажатие снимает. Противник вашей расстановки не видит.'
+          : side === 'defender'
+            ? 'Роты: нажмите на свою клетку, затем на жёлтую — куда поставить. Укрепления: выберите тип и нажмите на свою клетку, второе нажатие снимает. Атакующий вашей расстановки не видит.'
+            : 'Нажмите на свою клетку, чтобы выбрать роты, затем на жёлтую — куда их поставить. После расстановки будет артподготовка.'}
       </p>
-      <button className="btn btn--ghost-dark" onClick={onAutoSetup}>
-        Авто-расстановка
-      </button>
+      {!onRecall && (
+        <button className="btn btn--ghost-dark" onClick={onAutoSetup}>
+          Авто-расстановка
+        </button>
+      )}
     </section>
   );
 }
@@ -956,16 +1025,19 @@ function SortieBlock({ game, view, target, picked, onSortie, onCancelAttack }: G
   const { row, col } = keyToCoord(target);
   const tile = view.map.tiles[row * 8 + col];
   const terrain = TERRAIN[tile.terrain];
-  const planes = view.units.filter((u) => picked.includes(u.id) && !isFighterV(view, u));
+  const planes = view.units.filter((u) => picked.includes(u.id));
   const roles = planes.map((p) => unitDef(view, { side, role: p.role! }));
   const tc = keyToCoord(target);
   // Линии патруля видны обеим сторонам: чужие истребители над целью перехватят, свои — прикроют.
   const enemyFighters = interceptors(game, enemy, target);
-  const escorts = interceptors(game, side, target);
+  const escorts = [...planes.filter((u) => isFighterV(view, u)), ...interceptors(game, side, target).filter((u) => !picked.includes(u.id))];
+  const onlyFighters = roles.every((r) => r.airRole === 'fighter');
+  const strikes = roles.some((r) => r.airRole !== 'recon');
   const penalty = airPenalty(view);
   const near = new Set([target, ...neighbors(tc).map(coordToKey)]);
   const flak = view.units.filter(
-    (u) => u.side === enemy && u.role && near.has(u.at) && unitDef(view, { side: enemy, role: u.role }).traits?.includes('antiair'),
+    (u) =>
+      u.side === enemy && u.role && near.has(u.at) && !isSuppressed(view, u.at) && unitDef(view, { side: enemy, role: u.role }).traits?.includes('antiair'),
   );
   const enemies = view.units.filter((u) => u.at === target && u.side === enemy && !isPlane(view, u));
   const cover = terrain.cover + (tile.forts.includes('trench') ? 1 : 0) + (tile.forts.includes('bunker') ? 1 : 0);
@@ -974,6 +1046,7 @@ function SortieBlock({ game, view, target, picked, onSortie, onCancelAttack }: G
     if (r.airRole === 'recon') return `${r.title}: откроет квадрат 2×2 от ${target} вправо и вверх`;
     if (r.airRole === 'bomber' && object)
       return `${r.title}: разрушит объект (${terrain.name.toLowerCase()}) + ${Math.max(1, 2 - cover - penalty)} урона ротам`;
+    if (r.airRole === 'fighter') return `${r.title}: прочешет клетку из пулемётов, −${STRAFE_DAMAGE} прочности`;
     const vehicles = enemies.some((u) => u.role && unitDef(view, { side: enemy, role: u.role }).kind === 'vehicle');
     const dmg = Math.max(1, (r.strike ?? 0) + (r.airRole === 'attack' && vehicles ? 2 : 0) - cover - penalty);
     return `${r.title}: ${dmg} урона${r.airRole === 'attack' && vehicles ? ', сначала по технике' : ''}`;
@@ -981,13 +1054,20 @@ function SortieBlock({ game, view, target, picked, onSortie, onCancelAttack }: G
 
   return (
     <section className="gpanel__attack">
-      <h2 className="panel__title">Вылет на {target}</h2>
+      <h2 className="panel__title">
+        {onlyFighters ? 'Штурмовка' : 'Вылет на'} {target}
+      </h2>
       <p className="gpanel__facts">
         {terrain.name}
         {cover > 0 && ` · укрытие −${cover}`}
       </p>
       <div className="forecast forecast--air">
         <ul className="forecast__effects forecast__effects--first">
+          {strikes && (
+            <li>
+              <b>Клетка будет подавлена: оборона −{RULES.combat.suppressed}</b>, батареи и зенитки там замолчат до конца следующего хода противника
+            </li>
+          )}
           {lines.map((l, i) => (
             <li key={i}>{l}</li>
           ))}
@@ -996,25 +1076,29 @@ function SortieBlock({ game, view, target, picked, onSortie, onCancelAttack }: G
           <p className={enemyFighters.length > escorts.length ? 'forecast__risk' : 'forecast__note'}>
             Над целью патруль противника: {enemyFighters.map((f) => unitDef(game, f).title).join(', ')}.{' '}
             {escorts.length >= enemyFighters.length
-              ? `Ваши истребители на этой линии (${escorts.length}) примут бой на себя.`
+              ? `Ваши истребители (${escorts.length}) примут бой на себя: обе стороны получат урон.`
               : escorts.length > 0
-                ? `Ваших истребителей на этой линии ${escorts.length} — остальные перехватчики ударят по самолётам.`
+                ? `Ваших истребителей ${escorts.length} — остальные перехватчики ударят по самолётам.`
                 : 'Прикрытия нет — перехватчик ударит по самому дорогому самолёту. Поставьте свой истребитель на эту линию или выберите цель вне патруля.'}
           </p>
         ) : (
           <p className="forecast__note">Над целью нет патруля противника — перехвата не будет.</p>
         )}
-        {flak.length > 0 && <p className="forecast__note">Зенитки у цели: {flak.length} — каждая бьёт по 1 каждому ударному самолёту.</p>}
+        {flak.length > 0 && <p className="forecast__note">Зенитки у цели: {flak.length} — каждая бьёт по 1 каждому самолёту.</p>}
         {penalty > 0 && (
           <p className="forecast__note">
             {view.weather === 'rain' && part2(view) ? 'Ночь и дождь' : part2(view) ? 'Ночь' : 'Дождь'}: урон авиаудара −{penalty}.
           </p>
         )}
-        <p className="forecast__note">Один вылет за ход: к вашему следующему ходу самолёты снова готовы.</p>
+        <p className="forecast__note">
+          {planes.some((u) => u.patrol)
+            ? 'До вашего следующего хода истребитель не прикрывает свою линию патруля, потом вернётся сам.'
+            : 'Один вылет за ход: к вашему следующему ходу самолёты снова готовы.'}
+        </p>
       </div>
       <div className="gpanel__actions">
         <button className="btn btn--attack btn--air" onClick={onSortie}>
-          Вылет · 1 приказ
+          {onlyFighters ? 'Штурмовать' : 'Вылет'} · 1 приказ
         </button>
         <button className="btn" onClick={onCancelAttack}>
           Отмена

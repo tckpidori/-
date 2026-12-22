@@ -264,3 +264,46 @@
 .ucard.is-destroyed .ucard__art {
   filter: grayscale(1) brightness(0.5);
 }
+
+/* Тактики и ответы: на карте только название и суть, поэтому шрифт крупнее. */
+.ucard--play {
+  --nation: var(--cat-tactic, #8a7a3c);
+  font-size: calc(var(--card-w) / 13.5);
+}
+
+.ucard--reaction {
+  --nation: var(--cat-reaction, #7a4a8a);
+}
+
+.ucard--play .ucard__head {
+  padding: 0.7em 0.7em 0;
+}
+
+.ucard--play .ucard__cost {
+  width: 1.9em;
+  height: 2.15em;
+}
+
+.ucard--play .ucard__titles {
+  padding-right: 0;
+}
+
+.ucard--play .ucard__title {
+  font-size: 1.32em;
+  line-height: 1.05;
+  hyphens: auto;
+}
+
+.ucard--play .ucard__foot {
+  padding: 0 0.8em 0.8em;
+}
+
+.ucard__effect {
+  margin: 0;
+  font-family: 'Oswald', sans-serif;
+  font-weight: 600;
+  font-size: 1.25em;
+  line-height: 1.18;
+  color: #ffdf94;
+  text-shadow: 0 0.08em 0.25em #000;
+}

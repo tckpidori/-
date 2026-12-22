@@ -9,7 +9,6 @@ import { rearRow, suppliedTiles } from './supply';
 import type { FortId, Side, Tile, UnitDef } from './types';
 import {
   enemyOf,
-  isFlankTile,
   isNight,
   isSmoked,
   airPenalty,
@@ -24,8 +23,10 @@ import {
   unitDefense,
   overrunBonus,
   angleBonus,
+  cardAttackBonus,
   type Action,
   type AttackAction,
+  type Bench,
   type AirfieldState,
   type CardInst,
   type EngineerTask,
@@ -59,9 +60,10 @@ export function ordersFor(state: GameState, side: Side): number {
   return RULES.baseOrders + posts * RULES.ordersPerCommandPost;
 }
 
-/** Сколько рот сторона может выложить из руки за этот ход: Оборона по чётным суткам — больше. */
-export function deployLimit(state: Pick<GameState, 'round'>, side: Side): number {
-  return side === 'defender' && timeOf(state).day % 2 === 0 ? RULES.deployPerTurnDefenderEven : RULES.deployPerTurn;
+/** Сколько рот сторона может выложить из руки за этот ход: Оборона по чётным суткам — больше, «Подход резервов» — ещё на одну. */
+export function deployLimit(state: Pick<GameState, 'round' | 'effects'>, side: Side): number {
+  const base = side === 'defender' && timeOf(state).day % 2 === 0 ? RULES.deployPerTurnDefenderEven : RULES.deployPerTurn;
+  return base + (state.effects.extraDeploys ?? 0);
 }
 
 /** Выложить из руки за этот ход больше нельзя. */
@@ -88,7 +90,9 @@ export interface NewGameOptions {
   setup?: boolean;
   /** Бой операции: сценария нет в общем списке, он сохраняется вместе с партией. */
   custom?: boolean;
-  /** Роты, которые выходят на поле с начала боя (вместо startLayout сценария). */
+  /** Ручная расстановка: наземные роты этой стороны ждут на лавке, игрок ставит их сам — не больше limit. */
+  bench?: Pick<Bench, 'side' | 'limit'>;
+  /** Роты, которые выходят на поле с начала боя (вместо startLayout сценария). Пустая клетка — у роты нет подсказки, куда встать. */
   companies?: (Pick<Unit, 'side' | 'role' | 'at'> & Partial<Pick<Unit, 'hp' | 'company' | 'veteran'>>)[];
 }
 
@@ -115,7 +119,7 @@ export function newGame(options: NewGameOptions = {}): GameState {
       defender: { hand: [], deck: [], reserve: [], discard: [] },
     },
     nextCard: 1,
-    effects: { nightAttack: { attacker: 0, defender: 0 }, flankOrders: 0, scoot: null, smoke: {} },
+    effects: { nightAttack: { attacker: 0, defender: 0 }, flank: null, smoke: {} },
     pending: null,
     stats: { lost: { attacker: 0, defender: 0 }, cauldron: 0 },
     map: parseScenarioMap(scenario),
@@ -145,9 +149,11 @@ export function newGame(options: NewGameOptions = {}): GameState {
       }
     }
   }
+  if (options.bench) state.bench = { ...options.bench, units: [] };
   for (const c of options.companies ?? []) {
     const unit = addUnit(state, c.side, c.role, c.at, false);
-    unit.home = c.at;
+    if (c.at) unit.home = c.at;
+    if (state.bench?.side === c.side && !isAircraft(state, unit)) state.bench.units.push(state.units.pop()!);
     if (c.hp !== undefined) unit.hp = c.hp;
     if (c.company) unit.company = c.company;
     if (c.veteran) unit.veteran = true;
@@ -159,7 +165,8 @@ export function newGame(options: NewGameOptions = {}): GameState {
     const c = state.cards[side];
     c.deck = shuffle(state, expandDeck((scenario.decks ?? MAIN_DECK)[side]));
     c.reserve = scenario.decks ? [] : shuffle(state, expandDeck(RESERVE_DECK[side]));
-    draw(state, side, RULES.startHand, 'main');
+    // Колода игрока соберётся, когда он решит, кто остаётся в резерве.
+    if (state.bench?.side !== side) draw(state, side, RULES.startHand, 'main');
   }
   if (options.setup) {
     state.active = 'defender';
@@ -214,8 +221,8 @@ function startTurn(state: GameState) {
       u.moved = false;
     }
   }
-  state.effects.flankOrders = 0;
   state.effects.deploys = 0;
+  state.effects.extraDeploys = 0;
   const { day, part } = timeOf(state);
   const parts = ['утро', 'день', 'ночь'];
   if (part === 0) arriveEchelons(state, side, day);
@@ -307,22 +314,18 @@ function arriveEchelons(state: GameState, side: Side, day: number) {
   }
 }
 
-/* — Приказы с учётом «Обходного манёвра» — */
+/* — Приказы — */
 
 /** Хватает ли приказов на активацию клеток (по одному на клетку). */
 export function ordersAvailable(state: GameState, keys: string[]): boolean {
   if (state.phase === 'prep') return true;
-  const flank = Math.min(state.effects.flankOrders, keys.filter(isFlankTile).length);
-  return state.sides[state.active].orders + flank >= keys.length;
+  return state.sides[state.active].orders >= keys.length;
 }
 
 function spendOrders(state: GameState, keys: string[]) {
   if (state.phase === 'prep') return;
   if (!ordersAvailable(state, keys)) throw new Error(keys.length > 1 ? `Нужно приказов: ${keys.length}` : 'Нет приказов');
-  for (const k of keys) {
-    if (isFlankTile(k) && state.effects.flankOrders > 0) state.effects.flankOrders -= 1;
-    else state.sides[state.active].orders -= 1;
-  }
+  state.sides[state.active].orders -= keys.length;
 }
 
 /* — Боевой дух и победа (10) — */
@@ -723,24 +726,39 @@ export interface CombatResult {
 function resolveAttack(state: GameState, action: AttackAction, reaction: string | null) {
   const side = state.active;
   const enemy = enemyOf(side);
-  const { units, sources, target } = attackGroup(state, action);
+  const { units: group, sources, target } = attackGroup(state, action);
+  let units = group;
   const supplied = { [side]: suppliedTiles(state.map, side), [enemy]: suppliedTiles(state.map, enemy) } as Record<Side, Set<string>>;
   const defenders = groundAt(state, action.target).filter((u) => u.side === enemy);
-  const vehicles = hasKind(state, units, 'vehicle');
   const names = units.map((u) => unitDef(state, u).title).join(', ');
 
   spendOrders(state, sources);
   for (const u of units) u.acted = true;
 
-  // «Отход на запасные позиции»: защитники уходят до боя, атакующий занимает клетку без потерь.
+  // «Отход на запасные позиции»: защитники уходят до боя без потерь и оставляют за собой мины.
   if (reaction === 'fallBack') {
     for (const u of units) reveal(state, u);
     log(state, `${names} атакуют ${action.target}: Оборона отходит на запасные позиции.`);
     retreat(state, defenders, action.target, supplied[enemy]);
+    if (!target.forts.includes('mines')) target.forts.push('mines');
     if (action.occupy !== false) occupy(state, units, target);
     return;
   }
 
+  // «Контратака»: защитники бьют первыми, погибшие в атаке уже не участвуют.
+  if (reaction === 'counterattack') {
+    for (const u of units) reveal(state, u);
+    distribute(state, units, COUNTERATTACK_DAMAGE);
+    log(state, `Контратака на ${action.target}: атакующие теряют ${COUNTERATTACK_DAMAGE} прочности ещё до боя.`);
+    units = units.filter((u) => u.hp > 0);
+    removeDead(state, 'контратака');
+    if (units.length === 0) {
+      log(state, `${names} атакуют ${action.target}: атака сорвана контратакой.`);
+      return;
+    }
+  }
+
+  const vehicles = hasKind(state, units, 'vehicle');
   const night = hasNightAttack(state, side);
   const ownSupport = supportUnits(state, side, action.target);
   const enemySupport = RULES.combat.defenseSupport ? supportUnits(state, enemy, action.target) : [];
@@ -750,6 +768,7 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
     units.map((u) => u.at),
     action.target,
   );
+  const cards = cardAttackBonus(state, side, units.length, angle);
   const supportSum = (list: Unit[]) =>
     Math.min(
       RULES.combat.supportCap,
@@ -760,8 +779,9 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
     supportSum(ownSupport) +
     overrun +
     angle.attack +
-    (night ? 1 : 0);
-  const reactionBonus = reaction === 'noStepBack' ? 2 : reaction === 'barrage' ? 3 : reaction === 'counterattack' ? 1 : 0;
+    cards.surprise +
+    cards.flank;
+  const reactionBonus = reaction ? (REACTION_DEFENSE[reaction] ?? 0) : 0;
   const defense =
     defenseValue(state, defenders, target, vehicles, supplied[enemy].has(action.target), isSuppressed(state, action.target)) +
     supportSum(enemySupport) +
@@ -781,6 +801,8 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
     overrun ? `танки давят пехоту +${overrun}` : '',
     angle.flank ? `с фланга +${angle.flank * RULES.combat.flank}` : '',
     angle.rear ? `с тыла +${angle.rear * RULES.combat.rear}` : '',
+    cards.surprise ? `внезапная атака +${cards.surprise}` : '',
+    cards.flank ? `обходной манёвр +${cards.flank}` : '',
   ].filter(Boolean);
   const attackNote = attackNotes.length ? ` (${attackNotes.join(', ')})` : '';
   log(
@@ -796,20 +818,19 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
     // Разбитая атака — каждая рота −1; отбитая — на всех вместе по 1 HP на каждые две роты.
     if (outcome === 'routedAttack') for (const u of units) damage(state, u, 1);
     else distribute(state, units, Math.ceil(units.length / RULES.combat.repelledPer));
-    for (const u of units) {
-      if (reaction === 'counterattack') damage(state, u, 1);
-      u.battered = true;
-    }
+    for (const u of units) u.battered = true;
     // Отбитая атака всё равно бьёт по обороне: 1 урона самой ценной роте.
     if (outcome === 'repelled') distribute(state, defenders, 1);
     for (const s of sources) state.suppressed[s] = nextTurnOf(state, side);
-    removeDead(state, reaction === 'counterattack' ? 'контратака' : OUTCOME_NAMES[outcome]);
+    removeDead(state, OUTCOME_NAMES[outcome]);
     return;
   }
 
   // Оборона сломлена или разгром.
   // Удар с тыла: защитники теряют больше.
-  const loss = (outcome === 'rout' ? 2 : 1) + (angle.rear > 0 ? RULES.combat.rearDamage : 0);
+  const full = (outcome === 'rout' ? 2 : 1) + (angle.rear > 0 ? RULES.combat.rearDamage : 0);
+  // «Ни шагу назад»: каждая рота теряет не больше 1.
+  const loss = reaction === 'noStepBack' ? 1 : full;
   for (const d of defenders) {
     damage(state, d, loss);
     if (outcome === 'broken') d.battered = true;
@@ -857,11 +878,17 @@ function occupy(state: GameState, units: Unit[], target: Tile) {
 
 /* — Реакции (4.3) — */
 
+/** Сколько реакция добавляет к обороне. */
+export const REACTION_DEFENSE: Record<string, number> = { noStepBack: 2, barrage: 3, counterattack: 1 };
+/** Сколько прочности «Контратака» снимает с атакующих до боя. */
+export const COUNTERATTACK_DAMAGE = 2;
+
 /** Почему Оборона не может сыграть реакцию на эту атаку (или null). */
 export function reactionBlock(state: GameState, card: CardInst, action: AttackAction): string | null {
   const side = enemyOf(state.active);
   const def = CARDS[card.cardId];
   if (def.type !== 'reaction') return 'Это не реакция';
+  if (hasNightAttack(state, state.active)) return 'Внезапная атака: ответить нельзя';
   if (cardCost(state, side, card) > state.sides[side].supply) return 'Не хватает снабжения';
   if (card.cardId === 'barrage' && supportUnits(state, side, action.target).length === 0) {
     return 'Нет своей батареи в дальности со свободной поддержкой';
@@ -929,12 +956,14 @@ export function computeCombat(state: GameState, action: AttackAction): CombatRes
     units.map((u) => u.at),
     action.target,
   );
+  const cards = cardAttackBonus(state, side, units.length, angle);
   const attack =
     units.reduce((sum, u) => sum + unitAttackValue(state, u, target, ownSupply.has(u.at), night, isSuppressed(state, u.at)), 0) +
     attackSupport +
     overrunBonus(state, units, defenders, target) +
     angle.attack +
-    (night ? 1 : 0);
+    cards.surprise +
+    cards.flank;
   const defense =
     defenseValue(
       state,
@@ -1246,14 +1275,13 @@ function repairAirfields(state: GameState, side: Side) {
   }
 }
 
-function airGroup(state: GameState, unitIds: string[], strike = true): Unit[] {
+function airGroup(state: GameState, unitIds: string[]): Unit[] {
   if (unitIds.length === 0) throw new Error('Не выбраны самолёты');
   const group = unitIds.map((id) => findUnit(state, id));
   for (const u of group) {
     if (!isAircraft(state, u)) throw new Error(`${unitDef(state, u).title} — не самолёт`);
     if (u.side !== state.active) throw new Error('Это не ваши самолёты');
     if (u.at !== group[0].at) throw new Error('Вылетают самолёты одного аэродрома');
-    if (strike && unitDef(state, u).airRole === 'fighter') throw new Error('Истребители не летают в налёт — назначьте им линию патруля');
     if (u.acted) throw new Error(`${unitDef(state, u).title} уже действовал в этот ход`);
   }
   return group;
@@ -1288,16 +1316,15 @@ export function sortieTargets(state: GameState, unitIds: string[], visible?: Set
   return out;
 }
 
-/** Истребители противника, которые могут перехватить налёт на клетку. */
 /** Радиус самолёта с учётом облачности. */
 export function airRadius(state: GameState, u: Unit): number {
   return (unitDef(state, u).radius ?? 0) - (state.weather === 'cloudy' || state.weather === 'fog' ? 1 : 0);
 }
 
-/** Истребители стороны, которые сейчас в воздухе: линия назначена, аэродром работает. */
+/** Истребители стороны, которые сейчас на линии: патруль назначен, аэродром работает, на штурмовку не улетали. */
 export function patrolsOf(state: GameState, side: Side): Unit[] {
   return state.units.filter((u) => {
-    if (u.side !== side || !u.patrol || u.hp <= 0 || unitDef(state, u).airRole !== 'fighter') return false;
+    if (u.side !== side || !u.patrol || u.hp <= 0 || (u.awayUntil ?? 0) >= state.turn || unitDef(state, u).airRole !== 'fighter') return false;
     const af = airfieldAt(state, u.at);
     return !!af && airfieldWorks(state, af, side);
   });
@@ -1330,8 +1357,9 @@ function resolveSortie(state: GameState, action: SortieAction) {
   if (!sortieTargets(state, action.unitIds).has(action.target)) throw new Error(`Самолёты не могут лететь на ${action.target}`);
   spendOrders(state, [group[0].at]);
 
-  // Прикрытие — свои истребители, чья линия патруля проходит через цель.
-  const escorts = interceptors(state, side, action.target);
+  // Прикрытие — истребители самой группы и те, чья линия патруля проходит через цель.
+  const fighters = group.filter((u) => unitDef(state, u).airRole === 'fighter');
+  const escorts = [...fighters, ...interceptors(state, side, action.target).filter((u) => !group.includes(u))];
   const strikers = group;
   const names = group.map((u) => unitDef(state, u).title).join(', ');
   log(state, `Вылет: ${names} → ${action.target}.`);
@@ -1354,15 +1382,16 @@ function resolveSortie(state: GameState, action: SortieAction) {
     }
   });
 
-  // 2. ПВО у цели и рядом.
+  // 2. ПВО у цели и рядом. Подавленные зенитки молчат.
   const near = new Set([action.target, ...neighbors(keyToCoord(action.target)).map(coordToKey)]);
-  const flak = state.units.filter((u) => u.side === enemy && near.has(u.at) && unitDef(state, u).traits?.includes('antiair'));
+  const flak = state.units.filter((u) => u.side === enemy && near.has(u.at) && !isSuppressed(state, u.at) && unitDef(state, u).traits?.includes('antiair'));
   for (const _ of flak) for (const p of strikers) if (p.hp > 0) damage(state, p, 1);
-  if (flak.length) log(state, `Зенитки бьют по самолётам: ${flak.length} × 1 урона каждому ударному.`);
+  if (flak.length) log(state, `Зенитки бьют по самолётам: ${flak.length} × 1 урона каждому.`);
 
   // 3. Удар выживших.
   const target = tileOf(state, action.target);
   const victims = groundAt(state, action.target).filter((u) => u.side === enemy);
+  const hpBefore = victims.reduce((sum, u) => sum + Math.max(0, u.hp), 0);
   const cover = TERRAIN[target.terrain].cover + (target.forts.includes('trench') ? 1 : 0) + (target.forts.includes('bunker') ? 1 : 0);
   let struck = false;
   for (const p of strikers) {
@@ -1378,6 +1407,11 @@ function resolveSortie(state: GameState, action: SortieAction) {
       continue;
     }
     struck = true;
+    // Истребитель прочёсывает клетку из пулемётов: урон малый, главное — прижать.
+    if (def.airRole === 'fighter') {
+      distribute(state, victims, STRAFE_DAMAGE, action.target);
+      continue;
+    }
     if (def.airRole === 'bomber' && (INFRASTRUCTURE.includes(target.terrain) || airfieldAt(state, action.target))) {
       distribute(state, victims, Math.max(1, 2 - cover - airPenalty(state)), action.target);
       heavyHit(state, action.target, true);
@@ -1396,21 +1430,29 @@ function resolveSortie(state: GameState, action: SortieAction) {
       distribute(state, victims, dmg, action.target);
     }
   }
-  if (struck && target.owner) state.suppressed[action.target] = nextTurnOf(state, target.owner);
+  if (struck && target.owner) {
+    state.suppressed[action.target] = nextTurnOf(state, target.owner);
+    const dealt = hpBefore - victims.reduce((sum, u) => sum + Math.max(0, u.hp), 0);
+    log(state, `Налёт на ${action.target}: снято ${dealt}, клетка подавлена — оборона −${RULES.combat.suppressed}.`);
+  }
   const scar = struck ? scarAt(state, action.target) : null;
-  if (scar) scar.craters += 3;
+  if (scar) scar.craters += fighters.length === group.length ? 1 : 3;
 
-  // 4. Один вылет за ход: к следующему своему ходу самолёты снова готовы.
+  // 4. Один вылет за ход: к следующему своему ходу самолёты снова готовы. Истребитель до тех пор не на линии.
   for (const p of group) p.acted = true;
+  for (const p of fighters) p.awayUntil = state.turn + 1;
   removeDead(state, 'авиаудар и воздушный бой');
 }
+
+/** Сколько прочности снимает штурмовка истребителя — укрытия её не уменьшают. */
+export const STRAFE_DAMAGE = 1;
 
 /** Куда можно перебазировать самолёты. */
 export function rebaseTargets(state: GameState, unitIds: string[]): Set<string> {
   const out = new Set<string>();
   let group: Unit[];
   try {
-    group = airGroup(state, unitIds, false);
+    group = airGroup(state, unitIds);
   } catch {
     return out;
   }
@@ -1424,7 +1466,7 @@ export function rebaseTargets(state: GameState, unitIds: string[]): Set<string> 
 }
 
 function resolveRebase(state: GameState, unitIds: string[], to: string) {
-  const group = airGroup(state, unitIds, false);
+  const group = airGroup(state, unitIds);
   if (!rebaseTargets(state, unitIds).has(to)) throw new Error(`Нельзя перебазироваться на ${to}`);
   const from = group[0].at;
   for (const p of group) {
@@ -1447,22 +1489,69 @@ function purgeDecoys(state: GameState, seenBy: (unit: Unit) => boolean) {
 
 /* — Тактики (4.2) — */
 
-/** Клетки-цели тактики (для дыма и «Окопаться»); пустое множество — тактика без цели. */
-export function tacticTargets(state: GameState, cardId: string): Set<string> {
+/** Тактики, которым нужна клетка-цель. */
+export const TARGETED_TACTICS = ['smoke', 'digIn', 'shootAndScoot', 'breakthrough', 'fireRaid', 'scouts'];
+
+/** Сколько прочности снимает «Артналёт» — укрытия не спасают. */
+export const FIRE_RAID_DAMAGE = 2;
+
+/** Клетка и её соседи. */
+const around = (key: string) => [key, ...neighbors(keyToCoord(key)).map(coordToKey)];
+
+/** Клетка и всё вокруг неё: квадрат 3×3 в пределах карты. */
+function square(key: string): string[] {
+  const c = keyToCoord(key);
+  const out: string[] = [];
+  for (let row = c.row - 1; row <= c.row + 1; row++)
+    for (let col = c.col - 1; col <= c.col + 1; col++) if (row >= 0 && col >= 0 && row < 8 && col < 8) out.push(coordToKey({ col, row }));
+  return out;
+}
+
+/** Батарея, которой «Смена огневой позиции» вернёт ход. */
+const spentBattery = (state: GameState, u: Unit) => isBattery(state, u) && (u.acted || u.moved || u.reloadUntil >= state.turn);
+/** Рота, которой «Развить успех» вернёт ход. */
+const spentCompany = (state: GameState, u: Unit) => u.acted && ['infantry', 'vehicle', 'gun'].includes(unitDef(state, u).kind);
+
+/** Клетки-цели тактики; пустое множество — играть некуда (или карта без цели). */
+export function tacticTargets(state: GameState, cardId: string, visible?: Set<string>): Set<string> {
   const side = state.active;
   const out = new Set<string>();
+  const seen = cardId === 'fireRaid' ? (visible ?? visibleTilesOf(state, side)) : null;
   for (const t of state.map.tiles) {
     const key = coordToKey(t.coord);
-    if (t.owner !== side) continue;
-    if (cardId === 'smoke' && groundAt(state, key).some((u) => u.side === side)) out.add(key);
-    if (cardId === 'digIn' && !t.forts.includes('trench') && groundAt(state, key).some((u) => u.side === side && unitDef(state, u).kind === 'infantry')) {
-      out.add(key);
+    if (cardId === 'scouts') {
+      if (t.owner !== side) out.add(key);
+      continue;
     }
+    if (cardId === 'fireRaid') {
+      // Только туда, где видно противника: по пустому полю карту тратить незачем.
+      if (!isSmoked(state, key) && seen!.has(key) && groundAt(state, key).some((u) => u.side !== side)) out.add(key);
+      continue;
+    }
+    if (t.owner !== side) continue;
+    const own = groundAt(state, key).filter((u) => u.side === side);
+    if (cardId === 'smoke' && own.length > 0) out.add(key);
+    if (cardId === 'digIn' && canDigIn(state, key, side)) out.add(key);
+    if (cardId === 'shootAndScoot' && !isSuppressed(state, key) && own.some((u) => spentBattery(state, u))) out.add(key);
+    if (cardId === 'breakthrough' && own.some((u) => spentCompany(state, u))) out.add(key);
   }
   return out;
 }
 
-export const TARGETED_TACTICS = ['smoke', 'digIn'];
+function canDigIn(state: GameState, key: string, side: Side): boolean {
+  const t = tileOf(state, key);
+  if (t.owner !== side || t.forts.includes('trench') || ['bridge', 'pontoon'].includes(t.terrain)) return false;
+  return groundAt(state, key).some((u) => u.side === side && unitDef(state, u).kind === 'infantry');
+}
+
+/** Какие клетки накроет тактика, если сыграть её на target: для подсветки и для самого розыгрыша. */
+export function tacticArea(state: GameState, cardId: string, target: string): string[] {
+  const side = state.active;
+  if (cardId === 'smoke') return around(target).filter((k) => tileOf(state, k).owner === side);
+  if (cardId === 'digIn') return around(target).filter((k) => canDigIn(state, k, side));
+  if (cardId === 'scouts') return square(target);
+  return [target];
+}
 
 function playTactic(state: GameState, uid: string, target?: string) {
   const side = state.active;
@@ -1473,50 +1562,79 @@ function playTactic(state: GameState, uid: string, target?: string) {
   const cost = cardCost(state, side, card);
   if (s.supply < cost) throw new Error(`Не хватает снабжения: нужно ${cost}`);
   if (TARGETED_TACTICS.includes(card.cardId)) {
-    if (!target || !tacticTargets(state, card.cardId).has(target)) throw new Error(`«${def.name}»: выберите подходящую свою клетку`);
+    if (!target || !tacticTargets(state, card.cardId).has(target)) throw new Error(`«${def.name}»: выберите подходящую клетку`);
   }
   s.supply -= cost;
   // «Подход резервов» уходит из игры: иначе бесплатная карта добирала бы саму себя по кругу.
   spendCard(state, side, card, card.cardId === 'reserves');
-  const where = target ? ` на ${target}` : '';
-  log(state, `${SIDE_NAMES[side]} разыгрывает «${def.name}»${where}.`);
+  log(state, `${SIDE_NAMES[side]} разыгрывает «${def.name}»${target ? ` на ${target}` : ''}.`);
+  const area = target ? tacticArea(state, card.cardId, target) : [];
   switch (card.cardId) {
     case 'nightAttack':
       state.effects.nightAttack[side] = state.turn;
       break;
     case 'smoke':
       // До начала своего следующего хода.
-      state.effects.smoke[target!] = { side, until: state.turn + 1 };
+      for (const k of area) state.effects.smoke[k] = { side, until: state.turn + 1 };
       break;
     case 'digIn':
-      tileOf(state, target!).forts.push('trench');
+      for (const k of area) tileOf(state, k).forts.push('trench');
+      log(state, `Окопы вырыты: ${area.join(', ')}.`);
       break;
     case 'flank':
-      state.effects.flankOrders += 2;
+      s.orders += 2;
+      state.effects.flank = { turn: state.turn, side };
       break;
     case 'shootAndScoot':
-      state.effects.scoot = { turn: state.turn, side };
+      for (const u of groundAt(state, target!).filter((x) => spentBattery(state, x))) {
+        u.acted = false;
+        u.moved = false;
+        u.reloadUntil = 0;
+        u.firedTurn = 0;
+        log(state, `${unitDef(state, u).title} на ${target} снова готова.`, side);
+      }
       break;
-    case 'reserves':
-      draw(state, side, 2, 'main');
-      s.supply = Math.min(RULES.supplyCap, s.supply + 2);
+    case 'breakthrough':
+      for (const u of groundAt(state, target!).filter((x) => spentCompany(state, x))) {
+        u.acted = false;
+        u.moved = false;
+        log(state, `${unitDef(state, u).title} на ${target} снова в деле.`, side);
+      }
       break;
+    case 'fireRaid': {
+      const victims = groundAt(state, target!).filter((u) => u.side !== side);
+      const before = victims.reduce((sum, u) => sum + Math.max(0, u.hp), 0);
+      distribute(state, victims, FIRE_RAID_DAMAGE, target);
+      const dealt = before - victims.reduce((sum, u) => sum + Math.max(0, u.hp), 0);
+      state.suppressed[target!] = nextTurnOf(state, enemyOf(side));
+      log(state, `Артналёт по ${target}: снято ${dealt}, клетка подавлена — оборона −${RULES.combat.suppressed}.`);
+      stopBuild(state, target!);
+      const scar = scarAt(state, target!);
+      if (scar) scar.craters += 4;
+      removeDead(state, 'артналёт');
+      break;
+    }
+    case 'scouts': {
+      const found = state.units.filter((u) => u.side !== side && area.includes(u.at));
+      const fresh = found.filter((u) => !seesFully(state, u, side)).length;
+      state.recon.push({ side, tiles: area, until: nextTurnOf(state, enemyOf(side)) });
+      for (const u of found) reveal(state, u);
+      log(state, `Разведка у ${target}: ` + (found.length ? `рот противника ${found.length}, из них вскрыто сейчас ${fresh}.` : 'противника нет.'), side);
+      break;
+    }
+    case 'reserves': {
+      // Сначала из колоды приходят роты, и только если их нет — любые карты.
+      const deck = state.cards[side].deck;
+      for (let i = 0; i < 2; i++) {
+        const at = deck.findLastIndex((id) => CARDS[id].type === 'unit' && id !== 'decoy');
+        if (at >= 0) deck.push(...deck.splice(at, 1));
+        draw(state, side, 1, 'main');
+      }
+      s.supply = Math.min(RULES.supplyCap, s.supply + 3);
+      state.effects.extraDeploys = (state.effects.extraDeploys ?? 0) + 1;
+      break;
+    }
   }
-}
-
-/** Куда может сдвинуться батарея по «Смене огневой позиции». */
-export function scootTargets(state: GameState, unitId: string): Set<string> {
-  const out = new Set<string>();
-  const sc = state.effects.scoot;
-  const u = state.units.find((x) => x.id === unitId);
-  if (!sc || sc.turn !== state.turn || sc.side !== state.active || !u || u.side !== state.active) return out;
-  if (!isBattery(state, u) || u.firedTurn !== state.turn || u.moved) return out;
-  for (const n of neighbors(keyToCoord(u.at))) {
-    const k = coordToKey(n);
-    const t = tileOf(state, k);
-    if (t.owner === u.side && freeCapacity(state, k) > 0 && canEnterTerrain(state, [u], t)) out.add(k);
-  }
-  return out;
 }
 
 /* — Сапёры: инженерные приказы (8, 7.6) — */
@@ -1711,14 +1829,21 @@ export function fortPointsOf(state: Pick<GameState, 'scenario' | 'custom'>): num
   return scenarioOf(state).fortPoints ?? RULES.fortificationPoints;
 }
 
-/** Куда в расстановке можно переставить юнит. */
+/** Сколько наземных рот стороны уже на поле. */
+export function fieldCount(state: Pick<GameState, 'units' | 'sides'>, side: Side): number {
+  return state.units.filter((u) => u.side === side && !isAircraft(state, u)).length;
+}
+
+/** Куда в расстановке можно поставить роту с лавки или переставить ту, что уже на поле. */
 export function relocateTargets(state: GameState, unitId: string): Set<string> {
   const out = new Set<string>();
-  const u = state.units.find((x) => x.id === unitId);
+  const benched = state.bench?.units.find((x) => x.id === unitId);
+  const u = benched ?? state.units.find((x) => x.id === unitId);
   if (state.phase !== 'setup' || !u || u.side !== state.active || isAircraft(state, u)) return out;
+  if (benched && fieldCount(state, u.side) >= state.bench!.limit) return out;
   for (const t of state.map.tiles) {
     const k = coordToKey(t.coord);
-    if (k === u.at || t.owner !== u.side || freeCapacity(state, k) < 1) continue;
+    if ((!benched && k === u.at) || t.owner !== u.side || freeCapacity(state, k) < 1) continue;
     if (canEnterTerrain(state, [u], t)) out.add(k);
   }
   return out;
@@ -1734,9 +1859,55 @@ export function fortBlock(state: GameState, at: string, fort: FortId): string | 
   return null;
 }
 
+/** Снять роту с лавки и поставить на клетку. */
+function placeFromBench(state: GameState, unit: Unit, to: string) {
+  const bench = state.bench!;
+  bench.units = bench.units.filter((u) => u !== unit);
+  unit.at = to;
+  state.units.push(unit);
+}
+
+/** Добрать поле до предела: роты встают по подсказке, а если там занято — на ближайшую свободную клетку. */
+function fillFromBench(state: GameState) {
+  const bench = state.bench!;
+  for (const u of [...bench.units]) {
+    const free = relocateTargets(state, u.id);
+    if (free.size === 0) continue;
+    const near = (k: string) => (u.home ? distance(keyToCoord(k), keyToCoord(u.home)) : 0) + groundAt(state, k).length * 1.5;
+    placeFromBench(state, u, u.home && free.has(u.home) ? u.home : [...free].sort((a, b) => near(a) - near(b))[0]);
+  }
+  bench.filled = true;
+}
+
+/** Расстановка окончена: кто остался на лавке, уходит картами в колоду. */
+function closeBench(state: GameState) {
+  const bench = state.bench!;
+  const side = bench.side;
+  if (fieldCount(state, side) === 0) throw new Error('Поле пустое: выставьте хотя бы одну роту');
+  const c = state.cards[side];
+  c.deck = shuffle(state, [...c.deck, ...bench.units.map((u) => u.role)]);
+  state.reserved = { ...state.reserved, [side]: bench.units.map((u) => u.company!) };
+  delete state.bench;
+  draw(state, side, RULES.startHand, 'main');
+}
+
 function setupAction(state: GameState, action: Action) {
   const side = state.active;
   switch (action.type) {
+    case 'place': {
+      if (!relocateTargets(state, action.unitId).has(action.to)) throw new Error('Сюда эту роту не поставить');
+      const unit = state.bench?.units.find((u) => u.id === action.unitId);
+      if (!unit) throw new Error('Этой роты нет среди ожидающих');
+      placeFromBench(state, unit, action.to);
+      break;
+    }
+    case 'recall': {
+      const unit = findUnit(state, action.unitId);
+      if (state.bench?.side !== side || unit.side !== side || isAircraft(state, unit)) throw new Error('Эту роту убрать нельзя');
+      state.units = state.units.filter((u) => u !== unit);
+      state.bench.units.push(unit);
+      break;
+    }
     case 'relocate': {
       if (!relocateTargets(state, action.unitId).has(action.to)) throw new Error(`Сюда нельзя поставить юнит`);
       findUnit(state, action.unitId).at = action.to;
@@ -1756,6 +1927,10 @@ function setupAction(state: GameState, action: Action) {
       break;
     }
     case 'autoSetup': {
+      if (state.bench?.side === side) {
+        fillFromBench(state);
+        break;
+      }
       if (state.custom) {
         for (const u of state.units) if (u.side === side && u.home) u.at = u.home;
       } else {
@@ -1766,6 +1941,7 @@ function setupAction(state: GameState, action: Action) {
       break;
     }
     case 'ready': {
+      if (state.bench?.side === side) closeBench(state);
       if (side === 'defender') {
         state.active = 'attacker';
         log(state, 'Оборона готова. Атакующий расставляет силы.');
@@ -1901,17 +2077,6 @@ export function applyAction(prev: GameState, action: Action): GameState {
     case 'engineer':
       resolveEngineer(state, action);
       break;
-
-    case 'scoot': {
-      if (!scootTargets(state, action.unitId).has(action.to)) throw new Error('Батарея не может сменить позицию сюда');
-      const u = findUnit(state, action.unitId);
-      const from = u.at;
-      u.at = action.to;
-      u.moved = true;
-      state.effects.scoot = null;
-      log(state, `${unitDef(state, u).title} сменила позицию: ${from} → ${action.to}.`, side);
-      break;
-    }
 
     case 'fire':
       resolveFire(state, action);

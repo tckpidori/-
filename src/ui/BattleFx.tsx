@@ -12,19 +12,23 @@ export type Point = [number, number];
 /** Один удар: откуда, куда и чем. Координаты — в клетках экрана (середина клетки = +0.5). */
 export interface Shot {
   id: number;
-  kind: 'attack' | 'fire' | 'air';
+  kind: 'attack' | 'fire' | 'air' | 'smoke' | 'dig' | 'scan' | 'rally';
   from: Point[];
   to: Point;
   /** Среди атакующих есть машины или орудия: бьют прямой наводкой. */
   heavy: boolean;
   /** Картинки самолётов. */
   planes: string[];
-  /** Сбрасывают ли бомбы (разведчик — нет). */
+  /** Сбрасывают ли бомбы (разведчик и истребитель — нет). */
   bombs: boolean;
+  /** Истребители бьют из пулемётов на пролёте. */
+  strafe?: boolean;
+  /** Клетки, на которых сработала карта. */
+  area?: Point[];
 }
 
 /** Через сколько миллисекунд удар доходит до цели: к этому времени привязаны цифры потерь. */
-export const HIT_DELAY: Record<Shot['kind'], number> = { attack: 260, fire: 640, air: 900 };
+export const HIT_DELAY: Record<Shot['kind'], number> = { attack: 260, fire: 640, air: 900, smoke: 0, dig: 0, scan: 0, rally: 0 };
 
 const MARGIN = 2;
 const PX = 96;
@@ -209,9 +213,38 @@ function flight(img: HTMLImageElement, a: Point, over: Point, at: number, life: 
   };
 }
 
+/** Кольцо, которое расходится от клетки: золотое — роты снова в деле, голубое — разведка. */
+function ring(x: number, y: number, at: number, color: string): Particle {
+  return {
+    at,
+    life: 760,
+    draw: (g, k) => {
+      g.globalAlpha = 1 - k;
+      g.strokeStyle = color;
+      g.lineWidth = 0.09 * (1 - k * 0.6);
+      g.beginPath();
+      g.arc(x, y, 0.15 + k * 0.5, 0, Math.PI * 2);
+      g.stroke();
+      g.globalAlpha = 1;
+    },
+  };
+}
+
 function particles(shot: Shot, now: number): Particle[] {
   const out: Particle[] = [];
   const { to } = shot;
+  if (shot.area) {
+    shot.area.forEach(([x, y], i) => {
+      const at = now + i * 90;
+      if (shot.kind === 'smoke')
+        for (let n = 0; n < 9; n++) out.push(puff(x + rand(0.8), y + rand(0.7) + 0.2, at + n * 70, 0.42, 190, 1700 + Math.random() * 700));
+      else if (shot.kind === 'dig') {
+        for (let n = 0; n < 3; n++) out.push(...explosion(x + rand(0.6), y + rand(0.4), at + n * 150, 0.34).slice(1));
+      } else for (let n = 0; n < 2; n++) out.push(ring(x, y, at + n * 200, shot.kind === 'scan' ? '#8fd6ff' : '#ffd76a'));
+    });
+    play(shot.kind === 'smoke' || shot.kind === 'dig' ? 'move' : 'tap', 120);
+    return out;
+  }
   if (shot.kind === 'fire') {
     const fly = HIT_DELAY.fire - 60;
     shot.from.forEach((from, i) => {
@@ -252,6 +285,24 @@ function particles(shot: Shot, now: number): Particle[] {
       out.push(flight(sprite(url), a, [to[0] + side, to[1]], now + i * 90, life));
     });
     play('plane');
+    if (shot.strafe) {
+      // Очередь ложится строчкой вдоль пролёта, а не в одну точку.
+      const from = shot.from[0];
+      const len = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1;
+      const ux = (to[0] - from[0]) / len;
+      const uy = (to[1] - from[1]) / len;
+      for (let n = 0; n < 16; n++) {
+        const k = n / 15 - 0.5;
+        const at = now + HIT_DELAY.air - 330 + n * 38;
+        const hit: Point = [to[0] + ux * k * 0.9 + rand(0.18), to[1] + uy * k * 0.9 + rand(0.18)];
+        out.push(
+          tracer([hit[0] - ux * 1.5, hit[1] - uy * 1.5], hit, at, false),
+          flash(hit[0], hit[1], at + 170, 0.16),
+          puff(hit[0], hit[1], at + 180, 0.2, 150, 620),
+        );
+      }
+      play('rifles', HIT_DELAY.air - 330);
+    }
     if (shot.bombs)
       for (let n = 0; n < 4; n++) {
         const at = HIT_DELAY.air + n * 90;

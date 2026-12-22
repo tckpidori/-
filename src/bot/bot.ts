@@ -2,18 +2,20 @@ import { CARDS } from '../data/cards';
 import { TERRAIN } from '../data/terrain';
 import { RULES } from '../data/rules';
 import {
+  applyAction,
   canAttack,
-  computeCombat,
   enemyOf,
   fortBlock,
   fireDamage,
+  FIRE_RAID_DAMAGE,
   INFRASTRUCTURE,
   interceptors,
   isNight,
+  isSuppressed,
   onPatrolLine,
-  OUTCOME_NAMES,
-  outcomeOf,
+  STRAFE_DAMAGE,
   supportUnits,
+  tacticArea,
   tileOf,
   unitDef,
   type Action,
@@ -355,6 +357,8 @@ function scoreSortie(ctx: Ctx, ids: string[], target: string): number {
       score += square.filter((k) => !ctx.view.visible.has(k) && tileAt(ctx.view, k).owner === ctx.enemy).length * 0.9;
     } else if (d.airRole === 'bomber' && (INFRASTRUCTURE.includes(t.terrain) || t.terrain === 'airfield')) {
       score += 5 + v.value * 0.5;
+    } else if (d.airRole === 'fighter') {
+      if (v.count > 0) score += Math.min(STRAFE_DAMAGE, fireCapacity(ctx, target)) * BOT_WEIGHTS.fireDamage;
     } else if (v.count > 0) {
       const dmg = Math.max(1, (d.strike ?? 0) + (d.airRole === 'attack' && v.vehicles > 0 ? 2 : 0) - cover);
       score += Math.min(dmg, fireCapacity(ctx, target)) * BOT_WEIGHTS.fireDamage * Math.max(1, v.value / v.count / 1.5);
@@ -362,12 +366,19 @@ function scoreSortie(ctx: Ctx, ids: string[], target: string): number {
   }
   if (strikers.some((d) => d.airRole !== 'recon')) score += suppressionValue(ctx, target);
   if (score === 0) return 0;
+  // Истребитель, улетев на штурмовку, до своего хода не прикрывает линию патруля.
+  for (const p of planes) if (p.patrol) score -= 1 + Math.min(3, patrolValue(ctx, p.patrol, p.id) * 0.1);
   // Линии патруля видны обеим сторонам: чужие истребители над целью перехватят, свои — прикроют.
   const fighters = interceptors(ctx.state, ctx.enemy, target).length;
-  const escorts = interceptors(ctx.state, ctx.side, target).length;
+  const escorts = interceptors(ctx.state, ctx.side, target).filter((u) => !ids.includes(u.id)).length + defs.filter((d) => d.airRole === 'fighter').length;
   const near = new Set([target, ...neighbors(tc).map(coordToKey)]);
   const flak = ctx.view.units.filter(
-    (u) => u.side === ctx.enemy && u.role && near.has(u.at) && unitDef(ctx.view, { side: ctx.enemy, role: u.role }).traits?.includes('antiair'),
+    (u) =>
+      u.side === ctx.enemy &&
+      u.role &&
+      near.has(u.at) &&
+      !isSuppressed(ctx.view, u.at) &&
+      unitDef(ctx.view, { side: ctx.enemy, role: u.role }).traits?.includes('antiair'),
   ).length;
   score -= Math.max(0, fighters - escorts) * 3 + flak * strikers.length * 1.5;
   return score;
@@ -409,29 +420,64 @@ function deployScore(ctx: Ctx, role: string, at: string, cost: number): number {
   return score;
 }
 
+/** Лучшая атака, которой до верной победы не хватает не больше extra очков; 0 — такой нет. */
+function almostWon(ctx: Ctx, legal: Action[], extra: (a: AttackAction) => number): number {
+  let best = 0;
+  for (const a of legal) {
+    if (a.type !== 'attack') continue;
+    const support = supportUnits(ctx.state, ctx.side, a.target).reduce((sum, b) => sum + (unitDef(ctx.state, b).support ?? 0), 0);
+    const p = previewCombat(ctx.view, a.unitIds, a.target, support);
+    const mid = p.attack - (p.defenseMin + p.defenseMax) / 2;
+    const margin = BOT_WEIGHTS.attackMargin[ctx.side];
+    if (mid < margin && mid + extra(a) >= margin) best = Math.max(best, 3 + tileValue(tileAt(ctx.view, a.target)));
+  }
+  return best;
+}
+
 function scoreTactic(ctx: Ctx, cardId: string, target: string | undefined, legal: Action[]): number {
+  const orders = ctx.view.sides[ctx.side].orders;
+  const area = target ? tacticArea(ctx.state, cardId, target) : [];
   switch (cardId) {
     case 'reserves':
       return 4;
     case 'nightAttack':
-      if (!isNight(ctx.view)) return 0;
-      return legal.some((a) => a.type === 'attack' && scoreAttack(ctx, a) > -10) || legal.some((a) => a.type === 'attack') ? 3 : 0;
-    case 'digIn': {
-      if (!target || !isFront(ctx.view, target, ctx.side)) return 0;
-      return 2 + Math.min(4, Math.max(0, threatOf(ctx, target) - defenseOf(ctx, target)) * 0.5);
+      return almostWon(ctx, legal, (a) => a.unitIds.length * (isNight(ctx.view) ? 2 : 1));
+    case 'digIn':
+      return area
+        .filter((k) => isFront(ctx.view, k, ctx.side))
+        .reduce((sum, k) => sum + 1.2 + Math.min(3, Math.max(0, threatOf(ctx, k) - defenseOf(ctx, k)) * 0.5), 0);
+    case 'smoke':
+      return area
+        .filter((k) =>
+          ctx.enemyBatteries.some((b) => distance(keyToCoord(b.at), keyToCoord(k)) <= (unitDef(ctx.view, { side: ctx.enemy, role: b.role! }).range ?? 0)),
+        )
+        .reduce((sum, k) => sum + groundOf(ctx.view, k, ctx.side).reduce((v, u) => v + defOf(ctx, u).cost, 0) * 0.15, 0);
+    case 'flank':
+      return orders <= 2 && legal.filter((a) => a.type === 'attack' || a.type === 'move').length > 0 ? 3 : 0;
+    case 'shootAndScoot':
+      if (orders === 0 || !target) return 0;
+      return groundOf(ctx.view, target, ctx.side).some((u) => {
+        const range = defOf(ctx, u).range ?? 0;
+        return ctx.view.units.some((e) => e.side === ctx.enemy && ctx.view.visible.has(e.at) && distance(keyToCoord(e.at), keyToCoord(target)) <= range);
+      })
+        ? 3
+        : 0;
+    case 'breakthrough': {
+      if (orders === 0 || !target) return 0;
+      // Есть смысл, когда рядом есть кого бить или куда идти, и вернётся не одна рота.
+      const back = groundOf(ctx.view, target, ctx.side).filter((u) => u.acted && canAttack(ctx.view, { side: ctx.side, role: u.role! }));
+      return back.length >= 2 && isFront(ctx.view, target, ctx.side) ? 2 + back.length : 0;
     }
-    case 'smoke': {
+    case 'fireRaid': {
       if (!target) return 0;
-      const exposed = ctx.enemyBatteries.some(
-        (b) => b.role && distance(keyToCoord(b.at), keyToCoord(target)) <= (unitDef(ctx.view, { side: ctx.enemy, role: b.role }).range ?? 0),
-      );
-      if (!exposed) return 0;
-      const value = groundOf(ctx.view, target, ctx.side).reduce((s, u) => s + defOf(ctx, u).cost, 0);
-      return value * 0.25;
+      const v = victimsValue(ctx, target);
+      if (v.count === 0) return 0;
+      const dmg = Math.min(FIRE_RAID_DAMAGE, fireCapacity(ctx, target));
+      return dmg * BOT_WEIGHTS.fireDamage * Math.max(1, v.value / v.count / 1.5) + suppressionValue(ctx, target);
     }
-    case 'flank': {
-      const flankActs = legal.filter((a) => (a.type === 'move' || a.type === 'attack') && 'ABGH'.includes(actionTile(ctx, a)[0])).length;
-      return ctx.view.sides[ctx.side].orders <= 2 && flankActs > 0 ? 2.5 : 0;
+    case 'scouts': {
+      const hidden = ctx.view.units.filter((u) => u.side === ctx.enemy && !u.role && area.includes(u.at)).length;
+      return orders > 1 ? hidden * 0.8 : 0;
     }
     default:
       return 0;
@@ -469,11 +515,6 @@ function scoreEngineer(ctx: Ctx, a: Extract<Action, { type: 'engineer' }>): numb
   }
 }
 
-function actionTile(ctx: Ctx, a: Action): string {
-  if (a.type === 'move' || a.type === 'attack') return unitById(ctx, a.unitIds[0]).at;
-  return 'D';
-}
-
 export function scoreAction(ctx: Ctx, action: Action, legal: Action[]): number {
   switch (action.type) {
     case 'move':
@@ -486,8 +527,6 @@ export function scoreAction(ctx: Ctx, action: Action, legal: Action[]): number {
       return scoreSortie(ctx, action.unitIds, action.target);
     case 'patrol':
       return scorePatrol(ctx, action.unitId, { axis: action.axis, index: action.index });
-    case 'scoot':
-      return isFront(ctx.view, unitById(ctx, action.unitId).at, ctx.side) ? 2 : 0.7;
     case 'deploy': {
       const card = ctx.view.hand.find((c) => c.uid === action.uid)!;
       const role = CARDS[card.cardId].unitId!;
@@ -507,27 +546,25 @@ export function scoreAction(ctx: Ctx, action: Action, legal: Action[]): number {
 /* — Реакция — */
 
 /**
-  Атака объявлена: Оборона знает, кто и куда бьёт, поэтому расчёт идёт по фактической силе атаки.
-  Реакцию играет, только если она меняет исход или наказывает отбитую атаку.
+  Атака объявлена: бой считается без случайностей, поэтому бот просто проверяет, чем он кончится с каждой картой и без неё.
+  Карту тратит, только если с ней исход заметно лучше.
 */
 function chooseReaction(state: GameState, legal: Action[]): Action {
-  const action = state.pending!.action;
-  const r = computeCombat(state, action);
-  const tile = tileOf(state, action.target);
-  let best: { action: Action; score: number } = { action: { type: 'react', uid: null }, score: 0 };
-  const lost = r.outcome === 'broken' || r.outcome === 'rout';
+  const target = state.pending!.action.target;
+  const side = enemyOf(state.active);
+  const worth = (s: GameState, of: Side) => s.units.reduce((sum, u) => (u.side === of ? sum + (unitDef(s, u).cost * u.hp) / unitDef(s, u).hp : sum), 0);
+  const value = (a: Action) => {
+    const next = applyAction(state, a);
+    const held = tileOf(next, target).owner === side ? tileValue(tileOf(state, target)) * 1.5 : 0;
+    return held + worth(next, side) - worth(next, state.active);
+  };
+  const pass: Action = { type: 'react', uid: null };
+  let best = { action: pass, score: value(pass) + 1 };
   for (const a of legal) {
     if (a.type !== 'react' || !a.uid) continue;
-    const card = state.cards[enemyOf(state.active)].hand.find((c) => c.uid === a.uid)!;
-    let score = 0;
-    if (card.cardId === 'noStepBack' && lost)
-      score = outcomeOf(r.diff - 2) === 'repelled' || outcomeOf(r.diff - 2) === 'routedAttack' ? 10 : tile.keyPoint ? 5 : 0;
-    if (card.cardId === 'barrage' && lost) score = outcomeOf(r.diff - 3) === 'repelled' || outcomeOf(r.diff - 3) === 'routedAttack' ? 11 : 3;
-    if (card.cardId === 'counterattack') score = !lost ? 3 + action.unitIds.length : outcomeOf(r.diff - 1) === 'repelled' ? 8 : 0;
-    if (card.cardId === 'fallBack' && r.outcome === 'rout') score = 4;
+    const score = value(a);
     if (score > best.score) best = { action: a, score };
   }
-  void OUTCOME_NAMES;
   return best.action;
 }
 
@@ -540,6 +577,7 @@ const FORT_PICK: { fort: 'bunker' | 'trench' | 'mines' | 'obstacle'; score: (t: 
 ];
 
 function setupAction(state: GameState): Action {
+  if (state.bench?.side === state.active && !state.bench.filled) return { type: 'autoSetup' };
   if (state.active !== 'defender') return { type: 'ready' };
   const view = getPlayerView(state, 'defender');
   let best: { at: string; fort: (typeof FORT_PICK)[number]['fort']; score: number } | null = null;

@@ -124,9 +124,10 @@ export interface CardDef {
   type: CardType;
   name: string;
   cost: number;
+  /** Что делает карта — в двух-трёх словах, для самой карточки в руке. */
+  short?: string;
   text: string;
   /** Для карт-юнитов. */
   unitId?: string;
   /** Для тактик и реакций — ключ схемы-иллюстрации. */
-  scheme?: string;
 }

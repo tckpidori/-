@@ -20,7 +20,8 @@ export interface HudProps {
 export function forcesOf(game: GameState, side: Side): { field: number; reserve: number } {
   const c = game.cards[side];
   const cards = [...c.hand.filter((x) => !x.free).map((x) => x.cardId), ...c.deck, ...c.discard, ...c.reserve];
-  return { field: game.units.filter((u) => u.side === side).length, reserve: cards.filter((id) => CARDS[id].type === 'unit').length };
+  const waiting = game.bench?.side === side ? game.bench.units.length : 0;
+  return { field: game.units.filter((u) => u.side === side).length, reserve: waiting + cards.filter((id) => CARDS[id].type === 'unit').length };
 }
 
 /** Строка состояния поверх карты: чей ход, время, ресурсы, цель. */
@@ -31,7 +32,12 @@ export function Hud({ game, view, who, actor, onMenu }: HudProps) {
   const o = objectiveStatus(game);
   const setup = view.phase === 'setup';
   const prep = view.phase === 'prep';
-  const flank = side === view.active ? view.flankOrders : 0;
+  // Сыгранные карты действуют до конца хода — об этом напоминают плашки рядом с «Ваш ход».
+  const active = [
+    ...(view.nightAttack ? ['Внезапная атака: +1 роте'] : []),
+    ...(view.flankAttack ? ['Обход: +1 с фланга и тыла'] : []),
+    ...(side === view.active && game.effects.extraDeploys ? [`Резервы: +${game.effects.extraDeploys} выкладка`] : []),
+  ];
   const custom = !!game.custom;
   const own = custom ? forcesOf(game, side) : null;
   const foe = custom ? forcesOf(game, side === 'attacker' ? 'defender' : 'attacker') : null;
@@ -54,6 +60,11 @@ export function Hud({ game, view, who, actor, onMenu }: HudProps) {
             </b>
           </span>
         )}
+        {active.map((t) => (
+          <span key={t} className="hud__effect">
+            {t}
+          </span>
+        ))}
       </div>
 
       <dl className="hud__stats">
@@ -95,10 +106,7 @@ export function Hud({ game, view, who, actor, onMenu }: HudProps) {
               <dt>снабжение</dt>
             </div>
             <div className="stat" title="Приказы: движение, атака, огонь, вылет, инженерные работы">
-              <dd>
-                {s.orders}
-                {flank > 0 && <small>+{flank}</small>}
-              </dd>
+              <dd>{s.orders}</dd>
               <dt>приказы</dt>
             </div>
           </>
@@ -151,6 +159,8 @@ export interface TurnBarProps {
   over: boolean;
   /** Клетки с ротами, которым ещё можно отдать приказ. */
   ready: number;
+  /** О чём переспросить перед большой кнопкой: «Точно? …»; null — нажимается сразу. */
+  confirm: string | null;
   /** Сколько советов есть на этот ход. */
   tips: number;
   onNext: () => void;
@@ -162,17 +172,17 @@ export interface TurnBarProps {
 }
 
 /** Угол под большой палец: советы, вид карты, следующая готовая рота и конец хода. */
-export function TurnBar({ view, locked, over, ready, tips, onNext, onFit, onAdvice, onEndTurn, onUndo }: TurnBarProps) {
+export function TurnBar({ view, locked, over, ready, confirm, tips, onNext, onFit, onAdvice, onEndTurn, onUndo }: TurnBarProps) {
   const [armed, setArmed] = useState(false);
   const playing = view.phase === 'play';
   // Конец хода с готовыми ротами переспрашиваем: на сенсоре легко задеть кнопку.
-  const risky = playing && !locked && ready > 0;
+  const risky = !locked && confirm !== null;
   useEffect(() => {
     if (!armed) return;
     const t = setTimeout(() => setArmed(false), 3000);
     return () => clearTimeout(t);
   }, [armed]);
-  useEffect(() => setArmed(false), [view.active, ready]);
+  useEffect(() => setArmed(false), [view.active, view.phase, confirm]);
 
   const label = over ? 'Партия окончена' : locked ? 'Ход бота…' : view.phase === 'setup' ? 'Готово' : view.phase === 'prep' ? 'Начать бой' : 'Завершить ход';
   return (
@@ -216,7 +226,7 @@ export function TurnBar({ view, locked, over, ready, tips, onNext, onFit, onAdvi
           onEndTurn();
         }}
       >
-        {armed ? 'Точно? Есть готовые' : label}
+        {armed && confirm ? confirm : label}
       </button>
     </div>
   );

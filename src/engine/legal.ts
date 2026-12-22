@@ -16,7 +16,6 @@ import {
   planeReady,
   reactionOptions,
   rebaseTargets,
-  scootTargets,
   sortieTargets,
   tacticTargets,
   TARGETED_TACTICS,
@@ -109,7 +108,7 @@ export function getLegalActions(state: GameState, side: Side): Action[] {
     }
   }
 
-  // Авиация: все готовые ударные самолёты аэродрома вместе; истребители — на патруль по линиям.
+  // Авиация: все готовые ударные самолёты аэродрома вместе; истребители — на патруль по линиям или по одному на штурмовку.
   const fields = new Map<string, string[]>();
   const strike = new Map<string, string[]>();
   for (const u of own) {
@@ -121,6 +120,7 @@ export function getLegalActions(state: GameState, side: Side): Action[] {
           if (u.patrol?.axis !== axis || u.patrol.index !== index) out.push({ type: 'patrol', unitId: u.id, axis, index });
         }
       }
+      for (const target of sortieTargets(state, [u.id], visible)) out.push({ type: 'sortie', unitIds: [u.id], target });
     } else {
       strike.set(u.at, [...(strike.get(u.at) ?? []), u.id]);
     }
@@ -131,9 +131,6 @@ export function getLegalActions(state: GameState, side: Side): Action[] {
   for (const ids of fields.values()) {
     for (const to of rebaseTargets(state, ids)) out.push({ type: 'rebase', unitIds: ids, to });
   }
-
-  // Смена позиции после выстрела.
-  for (const u of own) for (const to of scootTargets(state, u.id)) out.push({ type: 'scoot', unitId: u.id, to });
 
   // Инженерные приказы сапёров.
   for (const u of ready) {
@@ -150,7 +147,7 @@ export function getLegalActions(state: GameState, side: Side): Action[] {
       for (const at of deployTargets(state, side, def.unitId!))
         if (card.free || (ordersAvailable(state, [at]) && !deploysSpent(state, side))) out.push({ type: 'deploy', uid: card.uid, at });
     } else if (TARGETED_TACTICS.includes(card.cardId)) {
-      for (const target of tacticTargets(state, card.cardId)) out.push({ type: 'play', uid: card.uid, target });
+      for (const target of tacticTargets(state, card.cardId, visible)) out.push({ type: 'play', uid: card.uid, target });
     } else {
       out.push({ type: 'play', uid: card.uid });
     }
