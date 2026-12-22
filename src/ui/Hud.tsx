@@ -169,10 +169,12 @@ export interface TurnBarProps {
   onEndTurn: () => void;
   /** Отменить последний приказ; null — отменять нечего. Без этого свойства кнопки нет. */
   onUndo?: (() => void) | null;
+  /** Показать прошлый ход ещё раз; null — показывать нечего. Без этого свойства кнопки нет. */
+  onReplay?: (() => void) | null;
 }
 
 /** Угол под большой палец: советы, вид карты, следующая готовая рота и конец хода. */
-export function TurnBar({ view, locked, over, ready, confirm, tips, onNext, onFit, onAdvice, onEndTurn, onUndo }: TurnBarProps) {
+export function TurnBar({ view, locked, over, ready, confirm, tips, onNext, onFit, onAdvice, onEndTurn, onUndo, onReplay }: TurnBarProps) {
   const [armed, setArmed] = useState(false);
   const playing = view.phase === 'play';
   // Конец хода с готовыми ротами переспрашиваем: на сенсоре легко задеть кнопку.
@@ -186,11 +188,25 @@ export function TurnBar({ view, locked, over, ready, confirm, tips, onNext, onFi
 
   const label = over ? 'Партия окончена' : locked ? 'Ход бота…' : view.phase === 'setup' ? 'Готово' : view.phase === 'prep' ? 'Начать бой' : 'Завершить ход';
   return (
-    <div className="turnbar">
+    <div className={`turnbar${onUndo !== undefined ? ' turnbar--full' : ''}`}>
       {onUndo !== undefined && (
         <button type="button" className="iconbtn" onClick={() => onUndo?.()} disabled={!onUndo} aria-label="Отменить приказ" title="Отменить последний приказ">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M8 5L4 9l4 4M4 9h10a5.5 5.5 0 0 1 0 11H9" />
+          </svg>
+        </button>
+      )}
+      {onReplay !== undefined && (
+        <button
+          type="button"
+          className="iconbtn"
+          onClick={() => onReplay?.()}
+          disabled={!onReplay}
+          aria-label="Повтор хода"
+          title="Посмотреть прошлый ход ещё раз"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 12a8 8 0 1 0 2.6-5.9M4 4v5h5M10.5 9v6l4.5-3z" />
           </svg>
         </button>
       )}
@@ -248,7 +264,8 @@ export interface BattleMenuProps {
   speed: SpeedId;
   onSpeed: (id: SpeedId) => void;
   paused: boolean;
-  onPause: () => void;
+  /** Без этого свойства паузы нет: ход противника ставится на паузу в самом показе. */
+  onPause?: () => void;
   hints: boolean;
   onHints: () => void;
   showSupply: boolean;
@@ -312,16 +329,18 @@ export function BattleMenu(p: BattleMenuProps) {
 
         {p.withBot && (
           <div className="sheet__row">
-            <span>Скорость бота</span>
-            <span className="seg" role="group" aria-label="Скорость бота">
+            <span>{p.onPause ? 'Скорость бота' : 'Скорость показа'}</span>
+            <span className="seg" role="group" aria-label={p.onPause ? 'Скорость бота' : 'Скорость показа'}>
               {SPEEDS.map((x) => (
                 <button key={x.id} className={p.speed === x.id ? 'is-active' : ''} onClick={() => p.onSpeed(x.id)} aria-pressed={p.speed === x.id}>
                   {x.label}
                 </button>
               ))}
-              <button className={p.paused ? 'is-active' : ''} onClick={p.onPause} aria-pressed={p.paused}>
-                Пауза
-              </button>
+              {p.onPause && (
+                <button className={p.paused ? 'is-active' : ''} onClick={p.onPause} aria-pressed={p.paused}>
+                  Пауза
+                </button>
+              )}
             </span>
           </div>
         )}

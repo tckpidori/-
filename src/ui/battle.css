@@ -2347,3 +2347,30 @@ label.sheet__row > span {
     animation: none;
   }
 }
+
+/* — Угол приказов с отменой и повтором: значки в ряд, под ними — готовые роты и конец хода — */
+
+.turnbar--full {
+  display: flex;
+  flex-wrap: wrap;
+  width: 14rem;
+}
+
+.turnbar--full .iconbtn {
+  flex: 1 0 2.75rem;
+}
+
+.turnbar--full :is(.iconbtn--next, .turnbar__end) {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+
+@media (max-width: 599px), (max-aspect-ratio: 1 / 1) {
+  .turnbar--full {
+    width: auto;
+  }
+
+  .turnbar--full .iconbtn--next {
+    flex: 2 0 8rem;
+  }
+}

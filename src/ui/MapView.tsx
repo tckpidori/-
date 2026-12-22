@@ -47,7 +47,9 @@ const ZERO: Screen = { w: 0, h: 0, top: 0, bottom: 0, panelRight: 0, panelBottom
 
 /** Просьба показать клетку; n отличает повторные просьбы. margin — запас вокруг, в клетках. */
 export interface Focus {
-  key: string;
+  key?: string;
+  /** Взять в кадр все эти клетки, меняя и масштаб; пустой список — всю карту. Когда просьба снята, камера возвращается. */
+  keys?: string[];
   n: number;
   margin?: number;
 }
@@ -65,8 +67,8 @@ export interface MapViewProps {
   /** Чем станет приказ, если отпустить палец на клетке; null — ничем. */
   orderTone?: (key: string) => DragTone | null;
   onOrder?: (key: string) => void;
-  /** Панель приказов открыта: от неё зависит, сколько карты видно. */
-  panel?: boolean;
+  /** Какая панель открыта: от неё зависит, сколько карты видно. */
+  panel?: boolean | string;
   /** Растёт при каждом нажатии «вся карта / ближе». */
   fitRequest?: number;
 }
@@ -98,6 +100,27 @@ function framed(cell: number, s: Screen, anchor: Anchor): View {
 function startCell(s: Screen): number {
   const wish = Math.min(s.w, s.h - s.top - s.bottom) / START_CELLS;
   return Math.max(fitCell(s), Math.min(MAX_START_CELL, Math.max(MIN_START_CELL, wish)));
+}
+
+/** Вид, в котором все клетки помещаются в свободную от панелей часть экрана. */
+function frameOf(keys: string[], s: Screen, flip: boolean): View {
+  const all = keys.length === 0;
+  const cols = all ? [0, MAP_SIZE - 1] : keys.map((k) => screenX(flip, keyToCoord(k).col));
+  const rows = all ? [0, MAP_SIZE - 1] : keys.map((k) => screenY(flip, keyToCoord(k).row));
+  const pad = all ? 0.25 : 1;
+  const [x0, x1] = [Math.min(...cols) - pad, Math.max(...cols) + 1 + pad];
+  const [y0, y1] = [Math.min(...rows) - pad, Math.max(...rows) + 1 + pad];
+  const w = s.w - s.panelRight;
+  const bottom = s.h - Math.max(s.bottom, s.panelBottom);
+  const h = bottom - s.top;
+  const whole = Math.min(w, h) / (MAP_SIZE + 0.5);
+  const cell = Math.max(whole, Math.min(MAX_START_CELL, w / (x1 - x0), h / (y1 - y0)));
+  const size = cell * MAP_SIZE;
+  const axis = (from: number, to: number, a: number, b: number) => {
+    if (size <= to - from) return (from + to - size) / 2;
+    return Math.min(from + cell * 0.4, Math.max(to - size - cell * 0.4, (from + to) / 2 - ((a + b) / 2) * cell));
+  };
+  return { cell, x: axis(0, w, x0, x1), y: axis(s.top, bottom, y0, y1) };
 }
 
 export function MapView({ children, focus, anchor = 'center', orderFrom, orderTone, onOrder, panel = false, fitRequest = 0 }: MapViewProps) {
@@ -195,8 +218,20 @@ export function MapView({ children, focus, anchor = 'center', orderFrom, orderTo
   }, [anchor, animate, measure]);
 
   // Показать клетку: сдвинуть карту ровно настолько, чтобы клетка вышла из-под панелей.
+  const beforeFrame = useRef<View | null>(null);
   useEffect(() => {
-    if (!focus || pointers.current.size > 0) return;
+    if (pointers.current.size > 0) return;
+    if (focus?.keys) {
+      const s = measure();
+      beforeFrame.current ??= viewRef.current;
+      touched.current = true;
+      animate(frameOf(focus.keys, s, flip));
+      return;
+    }
+    const back = beforeFrame.current;
+    beforeFrame.current = null;
+    if (back) animate(clampView(back, measure()));
+    if (!focus?.key) return;
     const s = measure();
     const v = viewRef.current;
     const { col, row } = keyToCoord(focus.key);

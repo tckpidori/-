@@ -43,10 +43,12 @@ import { suppliedTiles } from '../engine/supply';
 import type { FortId, TerrainId, Tile } from '../engine/types';
 import { getPlayerView, hiddenRoles, previewCombat, type PlayerView, type ViewUnit } from '../engine/vision';
 import { art } from './art';
-import type { Shot } from './BattleFx';
+import { HIT_DELAY, type Shot } from './BattleFx';
 import { MapBoard, type PatrolLine, type Verdict } from './MapBoard';
 import { MapView, type DragTone, type Focus } from './MapView';
 import { diffFx, type Fx, type FxBanner } from './fx';
+import { sceneTime, scenesOf, strikeUnits, type Step } from './film';
+import { FilmBar, FilmOverlay, FilmPanel } from './Film';
 import { adviceFor, GamePanel } from './GamePanel';
 import { Flipped } from './orient';
 import { shotOf } from './shots';
@@ -121,6 +123,24 @@ interface Flash {
   own: boolean;
   label: string;
 }
+
+/** Показ хода: чужой ход и повтор — с перемоткой, свой удар — коротко, посреди хода. */
+interface FilmState {
+  mode: 'turn' | 'replay' | 'own';
+  steps: Step[];
+  index: number;
+  /** Ход доигран: последним эпизодом идут итоги. */
+  done: boolean;
+  /** Растёт с каждым переходом: тот же эпизод можно показать заново. */
+  n: number;
+}
+/** Сколько показываем, кто бьёт, прежде чем ударить, мс. */
+const AIM_MS = { own: 550, film: 1000 };
+const FILM_RATE: Record<SpeedId, { rate: number; label: string }> = {
+  slow: { rate: 0.6, label: '½×' },
+  normal: { rate: 1, label: '1×' },
+  fast: { rate: 2, label: '2×' },
+};
 
 export function App() {
   const [view, setView] = useState<View>('map');
@@ -271,11 +291,34 @@ export function Battle({
   const pv = useMemo(() => getPlayerView(game, viewer), [game, viewer]);
   // В боях операции игрок всегда внизу экрана.
   const flip = !!extras && viewer === 'defender';
+  // В операции ход противника разыгрывается сразу, а на экране идёт фильмом по эпизодам.
+  const cinema = !!extras && !hotseat && !watching;
+  const [film, setFilm] = useState<FilmState | null>(null);
+  const filmNo = useRef(0);
+  const resumedOver = useRef(!!initial.winner);
+  const [solo, setSolo] = useState<string | null>(null);
+  /** Эпизод, в котором удар уже дошёл до цели. */
+  const [hitOf, setHitOf] = useState<string | null>(null);
+  /** Запись текущего круга: свой ход и ответный. closed — круг кончился, следующий приказ начнёт новую. */
+  const tape = useRef<{ steps: Step[]; cursor: number; closed: boolean }>({ steps: [], cursor: 0, closed: false });
+  const [lastTurn, setLastTurn] = useState<Step[] | null>(null);
+  const scenes = useMemo(() => (film ? scenesOf(film.steps, viewer, film.done) : []), [film?.steps, film?.done, viewer]);
+  const scene = film ? (scenes[film.index] ?? null) : null;
+  const awaiting = scene?.type === 'strike' && scene.awaiting;
+  const sceneId = film && scene ? `${film.mode}:${film.index}:${film.n}:${awaiting ? 'wait' : ''}` : null;
+  const hit = !!sceneId && hitOf === sceneId;
+  /** Идёт показ хода целиком: приказы отдавать нельзя. */
+  const showing = !!scene && film!.mode !== 'own';
+  // Что сейчас на экране: в показе — поле до или после удара, иначе настоящее.
+  const stage = scene ? (hit || scene.type === 'summary' ? scene.after : scene.before) : game;
+  const spv = useMemo(() => (stage === game ? pv : getPlayerView(stage, viewer)), [stage, game, pv, viewer]);
+  const mapUnits = useMemo(() => (scene?.type === 'strike' && !hit ? strikeUnits(scene, spv) : spv.units), [scene, hit, spv]);
+  const { rate, label: rateLabel } = FILM_RATE[speed];
   const [shots, setShots] = useState<Shot[]>([]);
   const lastAction = useRef<Action | null>(null);
   const [past, setPast] = useState<GameState[]>([]);
   const [sound, setSound] = useState(soundOn);
-  const scars = useMemo(() => (extras ? mergeScars(extras.scars, game.scars) : undefined), [extras, game.scars]);
+  const scars = useMemo(() => (extras ? mergeScars(extras.scars, stage.scars) : undefined), [extras, stage.scars]);
 
   // Ошибка — короткая плашка, сама исчезает.
   useEffect(() => {
@@ -298,11 +341,19 @@ export function Battle({
   // Передвижения: жетон плавно доезжает с прежней клетки, а не телепортируется.
   const [moves, setMoves] = useState<Record<string, TokenMove & { n: number }>>({});
   const moveNo = useRef(0);
-  const prevGame = useRef(game);
+  const prevShown = useRef<{ stage: GameState; sceneId: string | null }>({ stage: game, sceneId: null });
+  const showFx = (fresh: Fx[]) => {
+    setFx((list) => [...list, ...fresh]);
+    const ids = new Set(fresh.map((f) => f.id));
+    setTimeout(() => setFx((list) => list.filter((f) => !ids.has(f.id))), 1800 + (fresh[0].delay ?? 0));
+  };
   useEffect(() => {
-    const prev = prevGame.current;
-    prevGame.current = game;
-    if (prev === game) return;
+    const { stage: prev, sceneId: was } = prevShown.current;
+    prevShown.current = { stage, sceneId };
+    // Смена эпизода — это монтаж, а не событие: анимируется только то, что случилось внутри эпизода.
+    if (prev === stage || was !== sceneId) return;
+    const game = stage;
+    const pv = spv;
     if (prev.seed === game.seed && prev.phase !== 'setup') {
       const before = new Map(prev.units.map((u) => [u.id, u.at]));
       const fresh: Record<string, TokenMove & { n: number }> = {};
@@ -319,7 +370,7 @@ export function Battle({
       const ids = Object.keys(fresh);
       if (ids.length) {
         if (extras) play('move');
-        lookAt(game.units.find((u) => u.id === ids[0])!.at);
+        if (!scene) lookAt(game.units.find((u) => u.id === ids[0])!.at);
         setMoves((m) => ({ ...m, ...fresh }));
         setTimeout(
           () =>
@@ -331,6 +382,12 @@ export function Battle({
           850,
         );
       }
+    }
+    if (scene) {
+      // Цифры потерь в показе рисует разметка эпизода, здесь — только вспышки.
+      const { fx: fresh } = diffFx(prev, game, viewer, pv.visible);
+      if (fresh.length) showFx(fresh.map((f) => ({ ...f, dmg: 0, blank: false })));
+      return;
     }
     if (game.log.length <= prev.log.length) return;
     const a = lastAction.current;
@@ -351,23 +408,160 @@ export function Battle({
     const { fx: fresh, banner: b } = diffFx(prev, game, viewer, pv.visible);
     const shot = extras ? shotOf(prev, game, a, fresh, viewer, pv.visible, flip) : null;
     if (shot) setShots((list) => [...list.slice(-6), shot]);
-    if (extras && game.winner) play(game.winner.side === viewer ? 'win' : 'lose', 1200);
     if (fresh.length) {
       lookAt(fresh[fresh.length - 1].at);
-      setFx((list) => [...list, ...fresh]);
-      const ids = new Set(fresh.map((f) => f.id));
-      setTimeout(() => setFx((list) => list.filter((f) => !ids.has(f.id))), 1800 + (fresh[0].delay ?? 0));
+      showFx(fresh);
     }
     if (b) {
       setBanner(b);
       setTimeout(() => setBanner((cur) => (cur?.id === b.id ? null : cur)), b.detail && /атака/.test(b.detail) ? 3200 : 2000);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [game]);
+  }, [stage, sceneId]);
+
+  /* — Показ хода — */
+
+  function record(steps: Step[]) {
+    const t = tape.current;
+    if (t.closed) tape.current = { steps: [], cursor: 0, closed: false };
+    tape.current.steps = [...tape.current.steps, ...steps];
+  }
+
+  /** Показать запись с эпизода, в который попал шаг cursor. */
+  function openTurn(now: GameState) {
+    const { steps, cursor } = tape.current;
+    const done = !!now.winner || (now.active === viewer && !now.pending);
+    const list = scenesOf(steps, viewer, done);
+    if (done) {
+      tape.current.closed = true;
+      setLastTurn(steps);
+    }
+    if (list.length === 0) return;
+    const at = list.findIndex((s) => s.step >= cursor);
+    setPaused(false);
+    setSolo(null);
+    setFilm((f) => ({ mode: 'turn', steps, done, index: at < 0 ? list.length - 1 : at, n: f?.mode === 'turn' ? f.n : ++filmNo.current }));
+  }
+
+  /** Свой удар: та же сцена, но без перемотки и сама закрывается. */
+  function openOwn(steps: Step[]) {
+    const s = scenesOf(steps, viewer, false)[0];
+    if (s?.type !== 'strike') return;
+    setSolo(null);
+    setPaused(false);
+    setFilm({ mode: 'own', steps, done: false, index: 0, n: ++filmNo.current });
+    lookAt(s.at, 1);
+  }
+
+  function seek(index: number) {
+    setSolo(null);
+    const n = ++filmNo.current;
+    setFilm((f) => f && { ...f, index: Math.max(0, Math.min(scenes.length - 1, index)), n });
+  }
+
+  function closeFilm() {
+    if (film && film.mode !== 'own') setFocus(null);
+    setFilm(null);
+    setSolo(null);
+    setPaused(false);
+  }
+
+  // Эпизод: сначала видно, кто бьёт, потом выстрел, потом потери.
+  useEffect(() => {
+    if (!scene || !film) return;
+    if (film.mode !== 'own') setFocus((f) => ({ keys: scene.type === 'strike' && scene.fog ? [...scene.cells, scene.fog] : scene.cells, n: (f?.n ?? 0) + 1 }));
+    if (scene.type === 'summary') return;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const aim = (film.mode === 'own' ? AIM_MS.own : AIM_MS.film) / rate;
+    if (scene.type === 'card') play('card');
+    let flight = 0;
+    if ((scene.type === 'strike' && !scene.awaiting) || scene.type === 'card') {
+      const after = getPlayerView(scene.after, viewer);
+      const seen = new Set([...getPlayerView(scene.before, viewer).visible, ...after.visible]);
+      const { fx: fresh } = diffFx(scene.before, scene.after, viewer, seen);
+      const shot = shotOf(scene.before, scene.after, scene.action, fresh, viewer, seen, flip);
+      if (shot) {
+        flight = HIT_DELAY[shot.kind];
+        timers.push(setTimeout(() => setShots((list) => [...list.slice(-6), shot]), aim));
+      }
+    }
+    timers.push(setTimeout(() => setHitOf(sceneId), scene.type === 'march' ? aim / 2 : aim + flight));
+    return () => timers.forEach(clearTimeout);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sceneId]);
+
+  // Следующий эпизод — сам, если показ не на паузе.
+  const filmPlaying = !paused && !menuOpen && !solo;
+  const sceneMs = scene ? sceneTime(scene) / rate : 0;
+  useEffect(() => {
+    if (!scene || !film || !filmPlaying || awaiting || scene.type === 'summary') return;
+    const last = film.index >= scenes.length - 1;
+    const t = setTimeout(() => (film.mode === 'own' ? closeFilm() : last ? undefined : seek(film.index + 1)), sceneMs);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sceneId, filmPlaying, sceneMs, scenes.length]);
+
+  // Победный или траурный сигнал — вместе с окном итога, а не до показа.
+  const over = !!game.winner && !scene;
+  useEffect(() => {
+    if (extras && over && !resumedOver.current) play(game.winner!.side === viewer ? 'win' : 'lose', 300);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [over]);
+
+  // Клавиши показа: стрелки — эпизоды, пробел — пауза, Esc — к приказам.
+  useEffect(() => {
+    if (!film || menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (awaiting && hit) return;
+      if (e.key === 'Escape') closeFilm();
+      else if (film.mode === 'own') return;
+      else if (e.key === 'ArrowLeft') seek(film.index - 1);
+      else if (e.key === 'ArrowRight') seek(film.index + 1);
+      else if (e.key === ' ') setPaused((x) => !x);
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  // Операция: бот доигрывает до вопроса к игроку или до конца своего хода разом, дальше это показывает фильм.
+  useEffect(() => {
+    if (!cinema || !botTurn) return;
+    const timer = setTimeout(() => {
+      const steps: Step[] = [];
+      let now = game;
+      const mine = () => !now.winner && bots[now.pending ? enemyOf(now.active) : now.active];
+      while (mine()) {
+        let action: Action;
+        let next: GameState;
+        try {
+          action = botAction(now);
+          next = applyAction(now, action);
+        } catch (e) {
+          // Бот запнулся — партия не должна встать: он просто заканчивает.
+          setError(`Бот: ${(e as Error).message}`);
+          action = now.pending ? { type: 'react', uid: null } : { type: now.phase === 'play' ? 'endTurn' : 'ready' };
+          next = applyAction(now, action);
+        }
+        if (now.phase !== 'setup') steps.push({ action, prev: now, next });
+        now = next;
+      }
+      setPast([]);
+      setGame(now);
+      if (steps.length === 0) return;
+      record(steps);
+      // Ответ бота на атаку игрока — это всё ещё удар игрока.
+      if (steps.some((s) => s.prev.active !== viewer)) openTurn(now);
+      else openOwn(steps);
+    }, 60);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [game, botTurn]);
 
   // Ход бота: по одному действию с паузой, чтобы было видно, что он делает.
   useEffect(() => {
-    if (!botTurn || paused) return;
+    if (!botTurn || paused || cinema) return;
     // Ответ на атаку не тянем: игрок ждёт, чем она кончится.
     // После сыгранной карты бот ждёт дольше: её надо успеть прочитать.
     const read = lastAction.current?.type === 'play' && !watching ? 1300 : 0;
@@ -405,7 +599,7 @@ export function Battle({
     return out;
   }, [game]);
 
-  const fogged = useMemo(() => new Set(game.map.tiles.map((t) => coordToKey(t.coord)).filter((k) => !pv.visible.has(k))), [game, pv]);
+  const fogged = useMemo(() => new Set(stage.map.tiles.map((t) => coordToKey(t.coord)).filter((k) => !spv.visible.has(k))), [stage, spv]);
 
   const card = cardUid ? (game.cards[side].hand.find((c) => c.uid === cardUid) ?? null) : null;
 
@@ -452,14 +646,14 @@ export function Battle({
     [game, picked],
   );
   const patrolLines = useMemo(() => {
-    if (game.phase !== 'play') return [];
+    if (stage.phase !== 'play') return [];
     const lines: PatrolLine[] = (['attacker', 'defender'] as const).flatMap((s) =>
-      patrolsOf(game, s).map((u) => ({ side: s, ...u.patrol!, plane: extras && art(`planes/${game.sides[s].nation}_fighter.webp`) })),
+      patrolsOf(stage, s).map((u) => ({ side: s, ...u.patrol!, plane: extras && art(`planes/${stage.sides[s].nation}_fighter.webp`) })),
     );
     if (patrolHover) lines.push({ side, ...patrolHover, preview: true });
     return lines;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [game, patrolHover, side]);
+  }, [stage, patrolHover, side]);
   const busy = !!(attackTarget || fireTarget || sortieTarget || cardTarget);
 
   const sorties = useMemo(() => {
@@ -532,6 +726,18 @@ export function Battle({
       remember(action.type, next);
       setGame(next);
       setError(null);
+      if (cinema && game.phase !== 'setup') {
+        const step = { action, prev: game, next };
+        record([step]);
+        if (action.type === 'react') {
+          tape.current.cursor = tape.current.steps.length - 1;
+          openTurn(next);
+        } else {
+          if (action.type === 'endTurn') tape.current.cursor = tape.current.steps.length;
+          setFilm(null);
+          if (!next.pending) openOwn([step]);
+        }
+      }
       return next;
     } catch (e) {
       setError((e as Error).message);
@@ -546,7 +752,11 @@ export function Battle({
   }
 
   function undo() {
-    setGame(past[past.length - 1]);
+    const back = past[past.length - 1];
+    const steps = tape.current.steps;
+    while (!tape.current.closed && steps.length && steps[steps.length - 1].next !== back && steps[0].prev !== back) steps.pop();
+    if (steps[0]?.prev === back) tape.current.steps = [];
+    setGame(back);
     setPast(past.slice(0, -1));
     clearAll();
   }
@@ -637,6 +847,21 @@ export function Battle({
   function onSelect(tile: Tile) {
     const key = coordToKey(tile.coord);
     setError(null);
+    if (showing) {
+      if (scene.type === 'summary') {
+        const mark = scene.marks.find((m) => m.at === key);
+        if (mark) {
+          setPaused(true);
+          seek(mark.scene);
+        }
+      } else if (scene.type === 'strike') {
+        const by = scene.shooters.find((x) => x.from === key);
+        setSolo(by && by.id !== solo ? by.id : null);
+      }
+      return;
+    }
+    // Свой удар можно не досматривать: нажатие на карту сразу отдаёт следующий приказ.
+    if (film) closeFilm();
     if (botTurn || game.winner) {
       setDrawer(null);
       setTileKey(key === tileKey ? null : key);
@@ -891,7 +1116,8 @@ export function Battle({
   const setupHere = game.phase === 'setup' && !botTurn;
   // При ручной расстановке низ экрана занят ротами: панель открывается только по делу.
   const setupPanel = setupHere && (!bench || fortsOpen);
-  const panelOpen = !carrying && !!(drawer || setupPanel || busy || card || (tileKey && !benchUnit));
+  const ordersOpen = !carrying && !!(drawer || setupPanel || busy || card || (tileKey && !benchUnit));
+  const panelOpen = !!scene || ordersOpen;
   const placed = bench ? fieldCount(game, side) : 0;
   const confirmText =
     playing && readyTiles.length > 0
@@ -915,7 +1141,9 @@ export function Battle({
   const pendingTarget = game.pending ? new Set([game.pending.action.target]) : undefined;
 
   let overlay: React.ReactNode = null;
-  if (game.winner) {
+  // Окна ждут, пока показ не дойдёт до них.
+  if (scene && !(awaiting && hit)) overlay = null;
+  else if (game.winner) {
     if (!winnerSeen)
       overlay = (
         <VictoryDialog
@@ -962,8 +1190,8 @@ export function Battle({
         } as CSSProperties)
       : undefined;
   const smolder = extras
-    ? Object.entries(game.scars ?? {})
-        .filter(([key, s]) => s.wrecks.length > 0 && pv.visible.has(key))
+    ? Object.entries(stage.scars ?? {})
+        .filter(([key, s]) => s.wrecks.length > 0 && spv.visible.has(key))
         .map(([key]) => key)
         .slice(-6)
     : undefined;
@@ -972,45 +1200,45 @@ export function Battle({
     <Flipped value={flip}>
       <div
         style={colors}
-        className={`shell${botTurn ? ' is-bot-turn' : ''}${hints ? '' : ' hints-off'}${panelOpen ? ' has-panel' : ''}${setupHere ? ' is-setup' : ''}`}
+        className={`shell${botTurn ? ' is-bot-turn' : ''}${hints ? '' : ' hints-off'}${panelOpen ? ' has-panel' : ''}${setupHere ? ' is-setup' : ''}${scene ? ' has-film' : ''}`}
       >
         <MapView
           focus={focus}
           anchor={pv.viewer === 'attacker' || flip ? 'end' : 'center'}
-          orderFrom={!botTurn && !card && !busy && picked.length > 0 && game.phase !== 'setup' ? tileKey : null}
+          orderFrom={!botTurn && !scene && !card && !busy && picked.length > 0 && game.phase !== 'setup' ? tileKey : null}
           orderTone={orderKind}
           onOrder={(key) => {
             const kind = orderKind(key);
             if (kind) giveOrder(key, kind);
           }}
-          panel={panelOpen}
+          panel={scene ? (showing ? 'film' : 'strike') : panelOpen}
           fitRequest={fitRequest}
         >
           <MapBoard
-            map={pv.map}
-            selected={cardTarget ?? sortieTarget ?? fireTarget ?? attackTarget ?? tileKey}
+            map={spv.map}
+            selected={scene ? null : (cardTarget ?? sortieTarget ?? fireTarget ?? attackTarget ?? tileKey)}
             area={area}
             onSelect={onSelect}
-            targets={targets}
-            attackTargets={game.pending ? pendingTarget : attacks}
-            fireTargets={fireTarget ? new Set([fireTarget]) : fires}
-            airTargets={sorties}
+            targets={scene ? undefined : targets}
+            attackTargets={scene ? undefined : game.pending ? pendingTarget : attacks}
+            fireTargets={scene ? undefined : fireTarget ? new Set([fireTarget]) : fires}
+            airTargets={scene ? undefined : sorties}
             hatched={showSupply ? unsupplied : undefined}
             fogged={fogged}
             patrols={patrolLines}
-            verdicts={verdicts}
+            verdicts={scene ? undefined : verdicts}
             effects={fx}
             scars={scars}
             smolder={smolder}
             outside={extras?.outside}
             shots={extras ? shots : undefined}
             renderContent={(key) => {
-              const here = pv.units.filter((u) => u.at === key);
-              const isPlaneV = (u: ViewUnit) => !!u.role && isAircraft(game, { side: u.side, role: u.role });
+              const here = mapUnits.filter((u) => u.at === key);
+              const isPlaneV = (u: ViewUnit) => !!u.role && isAircraft(stage, { side: u.side, role: u.role });
               const units = here.filter((u) => !isPlaneV(u));
               const planes = here.filter(isPlaneV);
-              const t = pv.map.tiles[keyToCoord(key).row * 8 + keyToCoord(key).col];
-              const smoke = !!pv.smoke[key] && (pv.smoke[key].side === pv.viewer || pv.visible.has(key));
+              const t = spv.map.tiles[keyToCoord(key).row * 8 + keyToCoord(key).col];
+              const smoke = !!spv.smoke[key] && (spv.smoke[key].side === spv.viewer || spv.visible.has(key));
               return (
                 <>
                   {smoke && <span className="tile__smoke" aria-hidden="true" />}
@@ -1047,14 +1275,14 @@ export function Battle({
                   {planes.length > 0 && (
                     <span className="tile__air">
                       {planes.map((u) => (
-                        <UnitToken key={u.id} sides={pv.sides} unit={u} picked={picked.includes(u.id)} air move={moves[u.id]} />
+                        <UnitToken key={u.id} sides={spv.sides} unit={u} picked={picked.includes(u.id)} air move={moves[u.id]} />
                       ))}
                     </span>
                   )}
                   {units.length > 0 && (
                     <span className="tile__units">
                       {units.map((u) => (
-                        <UnitToken key={u.id} sides={pv.sides} unit={u} picked={picked.includes(u.id) || attackIds.includes(u.id)} move={moves[u.id]} />
+                        <UnitToken key={u.id} sides={spv.sides} unit={u} picked={picked.includes(u.id) || attackIds.includes(u.id)} move={moves[u.id]} />
                       ))}
                     </span>
                   )}
@@ -1062,10 +1290,15 @@ export function Battle({
               );
             }}
           />
+          {scene && <FilmOverlay key={sceneId} scene={scene} hit={hit} solo={solo} />}
         </MapView>
 
         <div className="overlay">
-          <Hud game={game} view={pv} who={who} actor={actor} onMenu={() => setMenuOpen(true)} />
+          {showing ? (
+            <FilmBar scenes={scenes} index={film!.index} viewer={viewer} playing={filmPlaying} duration={sceneMs} done={film!.done} onSeek={seek} />
+          ) : (
+            <Hud game={stage} view={spv} who={who} actor={actor} onMenu={() => setMenuOpen(true)} />
+          )}
           {flash && (
             <div key={flash.id} className={`cardflash${flash.own ? ' cardflash--own' : ''}`} role="status">
               <b>{flash.label}</b>
@@ -1083,14 +1316,17 @@ export function Battle({
               {error}
             </p>
           )}
-          <Ticker
-            log={pv.log}
-            hint={hint}
-            onOpen={() => {
-              clearAll();
-              setDrawer(drawer === 'log' ? null : 'log');
-            }}
-          />
+          {!showing && (
+            <Ticker
+              log={spv.log}
+              hint={hint}
+              onOpen={() => {
+                closeFilm();
+                clearAll();
+                setDrawer(drawer === 'log' ? null : 'log');
+              }}
+            />
+          )}
           {game.winner && winnerSeen && (
             <p className="final-banner">
               Победа: {SIDE_NAMES[game.winner.side]} — {game.winner.reason}.{' '}
@@ -1099,7 +1335,28 @@ export function Battle({
               </button>
             </p>
           )}
-          {panelOpen && (
+          {scene && (
+            <FilmPanel
+              scenes={scenes}
+              index={film!.index}
+              viewer={viewer}
+              first={film!.steps[0].prev}
+              hit={hit}
+              short={!showing}
+              playing={filmPlaying}
+              speed={rateLabel}
+              solo={solo}
+              onSolo={setSolo}
+              onSeek={seek}
+              onPlay={() => {
+                setSolo(null);
+                setPaused(solo ? false : !paused);
+              }}
+              onSpeed={() => setSpeed(SPEEDS[(SPEEDS.findIndex((x) => x.id === speed) + 1) % SPEEDS.length].id)}
+              onClose={closeFilm}
+            />
+          )}
+          {!scene && ordersOpen && (
             <GamePanel
               game={game}
               drawer={drawer}
@@ -1157,65 +1414,80 @@ export function Battle({
               locked={botTurn}
             />
           )}
-          <div className="tray" data-inset="bottom">
-            {bench ? (
-              <BenchHand
-                game={game}
-                selected={benchUnit ? benchKey : null}
-                onSelect={(key) => {
-                  clearAll();
-                  setFortTool(null);
-                  setFortsOpen(false);
-                  setBenchKey(key);
-                }}
-                onCarry={setCarrying}
-                onDrop={onDropCard}
-                onAuto={autoSetup}
-                onRecallAll={() => recall(game.units.filter((u) => u.side === side && !isAircraft(game, u)).map((u) => u.id))}
-                onForts={
-                  side === 'defender'
-                    ? () => {
-                        clearAll();
-                        setFortTool(null);
-                        setFortsOpen(!fortsOpen);
-                      }
-                    : null
-                }
-                fortsOpen={fortsOpen}
-              />
-            ) : (
-              <Hand
+          {!showing && (
+            <div className="tray" data-inset="bottom">
+              {bench ? (
+                <BenchHand
+                  game={game}
+                  selected={benchUnit ? benchKey : null}
+                  onSelect={(key) => {
+                    clearAll();
+                    setFortTool(null);
+                    setFortsOpen(false);
+                    setBenchKey(key);
+                  }}
+                  onCarry={setCarrying}
+                  onDrop={onDropCard}
+                  onAuto={autoSetup}
+                  onRecallAll={() => recall(game.units.filter((u) => u.side === side && !isAircraft(game, u)).map((u) => u.id))}
+                  onForts={
+                    side === 'defender'
+                      ? () => {
+                          clearAll();
+                          setFortTool(null);
+                          setFortsOpen(!fortsOpen);
+                        }
+                      : null
+                  }
+                  fortsOpen={fortsOpen}
+                />
+              ) : (
+                <Hand
+                  view={pv}
+                  selected={card?.uid ?? null}
+                  blockOf={cardBlock}
+                  onSelect={(uid) => {
+                    resetSelection();
+                    setFortTool(null);
+                    setTileKey(null);
+                    setError(null);
+                    setCardUid(uid);
+                  }}
+                  onCarry={setCarrying}
+                  onDrop={onDropCard}
+                />
+              )}
+              <TurnBar
                 view={pv}
-                selected={card?.uid ?? null}
-                blockOf={cardBlock}
-                onSelect={(uid) => {
-                  resetSelection();
-                  setFortTool(null);
-                  setTileKey(null);
-                  setError(null);
-                  setCardUid(uid);
+                locked={botTurn || !!game.winner}
+                over={!!game.winner}
+                ready={readyTiles.length}
+                confirm={confirmText}
+                tips={hints && advice ? advice.tips.length : 0}
+                onNext={nextReady}
+                onFit={() => setFitRequest((n) => n + 1)}
+                onAdvice={() => {
+                  clearAll();
+                  setDrawer(drawer === 'advice' ? null : 'advice');
                 }}
-                onCarry={setCarrying}
-                onDrop={onDropCard}
+                onEndTurn={onEndTurn}
+                onUndo={extras ? (past.length > 0 && !botTurn && !game.pending ? undo : null) : undefined}
+                onReplay={
+                  cinema && game.phase === 'play'
+                    ? lastTurn && !botTurn
+                      ? () => {
+                          clearAll();
+                          setPaused(false);
+                          const list = scenesOf(lastTurn, viewer, true);
+                          const enemy = list.findIndex((s) => s.type !== 'summary' && s.side !== viewer);
+                          setFilm({ mode: 'replay', steps: lastTurn, done: true, index: Math.max(0, enemy), n: ++filmNo.current });
+                        }
+                      : null
+                    : undefined
+                }
               />
-            )}
-            <TurnBar
-              view={pv}
-              locked={botTurn || !!game.winner}
-              over={!!game.winner}
-              ready={readyTiles.length}
-              confirm={confirmText}
-              tips={hints && advice ? advice.tips.length : 0}
-              onNext={nextReady}
-              onFit={() => setFitRequest((n) => n + 1)}
-              onAdvice={() => {
-                clearAll();
-                setDrawer(drawer === 'advice' ? null : 'advice');
-              }}
-              onEndTurn={onEndTurn}
-              onUndo={extras ? (past.length > 0 && !botTurn && !game.pending ? undo : null) : undefined}
-            />
-          </div>
+            </div>
+          )}
         </div>
         {menuOpen && (
           <BattleMenu
@@ -1225,7 +1497,7 @@ export function Battle({
             speed={speed}
             onSpeed={setSpeed}
             paused={paused}
-            onPause={() => setPaused((x) => !x)}
+            onPause={cinema ? undefined : () => setPaused((x) => !x)}
             hints={hints}
             onHints={onHints}
             showSupply={showSupply}
@@ -1243,10 +1515,12 @@ export function Battle({
             }
             onCards={() => {
               setMenuOpen(false);
+              setPaused(!!film);
               onView('cards');
             }}
             onRules={() => {
               setMenuOpen(false);
+              setPaused(!!film);
               onView('rules');
             }}
             onExit={onMenu}
