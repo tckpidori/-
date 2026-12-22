@@ -181,12 +181,11 @@ export function MapBoard({
                   aria-hidden="true"
                 >
                   <span className="fx__burst" />
-                  {f.dmg === 0 && (f.kind === 'fire' || f.kind === 'air') && <span className="fx__dmg fx__dmg--none">подавлена</span>}
+                  {f.blank && <span className="fx__dmg fx__dmg--none">без урона</span>}
                   {f.dmg > 0 && (
                     <span className="fx__dmg">
                       −{f.dmg}
                       {f.killed > 0 && <small>{f.killed === 1 ? 'рота' : `${f.killed} роты`}</small>}
-                      {f.killed === 0 && f.pinned && <small>подавлена</small>}
                     </span>
                   )}
                 </span>

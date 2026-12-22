@@ -14,7 +14,6 @@ import {
   airPenalty,
   onPatrolLine,
   patrolName,
-  isSuppressed,
   nextTurnOf,
   SIDE_NAMES,
   tileOf,
@@ -134,7 +133,6 @@ export function newGame(options: NewGameOptions = {}): GameState {
     active: 'attacker',
     airfields: scenario.airfields.map(({ at, kind, capacity, cityTiles }) => ({ at, kind, capacity, cityTiles })),
     recon: [],
-    suppressed: {},
     log: [],
   };
   if (options.custom) {
@@ -608,12 +606,9 @@ export function unitAttackValue(
   target: Tile,
   supplied: boolean,
   nightAttack = false,
-  pinned = false,
 ): number {
   const def = unitDef(state, unit);
   let v = def.attack ?? 0;
-  // Роты с подавленной клетки идут в атаку, но прижатыми: −1.
-  if (pinned) v -= RULES.combat.pinned;
   if (def.kind === 'vehicle') v += vehicleMod(state, target);
   if (def.traits?.includes('assault') && ['city', 'ruins', 'village'].includes(target.terrain)) v += 2;
   if (unit.veteran) v += 1;
@@ -641,7 +636,6 @@ export function defenseValue(
   target: Tile,
   vehiclesAttack: boolean,
   supplied: boolean,
-  suppressed = false,
 ): number {
   let v = 0;
   let holds = false;
@@ -655,7 +649,6 @@ export function defenseValue(
   if (target.forts.includes('trench')) v += 1;
   if (target.forts.includes('bunker')) v += 2;
   if (!supplied) v -= 1;
-  if (suppressed) v -= RULES.combat.suppressed;
   return Math.max(0, v);
 }
 
@@ -680,7 +673,6 @@ function defenseParts(
   if (target.forts.includes('trench')) parts.push('окоп +1');
   if (target.forts.includes('bunker')) parts.push('ДОТ +2');
   if (!supplied) parts.push('без снабжения −1');
-  if (isSuppressed(state, coordToKey(target.coord))) parts.push(`подавлена огнём −${RULES.combat.suppressed}`);
   for (const b of support) parts.push(`${unitDef(state, b).title} с ${b.at} +${unitDef(state, b).support ?? 0}`);
   if (reactionBonus) parts.push(`реакция +${reactionBonus}`);
   return parts;
@@ -775,7 +767,7 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
       list.reduce((sum, b) => sum + (unitDef(state, b).support ?? 0), 0),
     );
   const attack =
-    units.reduce((sum, u) => sum + unitAttackValue(state, u, target, supplied[side].has(u.at), night, isSuppressed(state, u.at)), 0) +
+    units.reduce((sum, u) => sum + unitAttackValue(state, u, target, supplied[side].has(u.at), night), 0) +
     supportSum(ownSupport) +
     overrun +
     angle.attack +
@@ -783,10 +775,7 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
     cards.flank;
   const reactionBonus = reaction ? (REACTION_DEFENSE[reaction] ?? 0) : 0;
   const defense =
-    defenseValue(state, defenders, target, vehicles, supplied[enemy].has(action.target), isSuppressed(state, action.target)) +
-    supportSum(enemySupport) +
-    angle.defense +
-    reactionBonus;
+    defenseValue(state, defenders, target, vehicles, supplied[enemy].has(action.target)) + supportSum(enemySupport) + angle.defense + reactionBonus;
   const diff = attack - defense;
   const outcome = defenders.every((d) => unitDef(state, d).kind === 'decoy') ? 'rout' : outcomeOf(diff);
 
@@ -821,7 +810,6 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
     for (const u of units) u.battered = true;
     // Отбитая атака всё равно бьёт по обороне: 1 урона самой ценной роте.
     if (outcome === 'repelled') distribute(state, defenders, 1);
-    for (const s of sources) state.suppressed[s] = nextTurnOf(state, side);
     removeDead(state, OUTCOME_NAMES[outcome]);
     return;
   }
@@ -958,21 +946,14 @@ export function computeCombat(state: GameState, action: AttackAction): CombatRes
   );
   const cards = cardAttackBonus(state, side, units.length, angle);
   const attack =
-    units.reduce((sum, u) => sum + unitAttackValue(state, u, target, ownSupply.has(u.at), night, isSuppressed(state, u.at)), 0) +
+    units.reduce((sum, u) => sum + unitAttackValue(state, u, target, ownSupply.has(u.at), night), 0) +
     attackSupport +
     overrunBonus(state, units, defenders, target) +
     angle.attack +
     cards.surprise +
     cards.flank;
   const defense =
-    defenseValue(
-      state,
-      defenders,
-      target,
-      hasKind(state, units, 'vehicle'),
-      suppliedTiles(state.map, enemy).has(action.target),
-      isSuppressed(state, action.target),
-    ) +
+    defenseValue(state, defenders, target, hasKind(state, units, 'vehicle'), suppliedTiles(state.map, enemy).has(action.target)) +
     defenseSupport +
     angle.defense;
   return { attack, defense, diff: attack - defense, outcome: outcomeOf(attack - defense), attackSupport, defenseSupport };
@@ -1013,7 +994,6 @@ export function fireBlock(state: GameState, u: Unit): string | null {
   if (u.side !== state.active) return 'Это не ваша батарея';
   if (u.moved) return `${title} двигалась в этот ход и не стреляет`;
   if (u.acted) return `${title} уже действовала в этот ход`;
-  if (isSuppressed(state, u.at)) return `Клетка ${u.at} подавлена`;
   if (u.reloadUntil >= state.turn) return `${title} перезаряжается`;
   if (state.phase === 'prep') return null;
   if (!suppliedTiles(state.map, u.side).has(u.at) && u.firedTurn > 0 && u.firedTurn === state.turn - 2) {
@@ -1070,6 +1050,14 @@ function distribute(state: GameState, units: Unit[], amount: number, keepLastOn?
       left -= 1;
     }
   }
+}
+
+/** Прочность рот на клетке после такого урона огнём — для прогноза, состояние не меняется. */
+export function hpAfterHit(state: GameState, key: string, amount: number): Map<string, number> {
+  const copy = structuredClone(state);
+  const units = groundAt(copy, key);
+  distribute(copy, units, amount, key);
+  return new Map(units.map((u) => [u.id, Math.max(0, u.hp)]));
 }
 
 /** Мост или понтон → река; кто стоял на переправе — гибнет. Взорванный мост сапёры могут восстановить. */
@@ -1151,9 +1139,8 @@ function resolveFire(state: GameState, action: FireAction) {
   const held = RULES.fireKeepsLast && dealt < total && victims.some((u) => u.hp > 0 && unitDef(state, u).kind !== 'decoy');
   log(
     state,
-    `${prep ? 'Артподготовка. ' : ''}${names}: огонь по ${action.target}, урон ${total}${held ? ` — снято ${dealt}: последнюю роту огонь не добивает, клетка подавлена, берите штурмом` : ''}.`,
+    `${prep ? 'Артподготовка. ' : ''}${names}: огонь по ${action.target}, урон ${total}${held ? ` — снято ${dealt}: последнюю роту огонь не добивает, берите штурмом` : ''}.`,
   );
-  if (target.owner) state.suppressed[action.target] = nextTurnOf(state, target.owner);
   stopBuild(state, action.target);
 
   if (batteries.some((b) => unitDef(state, b).heavy)) heavyHit(state, action.target);
@@ -1177,7 +1164,7 @@ export function supportUnits(state: GameState, side: Side, target: string): Unit
     if (!def.support) return false;
     if (u.moved || u.firedTurn === state.turn) return false;
     if (u.supportedTurn >= Math.max(1, lastTurnStart(state, side))) return false;
-    if (isSuppressed(state, u.at) || u.reloadUntil >= state.turn) return false;
+    if (u.reloadUntil >= state.turn) return false;
     return distance(keyToCoord(u.at), t) <= (def.range ?? 0);
   });
 }
@@ -1382,9 +1369,9 @@ function resolveSortie(state: GameState, action: SortieAction) {
     }
   });
 
-  // 2. ПВО у цели и рядом. Подавленные зенитки молчат.
+  // 2. ПВО у цели и рядом.
   const near = new Set([action.target, ...neighbors(keyToCoord(action.target)).map(coordToKey)]);
-  const flak = state.units.filter((u) => u.side === enemy && near.has(u.at) && !isSuppressed(state, u.at) && unitDef(state, u).traits?.includes('antiair'));
+  const flak = state.units.filter((u) => u.side === enemy && near.has(u.at) && unitDef(state, u).traits?.includes('antiair'));
   for (const _ of flak) for (const p of strikers) if (p.hp > 0) damage(state, p, 1);
   if (flak.length) log(state, `Зенитки бьют по самолётам: ${flak.length} × 1 урона каждому.`);
 
@@ -1407,7 +1394,7 @@ function resolveSortie(state: GameState, action: SortieAction) {
       continue;
     }
     struck = true;
-    // Истребитель прочёсывает клетку из пулемётов: урон малый, главное — прижать.
+    // Истребитель прочёсывает клетку из пулемётов: укрытие не спасает, но урон малый.
     if (def.airRole === 'fighter') {
       distribute(state, victims, STRAFE_DAMAGE, action.target);
       continue;
@@ -1431,9 +1418,8 @@ function resolveSortie(state: GameState, action: SortieAction) {
     }
   }
   if (struck && target.owner) {
-    state.suppressed[action.target] = nextTurnOf(state, target.owner);
     const dealt = hpBefore - victims.reduce((sum, u) => sum + Math.max(0, u.hp), 0);
-    log(state, `Налёт на ${action.target}: снято ${dealt}, клетка подавлена — оборона −${RULES.combat.suppressed}.`);
+    log(state, `Налёт на ${action.target}: снято ${dealt}.`);
   }
   const scar = struck ? scarAt(state, action.target) : null;
   if (scar) scar.craters += fighters.length === group.length ? 1 : 3;
@@ -1532,7 +1518,7 @@ export function tacticTargets(state: GameState, cardId: string, visible?: Set<st
     const own = groundAt(state, key).filter((u) => u.side === side);
     if (cardId === 'smoke' && own.length > 0) out.add(key);
     if (cardId === 'digIn' && canDigIn(state, key, side)) out.add(key);
-    if (cardId === 'shootAndScoot' && !isSuppressed(state, key) && own.some((u) => spentBattery(state, u))) out.add(key);
+    if (cardId === 'shootAndScoot' && own.some((u) => spentBattery(state, u))) out.add(key);
     if (cardId === 'breakthrough' && own.some((u) => spentCompany(state, u))) out.add(key);
   }
   return out;
@@ -1606,8 +1592,7 @@ function playTactic(state: GameState, uid: string, target?: string) {
       const before = victims.reduce((sum, u) => sum + Math.max(0, u.hp), 0);
       distribute(state, victims, FIRE_RAID_DAMAGE, target);
       const dealt = before - victims.reduce((sum, u) => sum + Math.max(0, u.hp), 0);
-      state.suppressed[target!] = nextTurnOf(state, enemyOf(side));
-      log(state, `Артналёт по ${target}: снято ${dealt}, клетка подавлена — оборона −${RULES.combat.suppressed}.`);
+      log(state, `Артналёт по ${target}: снято ${dealt}.`);
       stopBuild(state, target!);
       const scar = scarAt(state, target!);
       if (scar) scar.craters += 4;
@@ -1667,7 +1652,6 @@ export function engineerBlock(state: GameState, u: Unit): string | null {
   if (u.side !== state.active) return 'Это не ваши сапёры';
   if (!isEngineer(state, u)) return `${unitDef(state, u).title} — не сапёры`;
   if (u.acted) return 'Сапёры уже действовали в этот ход';
-  if (isSuppressed(state, u.at)) return 'Клетка подавлена';
   if (!ordersAvailable(state, [u.at])) return 'Нет приказов';
   return null;
 }

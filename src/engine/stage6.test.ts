@@ -1,19 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { calmGame } from './testing';
 import { CARDS } from '../data/cards';
-import {
-  applyAction,
-  computeCombat,
-  deployLimit,
-  fortPointsUsed,
-  isSuppressed,
-  moveTargets,
-  newGame,
-  sortieTargets,
-  tacticTargets,
-  tileOf,
-  type GameState,
-} from './game';
+import { applyAction, computeCombat, deployLimit, fortPointsUsed, moveTargets, newGame, sortieTargets, tacticTargets, tileOf, type GameState } from './game';
 import { getPlayerView, visibleTiles } from './vision';
 import { getLegalActions } from './legal';
 import type { Side } from './types';
@@ -324,7 +312,7 @@ describe('тактики', () => {
     expect(moveTargets(s, [a]).size).toBeGreaterThan(0);
   });
 
-  it('«Артналёт»: −2 прочности, клетка подавлена, последнюю роту не добивает', () => {
+  it('«Артналёт»: −2 прочности, последнюю роту не добивает', () => {
     const s = empty();
     place(s, 'attacker', 'recon', 'E3');
     const d = place(s, 'defender', 'rifle', 'F3');
@@ -332,7 +320,6 @@ describe('тактики', () => {
     const uid = give(s, 'attacker', 'fireRaid');
     const next = applyAction(s, { type: 'play', uid, target: 'F3' });
     expect((hpOf(next, d) ?? 0) + (hpOf(next, e) ?? 0)).toBe((hpOf(s, d) ?? 0) + (hpOf(s, e) ?? 0) - 2);
-    expect(isSuppressed(next, 'F3')).toBe(true);
     expect(next.sides.attacker.orders).toBe(6);
   });
 

@@ -18,7 +18,6 @@ import {
   fortPointsOf,
   groundAt,
   isAircraft,
-  isSuppressed,
   moveTargets,
   newGame,
   patrolsOf,
@@ -1011,18 +1010,12 @@ export function Battle({
               const units = here.filter((u) => !isPlaneV(u));
               const planes = here.filter(isPlaneV);
               const t = pv.map.tiles[keyToCoord(key).row * 8 + keyToCoord(key).col];
-              const suppressed = isSuppressed(pv, key);
               const smoke = !!pv.smoke[key] && (pv.smoke[key].side === pv.viewer || pv.visible.has(key));
               return (
                 <>
                   {smoke && <span className="tile__smoke" aria-hidden="true" />}
-                  {(t.forts.length > 0 || suppressed || t.damaged || smoke || t.build || t.terrain === 'pontoon') && (
+                  {(t.forts.length > 0 || t.damaged || smoke || t.build || t.terrain === 'pontoon') && (
                     <span className="tile__badges">
-                      {suppressed && (
-                        <span className="badge badge--suppressed" title={`Подавлена: оборона −${RULES.combat.suppressed}, батареи и зенитки молчат`}>
-                          −{RULES.combat.suppressed}
-                        </span>
-                      )}
                       {t.damaged && (
                         <span className="badge badge--damaged" title="Разрушен">
                           ✕

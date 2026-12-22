@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { calmGame } from './testing';
-import { applyAction, computeCombat, isSuppressed, tileOf, unitsAt, type GameState } from './game';
+import { applyAction, computeCombat, tileOf, unitsAt, type GameState } from './game';
 import { getPlayerView, previewCombat } from './vision';
 import type { Side } from './types';
 
@@ -38,7 +38,7 @@ const at = (s: GameState, id: string) => s.units.find((u) => u.id === id)?.at;
 // E3 (поле, Атакующий) → F3 (лес, Оборона): лес +1 к обороне клетки при пехоте.
 // E3 и F3 в одном ряду — это удар с фланга: +1 к атаке за каждую роту.
 describe('наземный бой: четыре исхода', () => {
-  it('≤ −3: атака разбита — каждая рота −1 HP, клетка-источник подавлена', () => {
+  it('≤ −3: атака разбита — каждая рота −1 HP', () => {
     const s = empty();
     const a = place(s, 'attacker', 'recon', 'E3', 1); // атака 2
     place(s, 'defender', 'rifle', 'F3'); // 2 + лес 1 + окоп 1 + ДОТ 2 = 6
@@ -47,7 +47,6 @@ describe('наземный бой: четыре исхода', () => {
     expect(r.outcome).toBe('routedAttack');
     const next = applyAction(s, { type: 'attack', target: 'F3', unitIds: [a] });
     expect(hpOf(next, a)).toBeUndefined(); // 1 HP − 1 → уничтожена
-    expect(isSuppressed(next, 'E3')).toBe(true);
   });
 
   it('−2…0: атака отбита — атакующие теряют 1 HP на каждые две роты и «потрёпаны»', () => {
@@ -62,10 +61,9 @@ describe('наземный бой: четыре исхода', () => {
     expect(next.units.find((u) => u.id === a)!.battered).toBe(true);
     expect(tileOf(next, 'F3').owner).toBe('defender');
     expect(hpOf(next, b)).toBe(2);
-    // Клетка, откуда атаковали, подавлена, но роты на ней действуют (атакуют с −1).
+    // Отбитая атака не мешает ротам действовать дальше.
     let t = applyAction(next, { type: 'endTurn' });
     t = applyAction(t, { type: 'endTurn' });
-    expect(isSuppressed(t, 'E3')).toBe(true);
     expect(() => applyAction(t, { type: 'move', unitIds: [a], to: 'E2' })).not.toThrow();
   });
 

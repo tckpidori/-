@@ -1,4 +1,4 @@
-import { isSuppressed, OUTCOME_NAMES, type GameState } from '../engine/game';
+import { groundAt, OUTCOME_NAMES, type GameState } from '../engine/game';
 import type { Side } from '../engine/types';
 
 /** Что показать на карте после действия: вспышка на клетке, потери и плашка с итогом. */
@@ -9,8 +9,8 @@ export interface Fx {
   /** Сколько прочности потеряно на клетке и сколько рот погибло. */
   dmg: number;
   killed: number;
-  /** Огонь прижал клетку: оборона −2. */
-  pinned?: boolean;
+  /** Огонь попал по видимым ротам, но ничего не снял: последнюю роту он не добивает. */
+  blank?: boolean;
   /** Через сколько миллисекунд удар дойдёт до клетки. */
   delay?: number;
 }
@@ -82,13 +82,13 @@ export function diffFx(prev: GameState, next: GameState, viewer: Side, visible: 
       };
       continue;
     }
-    const raid = e.text.match(/^(Артналёт|Налёт) (?:по|на) (\w+): снято (\d+), клетка подавлена/);
+    const raid = e.text.match(/^(Артналёт|Налёт) (?:по|на) (\w+): снято (\d+)\.$/);
     if (raid) {
       touch(raid[2], raid[1] === 'Артналёт' ? 'fire' : 'air');
       banner = {
         id: nextId++,
         text: `${raid[2]}: ${raid[1] === 'Артналёт' ? 'артналёт' : 'авиаудар'}`,
-        detail: `клетка подавлена, оборона −2${raid[3] === '0' ? '' : ` · снято ${raid[3]}`}`,
+        detail: raid[3] === '0' ? 'потерь нет' : `снято прочности: ${raid[3]}`,
         tone: attackerSide === viewer ? 'good' : 'bad',
       };
       continue;
@@ -121,7 +121,10 @@ export function diffFx(prev: GameState, next: GameState, viewer: Side, visible: 
       killed[u.side === viewer ? 'own' : 'enemy'] += 1;
     }
   }
-  for (const f of byTile.values()) if (f.kind === 'fire' || f.kind === 'air') f.pinned = isSuppressed(next, f.at);
+  for (const f of byTile.values()) {
+    if (f.kind !== 'fire' && f.kind !== 'air') continue;
+    f.blank = f.dmg === 0 && groundAt(prev, f.at).some((u) => u.side !== attackerSide && (u.side === viewer || visible.has(f.at)));
+  }
   if (banner && (killed.own || killed.enemy)) {
     const parts = [killed.enemy ? `уничтожено рот противника: ${killed.enemy}` : '', killed.own ? `ваши потери: ${killed.own}` : ''].filter(Boolean);
     banner.detail = [banner.detail, parts.join(', ')].filter(Boolean).join('\n');

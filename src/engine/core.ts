@@ -167,8 +167,6 @@ export interface GameState {
   airfields: AirfieldState[];
   /** Квадраты, открытые самолётами-разведчиками. */
   recon: ReconSquare[];
-  /** Подавленные клетки: клетка → номер хода, до которого включительно действует подавление. */
-  suppressed: Record<string, number>;
   log: LogEntry[];
 }
 
@@ -196,7 +194,7 @@ export interface ReconSquare {
 
 export interface SortieAction {
   type: 'sortie';
-  /** Самолёты одного аэродрома. Истребитель бьёт слабее всех, но подавляет клетку и прикрывает группу. */
+  /** Самолёты одного аэродрома. Истребитель бьёт слабее всех, но прикрывает группу. */
   unitIds: string[];
   target: string;
 }
@@ -278,10 +276,6 @@ export function isSmoked(state: Pick<GameState, 'effects' | 'turn'>, key: string
 /** Номер следующего хода стороны (включительно — до его конца). */
 export function nextTurnOf(state: Pick<GameState, 'turn' | 'active'>, side: Side): number {
   return side === state.active ? state.turn + 2 : state.turn + 1;
-}
-
-export function isSuppressed(state: Pick<GameState, 'suppressed' | 'turn'>, key: string): boolean {
-  return (state.suppressed[key] ?? 0) >= state.turn;
 }
 
 export function isRevealed(state: Pick<GameState, 'turn'>, unit: Pick<Unit, 'revealedUntil'>): boolean {

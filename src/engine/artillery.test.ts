@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { calmGame } from './testing';
-import { applyAction, computeCombat, fireTargets, isRevealed, isSuppressed, supportUnits, tileOf, type GameState } from './game';
+import { applyAction, computeCombat, fireTargets, isRevealed, supportUnits, tileOf, type GameState } from './game';
 import type { Side } from './types';
 
 function empty(): GameState {
@@ -20,7 +20,7 @@ function place(state: GameState, side: Side, role: string, at: string, hp = 2) {
 const unit = (s: GameState, id: string) => s.units.find((u) => u.id === id);
 
 describe('артиллерия: огонь', () => {
-  it('урон = огонь − укрытие, минимум 1; распределение с самого дорогого; клетка подавлена', () => {
+  it('урон = огонь − укрытие, минимум 1; распределение с самого дорогого', () => {
     const s = empty();
     const gun = place(s, 'attacker', 'howitzer', 'D2'); // огонь 4
     place(s, 'attacker', 'rifle', 'E3'); // глаза
@@ -30,7 +30,6 @@ describe('артиллерия: огонь', () => {
     // Лес: укрытие 1 → урон 3: 2 по танку, 1 по пехоте.
     expect(unit(next, tank)!.hp).toBe(1);
     expect(unit(next, rifle)!.hp).toBe(1);
-    expect(isSuppressed(next, 'F3')).toBe(true);
     expect(isRevealed(next, unit(next, gun)!)).toBe(true);
     expect(next.sides.attacker.orders).toBe(5);
   });

@@ -7,11 +7,13 @@ import {
   enemyOf,
   FIRE_RAID_DAMAGE,
   groundAt,
+  hpAfterHit,
+  interceptors,
   isAircraft,
   isNight,
-  isSuppressed,
   outcomeOf,
   sortieTargets,
+  STRAFE_DAMAGE,
   tacticArea,
   tacticTargets,
   tileOf,
@@ -80,8 +82,8 @@ export function cardNow(game: GameState, view: PlayerView, cardId: string, targe
       const dmg = Math.min(FIRE_RAID_DAMAGE, Math.max(0, known - (RULES.fireKeepsLast ? 1 : 0)));
       return [
         foes.length === 0 ? 'Рот противника на клетке не видно.' : `На клетке ${companies(foes.length)}: снимет ${dmg} прочности, сначала с самой дорогой.`,
-        `Оборона клетки −${RULES.combat.suppressed}, её батареи и зенитки замолчат до конца следующего хода противника.`,
-      ];
+        dmg > 0 ? 'За каждую снятую прочность оборона роты ниже на 1.' : foes.length > 0 ? 'Последнюю роту добивает только штурм.' : '',
+      ].filter(Boolean);
     }
     case 'scouts': {
       if (!target) return [];
@@ -142,8 +144,12 @@ export function attackBoosts(
   const side = view.active;
   const own = view.sides[side];
   const out: Boost[] = [];
-  const pinned = isSuppressed(view, target);
-  const pin = { ...view, suppressed: { ...view.suppressed, [target]: view.turn } };
+  // Скрытая рота на клетке: кому достанется урон, неизвестно, поэтому прогноз не трогаем.
+  const hit = (amount: number): PlayerView | null => {
+    if (p.unknown > 0) return null;
+    const hp = hpAfterHit(game, target, amount);
+    return { ...view, units: view.units.map((u) => (hp.has(u.id) ? { ...u, hp: hp.get(u.id)! } : u)).filter((u) => u.hp !== 0) };
+  };
   const gain = (q: CombatPreview) =>
     [
       q.attack !== p.attack ? `атака ${p.attack} → ${q.attack}` : '',
@@ -163,36 +169,40 @@ export function attackBoosts(
     let at: string | undefined;
     if (c.cardId === 'nightAttack' && !view.nightAttack) after = { ...view, nightAttack: true };
     if (c.cardId === 'flank' && !view.flankAttack && p.angle.flank + p.angle.rear > 0) after = { ...view, flankAttack: true };
-    if (c.cardId === 'fireRaid' && !pinned && tacticTargets(game, 'fireRaid', view.visible).has(target)) {
-      after = pin;
+    if (c.cardId === 'fireRaid' && tacticTargets(game, 'fireRaid', view.visible).has(target)) {
+      after = hit(FIRE_RAID_DAMAGE) ?? view;
       at = target;
     }
     const scouting = c.cardId === 'scouts' && p.unknown > 0;
     if (!after && !scouting) continue;
-    seen.add(c.cardId);
     const q = after ? again(after) : p;
+    const change = scouting ? 'вскроет скрытые роты: прогноз станет точным' : gain(q) || (at && p.unknown > 0 ? `снимет до ${FIRE_RAID_DAMAGE} прочности` : '');
+    if (!change) continue;
+    seen.add(c.cardId);
     out.push({
       key: c.uid,
       title: CARDS[c.cardId].name,
       price: `${cost} ⛽`,
-      gain: scouting ? 'вскроет скрытые роты: прогноз станет точным' : gain(q),
+      gain: change,
       verdict: verdictOf(q),
       art: art(`cards/tac_${c.cardId}.webp`),
       action: { type: 'play', uid: c.uid, ...(at || scouting ? { target } : {}) },
     });
   }
 
-  if (!pinned && own.orders > sources) {
+  // Под чужим патрулём истребитель примет бой и до клетки может не дойти — точного прогноза нет.
+  if (own.orders > sources && interceptors(game, enemyOf(side), target).length === 0) {
     const fighter = game.units.find(
       (u) => u.side === side && !u.acted && unitDef(game, u).airRole === 'fighter' && sortieTargets(game, [u.id], view.visible).has(target),
     );
-    if (fighter) {
-      const q = again(pin);
+    const q = again(hit(STRAFE_DAMAGE) ?? view);
+    const change = gain(q) || (p.unknown > 0 ? `снимет ${STRAFE_DAMAGE} прочности` : '');
+    if (fighter && change) {
       out.push({
         key: fighter.id,
         title: `Штурмовка: ${unitDef(game, fighter).title}`,
         price: '1 приказ',
-        gain: gain(q),
+        gain: change,
         verdict: verdictOf(q),
         art: art(`cards/${own.nation}_fighter.webp`),
         action: { type: 'sortie', unitIds: [fighter.id], target },

@@ -4,11 +4,10 @@ import { IconAttack, IconDefense, IconFire, IconMove, IconRange, IconStrike, Ico
 import './unit-card.css';
 import { art } from './art';
 
-export type UnitStatus = 'battered' | 'suppressed' | 'unsupplied' | 'revealed' | 'moved';
+export type UnitStatus = 'battered' | 'unsupplied' | 'revealed' | 'moved';
 
 const STATUS_NAMES: Record<UnitStatus, string> = {
   battered: 'Потрёпан',
-  suppressed: 'Подавлен',
   unsupplied: 'Без снабжения',
   revealed: 'Вскрыт',
   moved: 'Двигался',

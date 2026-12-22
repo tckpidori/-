@@ -320,7 +320,7 @@
   color: #ffd98a;
 }
 
-/* — Значки на клетке: укрепления, подавление, стройки — */
+/* — Значки на клетке: укрепления, разрушения, стройки — */
 
 .tile__badges {
   position: absolute;
@@ -349,10 +349,6 @@
 
 .badge--mines {
   color: #ffcf6e;
-}
-.badge--suppressed {
-  color: #fff;
-  background: #b4361f;
 }
 .badge--damaged {
   color: #fff;

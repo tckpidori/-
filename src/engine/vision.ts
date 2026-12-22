@@ -121,7 +121,6 @@ export interface PlayerView {
   round: number;
   turn: number;
   sides: GameState['sides'];
-  suppressed: GameState['suppressed'];
   airfields: GameState['airfields'];
   map: GameMap;
   units: ViewUnit[];
@@ -195,7 +194,6 @@ export function getPlayerView(state: GameState, viewer: Side): PlayerView {
     round: state.round,
     turn: state.turn,
     sides: structuredClone(state.sides),
-    suppressed: { ...state.suppressed },
     airfields: structuredClone(state.airfields),
     map,
     units,
@@ -279,7 +277,6 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
     if (u.veteran) v += 1;
     if (u.battered) v -= 1;
     if (!ownSupply.has(u.at)) v -= 1;
-    if ((view.suppressed[u.at] ?? 0) >= view.turn) v -= RULES.combat.pinned;
     if (isNight(view) && !view.nightAttack) v -= 1;
     attack += Math.max(0, v);
   }
@@ -306,7 +303,7 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
   let fort = 0;
   if (targetTile.forts.includes('trench')) fort += 1;
   if (targetTile.forts.includes('bunker')) fort += 2;
-  const malus = (suppliedByMap(view.map, enemy).has(target) ? 0 : 1) + ((view.suppressed[target] ?? 0) >= view.turn ? RULES.combat.suppressed : 0);
+  const malus = suppliedByMap(view.map, enemy).has(target) ? 0 : 1;
   attack += Math.min(RULES.combat.supportCap, ownSupport);
   let enemySupportMax = 0;
   for (const u of view.units) {

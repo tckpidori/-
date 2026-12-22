@@ -21,7 +21,6 @@ import {
   rebaseTargets,
   fireDamage,
   fireTargets,
-  isSuppressed,
   supportUnits,
   outcomeOf,
   OUTCOME_NAMES,
@@ -344,7 +343,6 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
   const pickedStrikers = pickedPlanes.length > 0 && !fighter;
   const recall = view.phase === 'setup' && props.onRecall && picked.length > 0 ? props.onRecall : null;
   const isSupplied = !unsupplied.has(tileKey);
-  const suppressed = isSuppressed(view, tileKey);
   const single = picked.length === 1 ? units.find((u) => u.id === picked[0]) : undefined;
   const fogged = !view.visible.has(tileKey) && tile.owner !== view.viewer;
   // Сапёры среди выбранных: их инженерные работы (первые готовые).
@@ -372,7 +370,6 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
         </button>
       </div>
       {tile.forts.length > 0 && <p className="gpanel__forts">{tile.forts.map((f) => FORT_NAMES[f]).join(' · ')}</p>}
-      {suppressed && <p className="gpanel__warn">Клетка подавлена огнём: оборона −2, атака отсюда −1 на роту, батареи и сапёры не работают.</p>}
       {fogged && <p className="gpanel__warn gpanel__warn--fog">Вне обзора: что здесь стоит, неизвестно.</p>}
 
       {units.length > 0 && (
@@ -387,14 +384,7 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
                 : `ход ${ud?.move}` + (u.battered ? ' · потрёпан' : '');
             return (
               <li key={u.id}>
-                <UnitRow
-                  view={view}
-                  unit={u}
-                  picked={picked.includes(u.id)}
-                  disabled={!own || u.acted || suppressed}
-                  note={note}
-                  onClick={() => onToggleUnit(u)}
-                />
+                <UnitRow view={view} unit={u} picked={picked.includes(u.id)} disabled={!own || u.acted} note={note} onClick={() => onToggleUnit(u)} />
               </li>
             );
           })}
@@ -408,8 +398,8 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
           {/* Выбран истребитель — вместо состояния аэродрома сразу видно, что им можно сделать: на телефоне ниже списка это не прочитать. */}
           {fighter && !problem ? (
             <p className="gpanel__do gpanel__do--air">
-              <b>Штурмовка · 1 приказ.</b> Нажмите на голубую клетку: оборона там −{RULES.combat.suppressed}, батареи и зенитки замолчат, снято {STRAFE_DAMAGE}{' '}
-              прочности. Или выберите линию патруля ниже.
+              <b>Штурмовка · 1 приказ.</b> Нажмите на голубую клетку: истребитель снимет там {STRAFE_DAMAGE} прочности, и оборона станет слабее. Или выберите
+              линию патруля ниже.
             </p>
           ) : (
             ownAf && (
@@ -822,7 +812,7 @@ function FireBlock({ game, view, target, fireIds, onFire, onCancelAttack }: Game
   const removable = Math.max(0, hpSum - (RULES.fireKeepsLast && real.length > 0 ? 1 : 0));
   const wasted = real.length > 0 && real.every((u) => u.hp !== null) && total > removable;
   const effects: string[] = [];
-  if (tile.owner) effects.push(`клетка будет подавлена: оборона −${RULES.combat.suppressed}, штурмовать легче`);
+  if (removable > 0) effects.push(`за каждую снятую прочность оборона роты ниже на ${RULES.combat.wounded}: штурмовать легче`);
   if (heavy) {
     if (tile.terrain === 'city') effects.push('город станет руинами (навсегда)');
     if (tile.terrain === 'bridge') effects.push('мост будет взорван');
@@ -868,7 +858,7 @@ function FireBlock({ game, view, target, fireIds, onFire, onCancelAttack }: Game
         {wasted && (
           <p className="forecast__risk">
             {removable === 0
-              ? 'Урона не будет: на клетке осталась последняя рота с 1 прочности, огонь её не добивает. Выстрел только подавит клетку — берите её штурмом.'
+              ? 'Урона не будет: на клетке осталась последняя рота с 1 прочности, огонь её не добивает. Берите клетку штурмом.'
               : `Снимет только ${removable} из ${total}: последнюю роту огонь не добивает — её берут штурмом.`}
           </p>
         )}
@@ -1036,8 +1026,7 @@ function SortieBlock({ game, view, target, picked, onSortie, onCancelAttack }: G
   const penalty = airPenalty(view);
   const near = new Set([target, ...neighbors(tc).map(coordToKey)]);
   const flak = view.units.filter(
-    (u) =>
-      u.side === enemy && u.role && near.has(u.at) && !isSuppressed(view, u.at) && unitDef(view, { side: enemy, role: u.role }).traits?.includes('antiair'),
+    (u) => u.side === enemy && u.role && near.has(u.at) && unitDef(view, { side: enemy, role: u.role }).traits?.includes('antiair'),
   );
   const enemies = view.units.filter((u) => u.at === target && u.side === enemy && !isPlane(view, u));
   const cover = terrain.cover + (tile.forts.includes('trench') ? 1 : 0) + (tile.forts.includes('bunker') ? 1 : 0);
@@ -1063,9 +1052,9 @@ function SortieBlock({ game, view, target, picked, onSortie, onCancelAttack }: G
       </p>
       <div className="forecast forecast--air">
         <ul className="forecast__effects forecast__effects--first">
-          {strikes && (
+          {strikes && enemies.length > 0 && (
             <li>
-              <b>Клетка будет подавлена: оборона −{RULES.combat.suppressed}</b>, батареи и зенитки там замолчат до конца следующего хода противника
+              За каждую снятую прочность <b>оборона роты ниже на {RULES.combat.wounded}</b>. Последнюю роту на клетке добивает только штурм
             </li>
           )}
           {lines.map((l, i) => (

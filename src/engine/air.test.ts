@@ -6,7 +6,6 @@ import {
   applyAction,
   deployTargets,
   interceptors,
-  isSuppressed,
   sortieTargets,
   tileOf,
   type GameState,
@@ -113,7 +112,7 @@ describe('аэродромы', () => {
 });
 
 describe('вылеты', () => {
-  it('штурмовики: +2 по технике и урон сначала по ней; клетка подавлена; один вылет за ход', () => {
+  it('штурмовики: +2 по технике и урон сначала по ней; один вылет за ход', () => {
     let s = empty();
     const il2 = place(s, 'attacker', 'attackplane', 'E1');
     place(s, 'attacker', 'rifle', 'H2'); // обзор
@@ -123,7 +122,6 @@ describe('вылеты', () => {
     s = applyAction(s, { type: 'sortie', unitIds: [il2], target: 'H3' });
     expect(unit(s, tank)).toBeUndefined();
     expect(unit(s, rifle)!.hp).toBe(1); // огонь не очищает клетку: последняя рота остаётся
-    expect(s.suppressed['H3']).toBeGreaterThanOrEqual(s.turn);
     // В этот ход второй раз не летит, к следующему своему ходу снова готов.
     expect(sortieTargets(s, [il2]).size).toBe(0);
     s = applyAction(applyAction(s, { type: 'endTurn' }), { type: 'endTurn' });
@@ -155,7 +153,7 @@ describe('вылеты', () => {
     expect(unit(s, il2)!.hp).toBe(2);
   });
 
-  it('штурмовка: истребитель подавляет клетку, снимает 1 и до своего хода уходит с линии', () => {
+  it('штурмовка: истребитель снимает 1 и до своего хода уходит с линии', () => {
     let s = empty();
     const yak = place(s, 'attacker', 'fighter', 'E1', 2, { patrol: { axis: 'row', index: 2 } });
     const a = place(s, 'defender', 'rifle', 'F3', 3);
@@ -163,7 +161,6 @@ describe('вылеты', () => {
     expect(interceptors(s, 'attacker', 'F3')).toHaveLength(1);
     s = applyAction(s, { type: 'sortie', unitIds: [yak], target: 'F3' });
     expect(unit(s, a)!.hp + unit(s, b)!.hp).toBe(5);
-    expect(isSuppressed(s, 'F3')).toBe(true);
     expect(s.sides.attacker.orders).toBe(5);
     expect(interceptors(s, 'attacker', 'F3')).toHaveLength(0);
     s = applyAction(s, { type: 'endTurn' });
@@ -172,14 +169,12 @@ describe('вылеты', () => {
     expect(interceptors(s, 'attacker', 'F3')).toHaveLength(1);
   });
 
-  it('истребитель в группе прикрывает её от перехвата, подавленная зенитка молчит', () => {
+  it('истребитель в группе прикрывает её от перехвата', () => {
     let s = empty();
     const il2 = place(s, 'attacker', 'attackplane', 'E1');
     const yak = place(s, 'attacker', 'fighter', 'E1');
     const bf = place(s, 'defender', 'fighter', 'F8', 3, { patrol: { axis: 'col', index: 5 } });
-    place(s, 'defender', 'aagun', 'G3');
     place(s, 'defender', 'rifle', 'F3');
-    s.suppressed.G3 = s.turn;
     s = applyAction(s, { type: 'sortie', unitIds: [il2, yak], target: 'F3' });
     expect(unit(s, il2)!.hp).toBe(2);
     expect(unit(s, yak)).toBeUndefined(); // Bf 109 G бьёт на 3
