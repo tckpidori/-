@@ -312,7 +312,7 @@ describe('тактики', () => {
     expect(moveTargets(s, [a]).size).toBeGreaterThan(0);
   });
 
-  it('«Артналёт»: −2 прочности, последнюю роту не добивает', () => {
+  it('«Артналёт»: −2 прочности', () => {
     const s = empty();
     place(s, 'attacker', 'recon', 'E3');
     const d = place(s, 'defender', 'rifle', 'F3');
@@ -321,6 +321,18 @@ describe('тактики', () => {
     const next = applyAction(s, { type: 'play', uid, target: 'F3' });
     expect((hpOf(next, d) ?? 0) + (hpOf(next, e) ?? 0)).toBe((hpOf(s, d) ?? 0) + (hpOf(s, e) ?? 0) - 2);
     expect(next.sides.attacker.orders).toBe(6);
+  });
+
+  it('«Артналёт» добивает последнюю роту, и пустую клетку занимают без боя', () => {
+    const s = empty();
+    const a = place(s, 'attacker', 'rifle', 'E3');
+    tileOf(s, 'E3').owner = 'attacker';
+    tileOf(s, 'F3').owner = 'defender';
+    const d = place(s, 'defender', 'rifle', 'F3');
+    const hit = applyAction(s, { type: 'play', uid: give(s, 'attacker', 'fireRaid'), target: 'F3' });
+    expect(hpOf(hit, d)).toBeUndefined();
+    expect(moveTargets(hit, [a]).has('F3')).toBe(true);
+    expect(tileOf(applyAction(hit, { type: 'move', unitIds: [a], to: 'F3' }), 'F3').owner).toBe('attacker');
   });
 
   it('«Разведгруппа» вскрывает роты в квадрате 3×3', () => {

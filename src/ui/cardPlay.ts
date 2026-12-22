@@ -79,10 +79,10 @@ export function cardNow(game: GameState, view: PlayerView, cardId: string, targe
       if (!target) return [];
       const foes = view.units.filter((u) => u.at === target && u.side !== side && !(u.role && isAircraft(game, { side: u.side, role: u.role })));
       const known = foes.every((u) => u.hp !== null) ? foes.reduce((n, u) => n + (u.hp ?? 0), 0) : Infinity;
-      const dmg = Math.min(FIRE_RAID_DAMAGE, Math.max(0, known - (RULES.fireKeepsLast ? 1 : 0)));
+      const dmg = Math.min(FIRE_RAID_DAMAGE, known);
       return [
         foes.length === 0 ? 'Рот противника на клетке не видно.' : `На клетке ${companies(foes.length)}: снимет ${dmg} прочности, сначала с самой дорогой.`,
-        dmg > 0 ? 'За каждую снятую прочность оборона роты ниже на 1.' : foes.length > 0 ? 'Последнюю роту добивает только штурм.' : '',
+        foes.length === 0 ? '' : dmg === known ? 'Выбьет всех: клетку можно будет занять без боя.' : 'За каждую снятую прочность оборона роты ниже на 1.',
       ].filter(Boolean);
     }
     case 'scouts': {
@@ -150,6 +150,10 @@ export function attackBoosts(
     const hp = hpAfterHit(game, target, amount);
     return { ...view, units: view.units.map((u) => (hp.has(u.id) ? { ...u, hp: hp.get(u.id)! } : u)).filter((u) => u.hp !== 0) };
   };
+  /** Удар никого не оставит: атаковать будет некого, клетку занимают обычным движением. */
+  const cleared = (v: PlayerView | null) =>
+    !!v && !v.units.some((u) => u.at === target && u.side !== side && !(u.role && isAircraft(game, { side: u.side, role: u.role })));
+  const CLEARED = 'выбьет всех: клетку можно занять без боя';
   const gain = (q: CombatPreview) =>
     [
       q.attack !== p.attack ? `атака ${p.attack} → ${q.attack}` : '',
@@ -175,8 +179,13 @@ export function attackBoosts(
     }
     const scouting = c.cardId === 'scouts' && p.unknown > 0;
     if (!after && !scouting) continue;
-    const q = after ? again(after) : p;
-    const change = scouting ? 'вскроет скрытые роты: прогноз станет точным' : gain(q) || (at && p.unknown > 0 ? `снимет до ${FIRE_RAID_DAMAGE} прочности` : '');
+    const empty = cleared(after);
+    const q = after && !empty ? again(after) : p;
+    const change = empty
+      ? CLEARED
+      : scouting
+        ? 'вскроет скрытые роты: прогноз станет точным'
+        : gain(q) || (at && p.unknown > 0 ? `снимет до ${FIRE_RAID_DAMAGE} прочности` : '');
     if (!change) continue;
     seen.add(c.cardId);
     out.push({
@@ -184,7 +193,7 @@ export function attackBoosts(
       title: CARDS[c.cardId].name,
       price: `${cost} ⛽`,
       gain: change,
-      verdict: verdictOf(q),
+      verdict: empty ? 'win' : verdictOf(q),
       art: art(`cards/tac_${c.cardId}.webp`),
       action: { type: 'play', uid: c.uid, ...(at || scouting ? { target } : {}) },
     });
@@ -195,15 +204,17 @@ export function attackBoosts(
     const fighter = game.units.find(
       (u) => u.side === side && !u.acted && unitDef(game, u).airRole === 'fighter' && sortieTargets(game, [u.id], view.visible).has(target),
     );
-    const q = again(hit(STRAFE_DAMAGE) ?? view);
-    const change = gain(q) || (p.unknown > 0 ? `снимет ${STRAFE_DAMAGE} прочности` : '');
+    const after = hit(STRAFE_DAMAGE);
+    const empty = cleared(after);
+    const q = empty ? p : again(after ?? view);
+    const change = (empty && CLEARED) || gain(q) || (p.unknown > 0 ? `снимет ${STRAFE_DAMAGE} прочности` : '');
     if (fighter && change) {
       out.push({
         key: fighter.id,
         title: `Штурмовка: ${unitDef(game, fighter).title}`,
         price: '1 приказ',
         gain: change,
-        verdict: verdictOf(q),
+        verdict: empty ? 'win' : verdictOf(q),
         art: art(`cards/${own.nation}_fighter.webp`),
         action: { type: 'sortie', unitIds: [fighter.id], target },
       });

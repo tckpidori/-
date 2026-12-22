@@ -1379,7 +1379,11 @@ export function Battle({
               }}
               onAutoSetup={autoSetup}
               onRecall={bench ? () => recall(picked) : null}
-              onBoost={act}
+              onBoost={(action) => {
+                const next = act(action);
+                // Усиление само выбило всех: атаковать некого, роты остаются выбранными и могут просто войти.
+                if (next && attackTarget && !attackTargets(next, attackIds).has(attackTarget)) cancelOrder();
+              }}
               attackTarget={attackTarget}
               attackIds={attackIds}
               fireTarget={fireTarget}

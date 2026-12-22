@@ -1,6 +1,5 @@
 import { CARDS } from '../data/cards';
 import { TERRAIN } from '../data/terrain';
-import { RULES } from '../data/rules';
 import {
   applyAction,
   canAttack,
@@ -290,20 +289,18 @@ function victimsValue(ctx: Ctx, key: string): { value: number; count: number; ve
   return { value, count: list.length, vehicles };
 }
 
-/** Сколько прочности огонь может снять на клетке: последнюю роту огонь не добивает. */
+/** Сколько прочности огонь может снять на клетке: больше, чем там есть, не снимешь. */
 function fireCapacity(ctx: Ctx, key: string): number {
   let cap = 0;
-  let real = false;
   for (const u of groundOf(ctx.view, key, ctx.enemy)) {
     const d = u.role ? unitDef(ctx.view, { side: ctx.enemy, role: u.role }) : null;
     if (d?.kind === 'decoy') {
       cap += 1;
       continue;
     }
-    real = true;
     cap += u.hp ?? d?.hp ?? 2;
   }
-  return Math.max(0, cap - (real && RULES.fireKeepsLast ? 1 : 0));
+  return cap;
 }
 
 /** Ценность огня перед штурмом: потерянная прочность снижает оборону клетки, а свои роты рядом ещё могут ударить. */

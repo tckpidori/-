@@ -1032,20 +1032,13 @@ export function fireDamage(state: Pick<GameState, 'sides'>, battery: Pick<Unit, 
 }
 
 /** Распределить урон по 1 очку по кругу, начиная с самого дорогого юнита. */
-function distribute(state: GameState, units: Unit[], amount: number, keepLastOn?: string) {
+function distribute(state: GameState, units: Unit[], amount: number) {
   const order = [...units].sort((a, b) => unitDef(state, b).cost - unitDef(state, a).cost || a.id.localeCompare(b.id));
-  const real = (u: Unit) => u.hp > 0 && unitDef(state, u).kind !== 'decoy';
-  // Огонь не очищает клетку: последнюю живую роту на keepLastOn он не добивает. Макет снимается любым попаданием.
-  const hittable = (u: Unit) => {
-    if (u.hp <= 0) return false;
-    if (u.hp > 1 || !keepLastOn || !RULES.fireKeepsLast || unitDef(state, u).kind === 'decoy') return true;
-    return groundAt(state, keepLastOn).some((x) => x !== u && x.side === u.side && real(x));
-  };
   let left = amount;
-  while (left > 0 && order.some(hittable)) {
+  while (left > 0 && order.some((u) => u.hp > 0)) {
     for (const u of order) {
       if (left === 0) break;
-      if (!hittable(u)) continue;
+      if (u.hp <= 0) continue;
       damage(state, u, 1);
       left -= 1;
     }
@@ -1056,7 +1049,7 @@ function distribute(state: GameState, units: Unit[], amount: number, keepLastOn?
 export function hpAfterHit(state: GameState, key: string, amount: number): Map<string, number> {
   const copy = structuredClone(state);
   const units = groundAt(copy, key);
-  distribute(copy, units, amount, key);
+  distribute(copy, units, amount);
   return new Map(units.map((u) => [u.id, Math.max(0, u.hp)]));
 }
 
@@ -1132,15 +1125,8 @@ function resolveFire(state: GameState, action: FireAction) {
   const scar = scarAt(state, action.target);
   if (scar) scar.craters += batteries.reduce((sum, b) => sum + (unitDef(state, b).fire ?? 1), 0);
   const names = batteries.map((b) => unitDef(state, b).title).join(', ');
-  const hpBefore = victims.reduce((sum, u) => sum + Math.max(0, u.hp), 0);
-  distribute(state, victims, total, action.target);
-  const dealt = hpBefore - victims.reduce((sum, u) => sum + Math.max(0, u.hp), 0);
-  // Огонь не добивает последнюю роту: говорим об этом прямо, иначе выстрел «в никуда» выглядит ошибкой.
-  const held = RULES.fireKeepsLast && dealt < total && victims.some((u) => u.hp > 0 && unitDef(state, u).kind !== 'decoy');
-  log(
-    state,
-    `${prep ? 'Артподготовка. ' : ''}${names}: огонь по ${action.target}, урон ${total}${held ? ` — снято ${dealt}: последнюю роту огонь не добивает, берите штурмом` : ''}.`,
-  );
+  distribute(state, victims, total);
+  log(state, `${prep ? 'Артподготовка. ' : ''}${names}: огонь по ${action.target}, урон ${total}.`);
   stopBuild(state, action.target);
 
   if (batteries.some((b) => unitDef(state, b).heavy)) heavyHit(state, action.target);
@@ -1149,7 +1135,7 @@ function resolveFire(state: GameState, action: FireAction) {
       const nk = coordToKey(n);
       if (tileOf(state, nk).owner !== enemyOf(side)) continue;
       const near = groundAt(state, nk).filter((u) => u.side !== side);
-      if (near.length > 0) distribute(state, near, 1, nk);
+      if (near.length > 0) distribute(state, near, 1);
     }
   }
   removeDead(state, 'артогонь');
@@ -1396,11 +1382,11 @@ function resolveSortie(state: GameState, action: SortieAction) {
     struck = true;
     // Истребитель прочёсывает клетку из пулемётов: укрытие не спасает, но урон малый.
     if (def.airRole === 'fighter') {
-      distribute(state, victims, STRAFE_DAMAGE, action.target);
+      distribute(state, victims, STRAFE_DAMAGE);
       continue;
     }
     if (def.airRole === 'bomber' && (INFRASTRUCTURE.includes(target.terrain) || airfieldAt(state, action.target))) {
-      distribute(state, victims, Math.max(1, 2 - cover - airPenalty(state)), action.target);
+      distribute(state, victims, Math.max(1, 2 - cover - airPenalty(state)));
       heavyHit(state, action.target, true);
       continue;
     }
@@ -1411,10 +1397,10 @@ function resolveSortie(state: GameState, action: SortieAction) {
     if (def.airRole === 'attack' && vehicles.length > 0) {
       const rest = victims.filter((u) => !vehicles.includes(u));
       const left = Math.max(0, dmg - vehicles.reduce((sum, v) => sum + v.hp, 0));
-      distribute(state, vehicles, dmg, action.target);
-      if (left > 0) distribute(state, rest, left, action.target);
+      distribute(state, vehicles, dmg);
+      if (left > 0) distribute(state, rest, left);
     } else {
-      distribute(state, victims, dmg, action.target);
+      distribute(state, victims, dmg);
     }
   }
   if (struck && target.owner) {
@@ -1590,7 +1576,7 @@ function playTactic(state: GameState, uid: string, target?: string) {
     case 'fireRaid': {
       const victims = groundAt(state, target!).filter((u) => u.side !== side);
       const before = victims.reduce((sum, u) => sum + Math.max(0, u.hp), 0);
-      distribute(state, victims, FIRE_RAID_DAMAGE, target);
+      distribute(state, victims, FIRE_RAID_DAMAGE);
       const dealt = before - victims.reduce((sum, u) => sum + Math.max(0, u.hp), 0);
       log(state, `Артналёт по ${target}: снято ${dealt}.`);
       stopBuild(state, target!);

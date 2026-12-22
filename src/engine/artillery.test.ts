@@ -114,7 +114,7 @@ describe('РСЗО и снабжение', () => {
     const target = place(s, 'defender', 'rifle', 'F3');
     const near = place(s, 'defender', 'rifle', 'G3');
     s = applyAction(s, { type: 'fire', target: 'F3', unitIds: [rocket] });
-    expect(unit(s, target)!.hp).toBe(1); // урон 2, но последнюю роту на клетке огонь не добивает
+    expect(unit(s, target)).toBeUndefined(); // урон 2 добивает и последнюю роту на клетке
     expect(unit(s, near)!.hp).toBe(1);
     s = applyAction(applyAction(s, { type: 'endTurn' }), { type: 'endTurn' });
     expect(() => applyAction(s, { type: 'fire', target: 'G3', unitIds: [rocket] })).toThrow(/перезаряжается/);

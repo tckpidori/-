@@ -806,13 +806,15 @@ function FireBlock({ game, view, target, fireIds, onFire, onCancelAttack }: Game
   const heavy = batteries.some((b) => unitDef(game, b).heavy);
   const rocket = batteries.some((b) => unitDef(game, b).rocket);
   const enemies = view.units.filter((u) => u.at === target && u.side !== view.active);
-  // Сколько прочности огонь реально снимет: последнюю роту на клетке он не добивает.
-  const real = enemies.filter((u) => !u.role || unitDef(view, { side: u.side, role: u.role }).kind !== 'decoy');
-  const hpSum = real.reduce((sum, u) => sum + (u.hp ?? 2), 0);
-  const removable = Math.max(0, hpSum - (RULES.fireKeepsLast && real.length > 0 ? 1 : 0));
-  const wasted = real.length > 0 && real.every((u) => u.hp !== null) && total > removable;
+  // Макет снимается любым попаданием; если на клетке есть неизвестная рота, обещать ничего нельзя.
+  const need = enemies.reduce((sum, u) => sum + (u.role && unitDef(view, { side: u.side, role: u.role }).kind === 'decoy' ? 1 : (u.hp ?? Infinity)), 0);
   const effects: string[] = [];
-  if (removable > 0) effects.push(`за каждую снятую прочность оборона роты ниже на ${RULES.combat.wounded}: штурмовать легче`);
+  if (enemies.length > 0)
+    effects.push(
+      total >= need
+        ? 'выбьет всех: клетку можно будет занять без боя'
+        : `за каждую снятую прочность оборона роты ниже на ${RULES.combat.wounded}: штурмовать легче`,
+    );
   if (heavy) {
     if (tile.terrain === 'city') effects.push('город станет руинами (навсегда)');
     if (tile.terrain === 'bridge') effects.push('мост будет взорван');
@@ -855,16 +857,6 @@ function FireBlock({ game, view, target, fireIds, onFire, onCancelAttack }: Game
             {enemies.length > 0 ? `по ${enemies.length} рот${enemies.length === 1 ? 'е' : 'ам'}, сначала по самой дорогой` : 'на клетке не видно противника'}
           </span>
         </div>
-        {wasted && (
-          <p className="forecast__risk">
-            {removable === 0
-              ? 'Урона не будет: на клетке осталась последняя рота с 1 прочности, огонь её не добивает. Берите клетку штурмом.'
-              : `Снимет только ${removable} из ${total}: последнюю роту огонь не добивает — её берут штурмом.`}
-          </p>
-        )}
-        {!wasted && RULES.fireKeepsLast && real.some((u) => u.hp === null) && (
-          <p className="forecast__note">Последнюю роту на клетке огонь не добивает: у неё останется 1 прочности, лишний урон пропадёт. Добивать — штурмом.</p>
-        )}
         <ul className="forecast__effects">
           {effects.map((e) => (
             <li key={e}>{e}</li>
@@ -1054,7 +1046,7 @@ function SortieBlock({ game, view, target, picked, onSortie, onCancelAttack }: G
         <ul className="forecast__effects forecast__effects--first">
           {strikes && enemies.length > 0 && (
             <li>
-              За каждую снятую прочность <b>оборона роты ниже на {RULES.combat.wounded}</b>. Последнюю роту на клетке добивает только штурм
+              За каждую снятую прочность <b>оборона роты ниже на {RULES.combat.wounded}</b>
             </li>
           )}
           {lines.map((l, i) => (

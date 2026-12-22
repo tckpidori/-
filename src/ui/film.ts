@@ -298,8 +298,11 @@ function strikeOf(f: Frame, viewer: Side): StrikeScene | null {
     caption = [
       ...air,
       ...broken,
-      n || !known ? '' : shooters.every((x) => x.dead) ? 'Самолёты сбиты до удара.' : 'Последнюю роту на клетке добивает только штурм.',
+      !n && known && shooters.every((x) => x.dead) ? 'Самолёты сбиты до удара.' : '',
       !known && !broken.length ? 'Что с противником на клетке, не видно.' : '',
+      n && !f.now.units.some((u) => u.at === at && u.side === enemy && !(u.role && isAircraft(next, { side: enemy, role: u.role })))
+        ? `На ${at} никого не осталось: ${own ? 'клетку можно занять без боя' : 'клетка без защиты'}.`
+        : '',
       extra.length ? `Задело соседей: −${sum(extra)}.` : '',
     ]
       .filter(Boolean)
