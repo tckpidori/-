@@ -19,6 +19,15 @@ export interface ScenarioDef {
   echelons: { day: number; side: Side; units: Record<string, number> }[];
   /** Цель Атакующего (10.2): держать cityNeed клеток города и хотя бы одну высоту. */
   objectives: { city: string[]; cityNeed: number; heights: string[] };
+  /* — Ниже — только для боёв операции; в обычных сценариях не заданы. — */
+  /** Стартовый боевой дух сторон (по умолчанию — RULES.startMorale). */
+  morale?: Record<Side, number>;
+  /** Сколько потерянных рот стоят 1 боевого духа (по умолчанию — RULES.unitsPerMoralePoint). */
+  unitsPerMoralePoint?: number;
+  /** Очки укреплений Обороны (по умолчанию — RULES.fortificationPoints). */
+  fortPoints?: number;
+  /** Свои колоды сторон: тактики и роты резерва. */
+  decks?: Record<Side, Record<string, number>>;
 }
 
 export const STANDARD: ScenarioDef = {

@@ -48,6 +48,7 @@ export function UnitToken({
       style={moveStyle}
       title={
         `${def.title} · сила ${unit.hp ?? def.hp}/${def.hp}` +
+        (unit.veteran ? ' · ветераны: атака +1' : '') +
         (unit.battered ? ' · потрёпан' : '') +
         (unit.revealed ? ' · вскрыт' : '') +
         (unit.reloading && !air ? ' · перезарядка' : '') +
@@ -56,6 +57,7 @@ export function UnitToken({
       }
     >
       <UnitGlyph role={unit.role} className="token__glyph" />
+      {unit.veteran && <span className="token__star" aria-hidden="true" />}
       <span className="token__hp" aria-hidden="true">
         {Array.from({ length: def.hp }, (_, i) => (
           <i key={i} className={i < (unit.hp ?? 0) ? '' : 'is-lost'} />

@@ -14,7 +14,9 @@ import {
   canAttack,
   cardCost,
   engineerOptions,
+  fortPointsOf,
   fortPointsUsed,
+  objectiveDone,
   objectiveStatus,
   rebaseTargets,
   fireDamage,
@@ -208,12 +210,16 @@ export function adviceFor(game: GameState, view: PlayerView, unsupplied: Set<str
   }
   if (view.days !== null) {
     const left = view.days - day + 1;
-    const done = o.city >= o.cityNeed && o.heights >= 1;
-    if (left <= 3 && !done) {
+    const done = objectiveDone(game);
+    if (left <= (game.custom ? 1 : 3) && !done) {
       tips.push(
         side === 'attacker'
-          ? `Осталось суток: ${left}. Нужно держать ${o.cityNeed} клетки города (сейчас ${o.city}) и высоту (${o.heights}).`
-          : `Осталось суток: ${left}. Удержите город — и победа ваша.`,
+          ? game.custom
+            ? `Последние сутки. Нужно держать ${o.cityNeed} опорных пункта из 3 (сейчас ${o.city}).`
+            : `Осталось суток: ${left}. Нужно держать ${o.cityNeed} клетки города (сейчас ${o.city}) и высоту (${o.heights}).`
+          : game.custom
+            ? 'Последние сутки. Удержите два опорных пункта — и участок ваш.'
+            : `Осталось суток: ${left}. Удержите город — и победа ваша.`,
       );
     }
   }
@@ -901,13 +907,13 @@ const FORT_NOTES: Record<FortId, string> = {
 
 function SetupBlock({ game, view, fortTool, onFortTool, onAutoSetup }: GamePanelProps) {
   const side = view.active;
-  const left = RULES.fortificationPoints - fortPointsUsed(game);
+  const left = fortPointsOf(game) - fortPointsUsed(game);
   return (
     <section className="gpanel__setup">
       {side === 'defender' && (
         <div className="forts">
           <h3>
-            Укрепления · осталось {left} из {RULES.fortificationPoints}
+            Укрепления · осталось {left} из {fortPointsOf(game)}
           </h3>
           <div className="forts__grid">
             {FORT_ORDER.map((f) => (

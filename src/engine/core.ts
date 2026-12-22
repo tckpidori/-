@@ -1,6 +1,7 @@
 import { RULES } from '../data/rules';
 import { nationalUnit, type NationId } from '../data/nations';
 import { keyToCoord, tileAt, type GameMap } from './map';
+import type { ScenarioDef } from '../data/scenarios/standard';
 import type { FortId, Side, Tile, UnitDef } from './types';
 
 /* Состояние партии и простые запросы к нему. Правила — в game.ts, туман — в vision.ts. */
@@ -25,6 +26,18 @@ export interface Unit {
   reloadUntil: number;
   /** Истребитель: линия патруля (ряд или колонна целиком). */
   patrol?: Patrol | null;
+  /** Операция: какая это рота дивизии и где она стояла в начале боя. */
+  company?: string;
+  home?: string;
+  /** Операция: ветераны — +1 к атаке. */
+  veteran?: boolean;
+}
+
+/** Следы боя на клетке: воронки, пожарище и подбитые машины. */
+export interface Scar {
+  craters: number;
+  burnt: number;
+  wrecks: Side[];
 }
 
 /** Линия патруля истребителя: весь ряд (index 0 — ряд 1) или вся колонна (index 0 — A). */
@@ -104,6 +117,10 @@ export interface Winner {
 
 export interface GameState {
   scenario: string;
+  /** Бой операции: сценарий собран на лету и хранится прямо в партии. */
+  custom?: ScenarioDef;
+  /** Следы боя по клеткам; ведутся, только если поле задано при создании боя. */
+  scars?: Record<string, Scar>;
   seed: number;
   /** Текущее состояние генератора случайных чисел. */
   rng: number;

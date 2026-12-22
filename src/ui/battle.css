@@ -1857,3 +1857,39 @@ label.sheet__row > span {
   background: var(--gold);
   border-color: var(--gold);
 }
+
+/* Роты сторон: на поле и в резерве */
+.hud__forces {
+  grid-auto-flow: column;
+  gap: 0.45rem;
+}
+
+.hud__forces small {
+  color: var(--muted);
+}
+
+.hud__forces b {
+  font: 600 1.05rem / 1 var(--display);
+}
+
+.rcard__art {
+  width: 100%;
+  height: 5.5rem;
+  object-fit: cover;
+  object-position: 50% 62%;
+  border-radius: 0.35rem;
+}
+
+@media (max-width: 640px) {
+  .rcard__art {
+    display: none;
+  }
+
+  .hud__forces small {
+    display: none;
+  }
+
+  .hud__lead .hud__weather {
+    padding: 0 0.5rem;
+  }
+}

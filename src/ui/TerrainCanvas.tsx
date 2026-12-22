@@ -1,8 +1,11 @@
-import { useEffect, useRef } from 'react';
+import { useContext, useEffect, useRef } from 'react';
+import type { Scar } from '../engine/game';
 import type { GameMap } from '../engine/map';
 import { coordToKey, MAP_SIZE } from '../engine/map';
 import type { TerrainId } from '../engine/types';
 import { art } from './art';
+import { Flipped, screenX, screenY } from './orient';
+import { paintScars } from './scars';
 
 /*
   Местность одним полотном: клетки 8×8 с мягкими стыками, вокруг — окрестности,
@@ -14,6 +17,7 @@ export const PAD = 10;
 const TILE_PX = 256;
 const AROUND_PX = 64;
 const FOG_PX = 24;
+const SCAR_PX = 128;
 /** Насколько картинка клетки заходит на соседей (доля клетки). */
 const FEATHER = 0.12;
 
@@ -29,7 +33,7 @@ const FALLBACK: Partial<Record<TerrainId, string>> = {
 };
 
 const images = new Map<TerrainId, Promise<HTMLImageElement | null>>();
-function loadTile(id: TerrainId): Promise<HTMLImageElement | null> {
+export function loadTile(id: TerrainId): Promise<HTMLImageElement | null> {
   let p = images.get(id);
   if (!p) {
     p = new Promise((resolve) => {
@@ -91,7 +95,7 @@ function feathered(source: CanvasImageSource | string, px: number): HTMLCanvasEl
   return c;
 }
 
-interface Cell {
+export interface Cell {
   id: TerrainId;
   /** Место на холсте в клетках от левого верхнего угла. */
   x: number;
@@ -99,7 +103,7 @@ interface Cell {
   flip: boolean;
 }
 
-function paint(target: HTMLCanvasElement, cells: Cell[], px: number, tiles: Map<TerrainId, HTMLImageElement | null>) {
+export function paint(target: HTMLCanvasElement, cells: Cell[], px: number, tiles: Map<TerrainId, HTMLImageElement | null>) {
   const g = target.getContext('2d')!;
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, target.width, target.height);
@@ -131,27 +135,38 @@ function paint(target: HTMLCanvasElement, cells: Cell[], px: number, tiles: Map<
 
 /** Местность, у которой нет верха и низа: её можно отражать, чтобы соседние клетки не повторялись. */
 const FLIPPABLE: TerrainId[] = ['field', 'forest', 'swamp'];
-const flips = (id: TerrainId, col: number, row: number) => FLIPPABLE.includes(id) && noise(row + 40, col + 7) > 0.5;
+export const flips = (id: TerrainId, col: number, row: number) => FLIPPABLE.includes(id) && noise(row + 40, col + 7) > 0.5;
 
-export function TerrainCanvas({ map, fogged }: { map: GameMap; fogged?: Set<string> }) {
+export interface TerrainCanvasProps {
+  map: GameMap;
+  fogged?: Set<string>;
+  /** Следы боя по клеткам. */
+  scars?: Record<string, Scar>;
+  /** Настоящая местность за краем поля; null — дальше ничего не известно, рисуем условные окрестности. */
+  outside?: (col: number, row: number) => TerrainId | null;
+}
+
+export function TerrainCanvas({ map, fogged, scars, outside }: TerrainCanvasProps) {
+  const flip = useContext(Flipped);
   const land = useRef<HTMLCanvasElement>(null);
   const outskirts = useRef<HTMLCanvasElement>(null);
   const fog = useRef<HTMLCanvasElement>(null);
+  const marks = useRef<HTMLCanvasElement>(null);
   const signature = map.tiles.map((t) => t.terrain).join();
 
   useEffect(() => {
     let live = true;
     const board: Cell[] = map.tiles.map((t) => ({
       id: t.terrain,
-      x: t.coord.col,
-      y: MAP_SIZE - 1 - t.coord.row,
+      x: screenX(flip, t.coord.col),
+      y: screenY(flip, t.coord.row),
       flip: flips(t.terrain, t.coord.col, t.coord.row),
     }));
     const outer: Cell[] = [];
     for (let row = -PAD; row < MAP_SIZE + PAD; row++) {
       for (let col = -PAD; col < MAP_SIZE + PAD; col++) {
-        const id = around(map, col, row);
-        outer.push({ id, x: col + PAD, y: MAP_SIZE - 1 - row + PAD, flip: flips(id, col, row) });
+        const id = outside?.(col, row) ?? around(map, col, row);
+        outer.push({ id, x: screenX(flip, col) + PAD, y: screenY(flip, row) + PAD, flip: flips(id, col, row) });
       }
     }
     const need = [...new Set([...board, ...outer].map((c) => c.id))];
@@ -175,7 +190,7 @@ export function TerrainCanvas({ map, fogged }: { map: GameMap; fogged?: Set<stri
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signature]);
+  }, [signature, flip]);
 
   useEffect(() => {
     const g = fog.current!.getContext('2d')!;
@@ -184,9 +199,20 @@ export function TerrainCanvas({ map, fogged }: { map: GameMap; fogged?: Set<stri
     const veil = feathered('#0b1210', FOG_PX);
     for (const t of map.tiles) {
       if (!fogged.has(coordToKey(t.coord))) continue;
-      g.drawImage(veil, (t.coord.col - FEATHER) * FOG_PX, (MAP_SIZE - 1 - t.coord.row - FEATHER) * FOG_PX);
+      g.drawImage(veil, (screenX(flip, t.coord.col) - FEATHER) * FOG_PX, (screenY(flip, t.coord.row) - FEATHER) * FOG_PX);
     }
-  }, [map, fogged]);
+  }, [map, fogged, flip]);
+
+  useEffect(() => {
+    const g = marks.current?.getContext('2d');
+    if (!g || !scars) return;
+    g.clearRect(0, 0, MAP_SIZE * SCAR_PX, MAP_SIZE * SCAR_PX);
+    const cells = map.tiles
+      .filter((t) => scars[coordToKey(t.coord)] && t.terrain !== 'river')
+      .map((t) => ({ x: screenX(flip, t.coord.col), y: screenY(flip, t.coord.row), scar: scars[coordToKey(t.coord)] }));
+    paintScars(g, cells, SCAR_PX);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scars, flip]);
 
   const outer = { left: `${-PAD * 12.5}%`, top: `${-PAD * 12.5}%`, width: `${(MAP_SIZE + 2 * PAD) * 12.5}%`, height: `${(MAP_SIZE + 2 * PAD) * 12.5}%` };
   return (
@@ -200,6 +226,7 @@ export function TerrainCanvas({ map, fogged }: { map: GameMap; fogged?: Set<stri
         aria-hidden="true"
       />
       <canvas ref={land} className="land land--board" width={MAP_SIZE * TILE_PX} height={MAP_SIZE * TILE_PX} aria-hidden="true" />
+      {scars && <canvas ref={marks} className="land land--scars" width={MAP_SIZE * SCAR_PX} height={MAP_SIZE * SCAR_PX} aria-hidden="true" />}
       <canvas ref={fog} className="land land--fog" width={MAP_SIZE * FOG_PX} height={MAP_SIZE * FOG_PX} aria-hidden="true" />
     </>
   );

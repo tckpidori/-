@@ -9,6 +9,8 @@ export interface Fx {
   /** Сколько прочности потеряно на клетке и сколько рот погибло. */
   dmg: number;
   killed: number;
+  /** Через сколько миллисекунд удар дойдёт до клетки. */
+  delay?: number;
 }
 
 export interface FxBanner {

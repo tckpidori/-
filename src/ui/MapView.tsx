@@ -1,5 +1,16 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react';
 import { coordToKey, keyToCoord, MAP_SIZE } from '../engine/map';
+import { Flipped, screenX, screenY } from './orient';
 
 /*
   Камера: карта занимает весь экран, панели лежат поверх неё.
@@ -90,6 +101,7 @@ function startCell(s: Screen): number {
 }
 
 export function MapView({ children, focus, anchor = 'center', orderFrom, orderTone, onOrder, panel = false, fitRequest = 0 }: MapViewProps) {
+  const flip = useContext(Flipped);
   const ref = useRef<HTMLDivElement>(null);
   const [view, setViewState] = useState<View>({ cell: 0, x: 0, y: 0 });
   /** Размер клетки, под который свёрстана карта; во время жеста разница — масштабом, после — пересвёрстываем, чтобы не мылило. */
@@ -195,11 +207,11 @@ export function MapView({ children, focus, anchor = 'center', orderFrom, orderTo
       if (b - a > to - from) return pos + (from + to) / 2 - (a + b) / 2;
       return a < from ? pos + from - a : b > to ? pos + to - b : pos;
     };
-    const x = axis(v.x, col, 0, s.w - s.panelRight);
-    const y = axis(v.y, MAP_SIZE - 1 - row, s.top, s.h - Math.max(s.bottom, s.panelBottom));
+    const x = axis(v.x, screenX(flip, col), 0, s.w - s.panelRight);
+    const y = axis(v.y, screenY(flip, row), s.top, s.h - Math.max(s.bottom, s.panelBottom));
     if (Math.abs(x - v.x) < 1 && Math.abs(y - v.y) < 1) return;
     animate(clampView({ cell: v.cell, x, y }, s));
-  }, [focus, animate, measure]);
+  }, [focus, animate, measure, flip]);
 
   // «Вся карта» ↔ «ближе».
   useEffect(() => {
@@ -250,8 +262,9 @@ export function MapView({ children, focus, anchor = 'center', orderFrom, orderTo
   function keyAt(clientX: number, clientY: number): string | null {
     const r = ref.current!.getBoundingClientRect();
     const v = viewRef.current;
-    const col = Math.floor((clientX - r.left - v.x) / v.cell);
-    const row = MAP_SIZE - 1 - Math.floor((clientY - r.top - v.y) / v.cell);
+    // Поворот на 180° обратен сам себе, поэтому те же функции переводят экран в клетку.
+    const col = screenX(flip, Math.floor((clientX - r.left - v.x) / v.cell));
+    const row = screenY(flip, Math.floor((clientY - r.top - v.y) / v.cell));
     return col >= 0 && col < MAP_SIZE && row >= 0 && row < MAP_SIZE ? coordToKey({ col, row }) : null;
   }
 
@@ -365,7 +378,7 @@ export function MapView({ children, focus, anchor = 'center', orderFrom, orderTo
   const tone = order?.to ? (orderTone?.(order.to) ?? null) : null;
   const center = (key: string) => {
     const c = keyToCoord(key);
-    return { x: (c.col + 0.5) * 100, y: (MAP_SIZE - 0.5 - c.row) * 100 };
+    return { x: (screenX(flip, c.col) + 0.5) * 100, y: (screenY(flip, c.row) + 0.5) * 100 };
   };
 
   return (
@@ -382,8 +395,8 @@ export function MapView({ children, focus, anchor = 'center', orderFrom, orderTo
         if (!key || !(e.target as HTMLElement).matches(':focus-visible')) return;
         const c = keyToCoord(key);
         const v = viewRef.current;
-        const px = v.x + (c.col + 0.5) * v.cell;
-        const py = v.y + (MAP_SIZE - 0.5 - c.row) * v.cell;
+        const px = v.x + (screenX(flip, c.col) + 0.5) * v.cell;
+        const py = v.y + (screenY(flip, c.row) + 0.5) * v.cell;
         if (px < 0 || px > s.w || py < s.top || py > s.h - s.bottom) animate(clampView({ cell: v.cell, x: v.x + s.w / 2 - px, y: v.y + s.h / 2 - py }, s));
       }}
       onClickCapture={(e) => {
@@ -415,7 +428,9 @@ export function MapView({ children, focus, anchor = 'center', orderFrom, orderTo
             <span
               key={`c${i}`}
               className="coord"
-              style={{ transform: `translate(${x + (i + 0.5) * cell}px, ${Math.min(floor - 9, y + cell * MAP_SIZE + 11)}px) translate(-50%, -50%)` }}
+              style={{
+                transform: `translate(${x + (screenX(flip, i) + 0.5) * cell}px, ${Math.min(floor - 9, y + cell * MAP_SIZE + 11)}px) translate(-50%, -50%)`,
+              }}
             >
               {'ABCDEFGH'[i]}
             </span>
@@ -424,7 +439,7 @@ export function MapView({ children, focus, anchor = 'center', orderFrom, orderTo
             <span
               key={`r${i}`}
               className="coord"
-              style={{ transform: `translate(${Math.max(9, x - 11)}px, ${y + (MAP_SIZE - 0.5 - i) * cell}px) translate(-50%, -50%)` }}
+              style={{ transform: `translate(${Math.max(9, x - 11)}px, ${y + (screenY(flip, i) + 0.5) * cell}px) translate(-50%, -50%)` }}
             >
               {i + 1}
             </span>

@@ -95,6 +95,8 @@ export interface ViewUnit {
   reloading: boolean;
   /** Линия патруля истребителя (видна обеим сторонам). */
   patrol: Patrol | null;
+  /** Операция: ветераны, +1 к атаке. */
+  veteran?: boolean;
 }
 
 export interface PlayerView {
@@ -146,6 +148,7 @@ export function getPlayerView(state: GameState, viewer: Side): PlayerView {
             revealed: isRevealed(state, u),
             reloading: u.reloadUntil >= state.turn,
             patrol: u.patrol ?? null,
+            ...(u.veteran ? { veteran: true } : {}),
           }
         : {
             id: u.id,
@@ -268,6 +271,7 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
     if (def.kind === 'vehicle')
       v += view.weather === 'rain' && targetTile.terrain === 'field' ? Math.min(0, terrain.vehicleAttackMod) : terrain.vehicleAttackMod;
     if (def.traits?.includes('assault') && ['city', 'ruins', 'village'].includes(targetTile.terrain)) v += 2;
+    if (u.veteran) v += 1;
     if (u.battered) v -= 1;
     if (!ownSupply.has(u.at)) v -= 1;
     if ((view.suppressed[u.at] ?? 0) >= view.turn) v -= RULES.combat.pinned;

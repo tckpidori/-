@@ -315,7 +315,7 @@
   }
 }
 
-.fx__dmg--none {
+.fx__dmg.fx__dmg--none {
   font: 600 calc(var(--cell) * 0.15) / 1 var(--font);
   color: #ffd98a;
 }
@@ -573,5 +573,145 @@
 @media (prefers-reduced-motion: reduce) {
   .patrol__line {
     animation: none;
+  }
+}
+
+/* — Бои операции: следы на земле, холст эффектов, дым и патрульные самолёты — */
+
+.land--scars {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.battlefx {
+  position: absolute;
+  top: -25%;
+  left: -25%;
+  z-index: 7;
+  width: 150%;
+  max-width: none;
+  height: 150%;
+  pointer-events: none;
+}
+
+.fx[style] .fx__burst,
+.fx[style] .fx__dmg {
+  animation-delay: var(--delay);
+  animation-fill-mode: both;
+}
+
+.token__star {
+  position: absolute;
+  top: -12%;
+  left: -12%;
+  width: 40%;
+  aspect-ratio: 1;
+  background: var(--gold);
+  clip-path: polygon(50% 0, 62% 36%, 100% 38%, 69% 60%, 81% 97%, 50% 75%, 19% 97%, 31% 60%, 0 38%, 38% 36%);
+  filter: drop-shadow(0 0 1px #000);
+}
+
+.smolder {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.smolder i {
+  position: absolute;
+  width: calc(var(--cell) * 0.3);
+  aspect-ratio: 1;
+  background: radial-gradient(circle, rgb(20 18 17 / 0.75), rgb(30 28 26 / 0) 70%);
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  animation: smolder 3.6s linear infinite;
+}
+
+.smolder i:nth-child(2) {
+  animation-delay: -1.2s;
+}
+
+.smolder i:nth-child(3) {
+  animation-delay: -2.4s;
+}
+
+@keyframes smolder {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.5);
+  }
+  20% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translate(-20%, -250%) scale(2.1);
+  }
+}
+
+.patrolplane {
+  position: absolute;
+  z-index: 7;
+  width: calc(var(--cell) * 0.62);
+  max-width: none;
+  pointer-events: none;
+  filter: drop-shadow(calc(var(--cell) * 0.12) calc(var(--cell) * 0.2) 2px rgb(0 0 0 / 0.45));
+  animation: patrol-row 9s linear infinite;
+}
+
+.patrolplane--col {
+  animation-name: patrol-col;
+}
+
+.patrolplane.is-back {
+  animation-name: patrol-row-back;
+}
+
+.patrolplane--col.is-back {
+  animation-name: patrol-col-back;
+}
+
+@keyframes patrol-row {
+  from {
+    left: -8%;
+    transform: translate(-50%, -50%) rotate(90deg);
+  }
+  to {
+    left: 108%;
+    transform: translate(-50%, -50%) rotate(90deg);
+  }
+}
+
+@keyframes patrol-row-back {
+  from {
+    left: 108%;
+    transform: translate(-50%, -50%) rotate(-90deg);
+  }
+  to {
+    left: -8%;
+    transform: translate(-50%, -50%) rotate(-90deg);
+  }
+}
+
+@keyframes patrol-col {
+  from {
+    top: 108%;
+    transform: translate(-50%, -50%);
+  }
+  to {
+    top: -8%;
+    transform: translate(-50%, -50%);
+  }
+}
+
+@keyframes patrol-col-back {
+  from {
+    top: -8%;
+    transform: translate(-50%, -50%) rotate(180deg);
+  }
+  to {
+    top: 108%;
+    transform: translate(-50%, -50%) rotate(180deg);
   }
 }

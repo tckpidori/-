@@ -1,11 +1,14 @@
-import type { CSSProperties, ReactNode } from 'react';
+import { useContext, type CSSProperties, type ReactNode } from 'react';
+import type { Scar } from '../engine/game';
 import type { GameMap } from '../engine/map';
 import { coordToKey, inBounds, MAP_SIZE, neighbors, tileAt } from '../engine/map';
-import type { Side, Tile } from '../engine/types';
+import type { Side, TerrainId, Tile } from '../engine/types';
 import { TERRAIN } from '../data/terrain';
 import './map.css';
 import { TerrainCanvas } from './TerrainCanvas';
+import { BattleFx, type Shot } from './BattleFx';
 import type { Fx } from './fx';
+import { Flipped, screenX, screenY } from './orient';
 
 /** Прогноз атаки на клетку: возьмём наверняка, риск или не выйдет. */
 export type Verdict = 'win' | 'risk' | 'lose';
@@ -53,17 +56,19 @@ export interface PatrolLine {
   axis: 'row' | 'col';
   index: number;
   preview?: boolean;
+  /** Картинка истребителя, который ходит над линией. */
+  plane?: string;
 }
 
 /** Линия патруля через всё поле: пунктир цвета стороны, свои и чужие линии чуть разведены. */
-function patrolPath(p: PatrolLine): string {
+function patrolPath(p: PatrolLine, flip: boolean): string {
   // Выше середины клетки: там нет ни жетонов, ни значков укреплений.
   const shift = p.preview ? 0 : p.side === 'attacker' ? -16 : -5;
   if (p.axis === 'row') {
-    const y = (MAP_SIZE - 1 - p.index) * STEP + STEP / 2 + shift;
+    const y = screenY(flip, p.index) * STEP + STEP / 2 + shift;
     return `M 4 ${y} H ${MAP_SIZE * STEP - 4}`;
   }
-  const x = p.index * STEP + STEP / 2 + shift;
+  const x = screenX(flip, p.index) * STEP + STEP / 2 + shift;
   return `M ${x} 4 V ${MAP_SIZE * STEP - 4}`;
 }
 
@@ -89,6 +94,14 @@ export interface MapBoardProps {
   fogged?: Set<string>;
   /** Линии патруля истребителей; preview — линия, на которую наводят в панели. */
   patrols?: PatrolLine[];
+  /** Следы боя на земле. */
+  scars?: Record<string, Scar>;
+  /** Клетки, над которыми ещё дымит подбитая техника. */
+  smolder?: string[];
+  /** Настоящая местность за краем поля. */
+  outside?: (col: number, row: number) => TerrainId | null;
+  /** Удары для холста эффектов; без них эффекты — только вспышки на клетках. */
+  shots?: Shot[];
   /** Что нарисовать поверх клетки (юниты). */
   renderContent?: (key: string) => ReactNode;
 }
@@ -106,18 +119,23 @@ export function MapBoard({
   patrols,
   verdicts,
   effects,
+  scars,
+  smolder,
+  outside,
+  shots,
   renderContent,
 }: MapBoardProps) {
+  const flip = useContext(Flipped);
   const edges = frontEdges(map);
   return (
     <div className="field" role="grid" aria-label="Карта боя">
-      <TerrainCanvas map={map} fogged={fogged} />
+      <TerrainCanvas map={map} fogged={fogged} scars={scars} outside={outside} />
       {map.tiles.map((t) => {
         const key = coordToKey(t.coord);
         const def = TERRAIN[t.terrain];
         const style = {
-          left: `${t.coord.col * 12.5}%`,
-          top: `${(MAP_SIZE - 1 - t.coord.row) * 12.5}%`,
+          left: `${screenX(flip, t.coord.col) * 12.5}%`,
+          top: `${screenY(flip, t.coord.row) * 12.5}%`,
         } as CSSProperties;
         return (
           <button
@@ -152,7 +170,12 @@ export function MapBoard({
             {effects
               ?.filter((f) => f.at === key)
               .map((f) => (
-                <span key={f.id} className={`fx fx--${f.kind}`} aria-hidden="true">
+                <span
+                  key={f.id}
+                  className={`fx fx--${f.kind}`}
+                  style={f.delay ? ({ '--delay': `${f.delay}ms` } as CSSProperties) : undefined}
+                  aria-hidden="true"
+                >
                   <span className="fx__burst" />
                   {f.dmg === 0 && (f.kind === 'fire' || f.kind === 'air') && <span className="fx__dmg fx__dmg--none">подавлена</span>}
                   {f.dmg > 0 && (
@@ -171,17 +194,51 @@ export function MapBoard({
         <svg className="field__front field__patrols" viewBox="0 0 800 800" aria-hidden="true">
           {patrols.map((p, i) => (
             <g key={i} className={`patrol${p.preview ? ' patrol--preview' : ''}`} style={{ color: SIDE_COLOR[p.side] }}>
-              <path className="patrol__halo" d={patrolPath(p)} />
-              <path className="patrol__line" d={patrolPath(p)} />
+              <path className="patrol__halo" d={patrolPath(p, flip)} />
+              <path className="patrol__line" d={patrolPath(p, flip)} />
             </g>
           ))}
         </svg>
       )}
 
       <svg className="field__front" viewBox="0 0 800 800" aria-hidden="true">
-        <g className="front-halo">{edges}</g>
-        <g className="front-line">{edges}</g>
+        <g transform={flip ? 'rotate(180 400 400)' : undefined}>
+          <g className="front-halo">{edges}</g>
+          <g className="front-line">{edges}</g>
+        </g>
       </svg>
+
+      {smolder?.map((key) => {
+        const t = map.tiles.find((x) => coordToKey(x.coord) === key)!;
+        return (
+          <span
+            key={key}
+            className="smolder"
+            style={{ left: `${(screenX(flip, t.coord.col) + 0.5) * 12.5}%`, top: `${(screenY(flip, t.coord.row) + 0.45) * 12.5}%` }}
+            aria-hidden="true"
+          >
+            <i />
+            <i />
+            <i />
+          </span>
+        );
+      })}
+      {patrols?.map(
+        (p, i) =>
+          p.plane && (
+            <img
+              key={`plane${i}`}
+              className={`patrolplane patrolplane--${p.axis}${(p.side === 'attacker') === flip ? ' is-back' : ''}`}
+              src={p.plane}
+              alt=""
+              style={{
+                [p.axis === 'row' ? 'top' : 'left']: `${((p.axis === 'row' ? screenY(flip, p.index) : screenX(flip, p.index)) + 0.4) * 12.5}%`,
+                animationDelay: `${-2.3 * i}s`,
+              }}
+            />
+          ),
+      )}
+      {shots && <BattleFx shots={shots} />}
     </div>
   );
 }

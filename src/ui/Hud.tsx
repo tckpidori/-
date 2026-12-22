@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { PHASE_NAMES, RULES } from '../data/rules';
-import { fortPointsUsed, objectiveStatus, scenarioOf, timeOf, type GameState } from '../engine/game';
+import { PHASE_NAMES } from '../data/rules';
+import { fortPointsOf, fortPointsUsed, objectiveStatus, scenarioOf, timeOf, type GameState } from '../engine/game';
 import { WEATHER_NAMES, WEATHER_NOTES } from '../engine/random';
 import type { Side } from '../engine/types';
+import { CARDS } from '../data/cards';
 import type { PlayerView } from '../engine/vision';
 import { IconSupply } from './icons';
 
@@ -15,6 +16,13 @@ export interface HudProps {
   onMenu: () => void;
 }
 
+/** Рот на поле и в резерве (карты рот в руке и колодах). */
+export function forcesOf(game: GameState, side: Side): { field: number; reserve: number } {
+  const c = game.cards[side];
+  const cards = [...c.hand.filter((x) => !x.free).map((x) => x.cardId), ...c.deck, ...c.discard, ...c.reserve];
+  return { field: game.units.filter((u) => u.side === side).length, reserve: cards.filter((id) => CARDS[id].type === 'unit').length };
+}
+
 /** Строка состояния поверх карты: чей ход, время, ресурсы, цель. */
 export function Hud({ game, view, who, actor, onMenu }: HudProps) {
   const side = view.viewer;
@@ -24,6 +32,9 @@ export function Hud({ game, view, who, actor, onMenu }: HudProps) {
   const setup = view.phase === 'setup';
   const prep = view.phase === 'prep';
   const flank = side === view.active ? view.flankOrders : 0;
+  const custom = !!game.custom;
+  const own = custom ? forcesOf(game, side) : null;
+  const foe = custom ? forcesOf(game, side === 'attacker' ? 'defender' : 'attacker') : null;
 
   return (
     <header className="hud" data-inset="top">
@@ -32,6 +43,17 @@ export function Hud({ game, view, who, actor, onMenu }: HudProps) {
         <span className={`hud__weather hud__weather--${view.weather}`} title={WEATHER_NOTES[view.weather]}>
           {WEATHER_NAMES[view.weather]}
         </span>
+        {own && foe && (
+          <span className="hud__weather hud__forces" title="Рот на поле и в резерве: ваши — и противника. Других сил у сторон в этом бою нет.">
+            <small>роты</small>
+            <b className={side === 'attacker' ? 'stat__att' : 'stat__def'}>
+              {own.field}+{own.reserve}
+            </b>
+            <b className={side === 'attacker' ? 'stat__def' : 'stat__att'}>
+              {foe.field}+{foe.reserve}
+            </b>
+          </span>
+        )}
       </div>
 
       <dl className="hud__stats">
@@ -54,7 +76,7 @@ export function Hud({ game, view, who, actor, onMenu }: HudProps) {
         {setup ? (
           side === 'defender' && (
             <div className="stat" title="Очки укреплений: окопы, ДОТы, мины, заграждения">
-              <dd>{RULES.fortificationPoints - fortPointsUsed(game)}</dd>
+              <dd>{fortPointsOf(game) - fortPointsUsed(game)}</dd>
               <dt>укрепления</dt>
             </div>
           )
@@ -89,16 +111,26 @@ export function Hud({ game, view, who, actor, onMenu }: HudProps) {
           </dd>
           <dt>боевой дух</dt>
         </div>
-        <div className="stat" title={`Атакующий побеждает, если в конце раунда держит ${o.cityNeed} из 4 клеток города и хотя бы одну высоту`}>
-          <dd>
-            <span className={o.city >= o.cityNeed ? 'stat__done' : ''}>
-              {o.city}/{o.cityNeed}
-            </span>
-            <small>·</small>
-            <span className={o.heights >= 1 ? 'stat__done' : ''}>{o.heights}/1</span>
-          </dd>
-          <dt>город · высота</dt>
-        </div>
+        {custom ? (
+          <div className="stat" title={`Атакующий побеждает, если в конце раунда держит ${o.cityNeed} опорных пункта из 3 — клетки с золотым жетоном`}>
+            <dd>
+              <span className={o.city >= o.cityNeed ? 'stat__done' : ''}>{o.city}</span>
+              <small>/{o.cityNeed}</small>
+            </dd>
+            <dt>опорные</dt>
+          </div>
+        ) : (
+          <div className="stat" title={`Атакующий побеждает, если в конце раунда держит ${o.cityNeed} из 4 клеток города и хотя бы одну высоту`}>
+            <dd>
+              <span className={o.city >= o.cityNeed ? 'stat__done' : ''}>
+                {o.city}/{o.cityNeed}
+              </span>
+              <small>·</small>
+              <span className={o.heights >= 1 ? 'stat__done' : ''}>{o.heights}/1</span>
+            </dd>
+            <dt>город · высота</dt>
+          </div>
+        )}
       </dl>
 
       <div className="hud__actions">
@@ -125,10 +157,12 @@ export interface TurnBarProps {
   onFit: () => void;
   onAdvice: () => void;
   onEndTurn: () => void;
+  /** Отменить последний приказ; null — отменять нечего. Без этого свойства кнопки нет. */
+  onUndo?: (() => void) | null;
 }
 
 /** Угол под большой палец: советы, вид карты, следующая готовая рота и конец хода. */
-export function TurnBar({ view, locked, over, ready, tips, onNext, onFit, onAdvice, onEndTurn }: TurnBarProps) {
+export function TurnBar({ view, locked, over, ready, tips, onNext, onFit, onAdvice, onEndTurn, onUndo }: TurnBarProps) {
   const [armed, setArmed] = useState(false);
   const playing = view.phase === 'play';
   // Конец хода с готовыми ротами переспрашиваем: на сенсоре легко задеть кнопку.
@@ -143,6 +177,13 @@ export function TurnBar({ view, locked, over, ready, tips, onNext, onFit, onAdvi
   const label = over ? 'Партия окончена' : locked ? 'Ход бота…' : view.phase === 'setup' ? 'Готово' : view.phase === 'prep' ? 'Начать бой' : 'Завершить ход';
   return (
     <div className="turnbar">
+      {onUndo !== undefined && (
+        <button type="button" className="iconbtn" onClick={() => onUndo?.()} disabled={!onUndo} aria-label="Отменить приказ" title="Отменить последний приказ">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M8 5L4 9l4 4M4 9h10a5.5 5.5 0 0 1 0 11H9" />
+          </svg>
+        </button>
+      )}
       <button type="button" className="iconbtn" onClick={onAdvice} aria-label="Советы на этот ход" title="Советы на этот ход">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z" />
@@ -202,10 +243,16 @@ export interface BattleMenuProps {
   onHints: () => void;
   showSupply: boolean;
   onToggleSupply: () => void;
-  onSave: () => void;
+  /** Нет — партию в файл не сохранить (бой операции). */
+  onSave?: () => void;
   onCards: () => void;
   onRules: () => void;
   onExit: () => void;
+  exitLabel?: string;
+  /** Доиграть бой без игрока. */
+  onAuto?: () => void;
+  sound?: boolean;
+  onSound?: () => void;
   onClose: () => void;
 }
 
@@ -283,6 +330,16 @@ export function BattleMenu(p: BattleMenuProps) {
           <input type="checkbox" className="switch" checked={p.showSupply} onChange={p.onToggleSupply} />
         </label>
 
+        {p.onSound && (
+          <label className="sheet__row">
+            <span>
+              Звук
+              <small>Выстрелы, взрывы, моторы</small>
+            </span>
+            <input type="checkbox" className="switch" checked={!!p.sound} onChange={p.onSound} />
+          </label>
+        )}
+
         <div className="sheet__links">
           <button className="btn" onClick={p.onRules}>
             Правила
@@ -293,11 +350,18 @@ export function BattleMenu(p: BattleMenuProps) {
           <button className="btn" onClick={copyLog} title="Скопировать журнал боя текстом">
             Скопировать журнал
           </button>
-          <button className="btn" onClick={p.onSave} title="Скачать партию файлом JSON — её можно загрузить в главном меню">
-            Сохранить в файл
-          </button>
+          {p.onSave && (
+            <button className="btn" onClick={p.onSave} title="Скачать партию файлом JSON — её можно загрузить в главном меню">
+              Сохранить в файл
+            </button>
+          )}
+          {p.onAuto && (
+            <button className="btn" onClick={p.onAuto}>
+              Доиграть автобоем
+            </button>
+          )}
           <button className="btn" onClick={p.onExit}>
-            Выйти в главное меню
+            {p.exitLabel ?? 'Выйти в главное меню'}
           </button>
         </div>
         {copied && (
@@ -305,7 +369,7 @@ export function BattleMenu(p: BattleMenuProps) {
             {copied}
           </p>
         )}
-        <p className="sheet__note">Партия сохраняется сама после каждого действия: из главного меню её можно продолжить.</p>
+        <p className="sheet__note">Партия сохраняется сама после каждого действия: {p.onSave ? 'из главного меню' : 'с карты операции'} её можно продолжить.</p>
       </div>
     </div>
   );

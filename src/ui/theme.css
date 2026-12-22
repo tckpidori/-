@@ -23,6 +23,12 @@
   --attacker-text: #ff9580;
   --defender-text: #93b9f5;
 
+  /* цвета стран — для операции, где наступать может любая сторона */
+  --soviet: #d2412f;
+  --germany: #2f6fd0;
+  --soviet-text: #ff9580;
+  --germany-text: #93b9f5;
+
   --danger: #c7402b;
   --warn-bg: #44201a;
   --warn-text: #ffb8aa;

@@ -31,6 +31,7 @@ import {
   type EngineerTask,
   type FireAction,
   type SortieAction,
+  type Scar,
   type GameState,
   type Unit,
 } from './core';
@@ -85,10 +86,14 @@ export interface NewGameOptions {
   days?: number | null;
   /** Начать с подготовки к бою (расстановка, укрепления, артподготовка). Без неё — сразу раунд 1. */
   setup?: boolean;
+  /** Бой операции: сценария нет в общем списке, он сохраняется вместе с партией. */
+  custom?: boolean;
+  /** Роты, которые выходят на поле с начала боя (вместо startLayout сценария). */
+  companies?: (Pick<Unit, 'side' | 'role' | 'at'> & Partial<Pick<Unit, 'hp' | 'company' | 'veteran'>>)[];
 }
 
-export function scenarioOf(state: Pick<GameState, 'scenario'>): ScenarioDef {
-  return SCENARIOS[state.scenario] ?? STANDARD;
+export function scenarioOf(state: Pick<GameState, 'scenario' | 'custom'>): ScenarioDef {
+  return state.custom ?? SCENARIOS[state.scenario] ?? STANDARD;
 }
 
 export function newGame(options: NewGameOptions = {}): GameState {
@@ -103,7 +108,7 @@ export function newGame(options: NewGameOptions = {}): GameState {
     winner: null,
     days: options.days === undefined ? scenario.days : options.days,
     weather: 'clear',
-    morale: { attacker: RULES.startMorale, defender: RULES.startMorale },
+    morale: scenario.morale ? { ...scenario.morale } : { attacker: RULES.startMorale, defender: RULES.startMorale },
     capturesToday: 0,
     cards: {
       attacker: { hand: [], deck: [], reserve: [], discard: [] },
@@ -128,6 +133,10 @@ export function newGame(options: NewGameOptions = {}): GameState {
     suppressed: {},
     log: [],
   };
+  if (options.custom) {
+    state.custom = scenario;
+    state.scars = {};
+  }
   for (const side of ['attacker', 'defender'] as Side[]) {
     placeStartLayout(state, side);
     for (const [at, planes] of Object.entries(scenario.startForces[side].air)) {
@@ -136,13 +145,20 @@ export function newGame(options: NewGameOptions = {}): GameState {
       }
     }
   }
+  for (const c of options.companies ?? []) {
+    const unit = addUnit(state, c.side, c.role, c.at, false);
+    unit.home = c.at;
+    if (c.hp !== undefined) unit.hp = c.hp;
+    if (c.company) unit.company = c.company;
+    if (c.veteran) unit.veteran = true;
+  }
   placeStartForts(state);
   state.weather = rollWeather(state);
   log(state, `Погода на сутки 1: ${WEATHER_NAMES[state.weather]}.`);
   for (const side of ['attacker', 'defender'] as Side[]) {
     const c = state.cards[side];
-    c.deck = shuffle(state, expandDeck(MAIN_DECK[side]));
-    c.reserve = shuffle(state, expandDeck(RESERVE_DECK[side]));
+    c.deck = shuffle(state, expandDeck((scenario.decks ?? MAIN_DECK)[side]));
+    c.reserve = scenario.decks ? [] : shuffle(state, expandDeck(RESERVE_DECK[side]));
     draw(state, side, RULES.startHand, 'main');
   }
   if (options.setup) {
@@ -337,6 +353,12 @@ function checkInstantVictory(state: GameState) {
   }
 }
 
+/** Цель Атакующего выполнена: город и, если они есть в сценарии, хотя бы одна высота. */
+export function objectiveDone(state: GameState): boolean {
+  const o = objectiveStatus(state);
+  return o.city >= o.cityNeed && (o.heights >= 1 || scenarioOf(state).objectives.heights.length === 0);
+}
+
 /** Цель Атакующего: ≥3 из 4 клеток города и хотя бы одна высота. */
 export function objectiveStatus(state: GameState): { city: number; cityNeed: number; heights: number } {
   const o = scenarioOf(state).objectives;
@@ -377,6 +399,12 @@ function damage(state: GameState, unit: Unit, amount: number) {
   unit.hp = unitDef(state, unit).kind === 'decoy' ? 0 : unit.hp - amount;
 }
 
+/** Следы боя на клетке; null — в этой партии их не ведут. */
+function scarAt(state: GameState, key: string): Scar | null {
+  if (!state.scars) return null;
+  return (state.scars[key] ??= { craters: 0, burnt: 0, wrecks: [] });
+}
+
 /** Причины гибели, которые считаются котлом. */
 const CAULDRON_REASONS = ['некуда отступить', 'без снабжения'];
 
@@ -386,10 +414,11 @@ function removeDead(state: GameState, reason: string) {
     const def = unitDef(state, u);
     log(state, def.kind === 'decoy' ? `Макет на ${u.at} раскрыт и убран.` : `Потеря: ${def.title} (${SIDE_NAMES[u.side]}) на ${u.at} — ${reason}.`);
   }
+  for (const u of dead) if (unitDef(state, u).kind === 'vehicle') scarAt(state, u.at)?.wrecks.push(u.side);
   state.units = state.units.filter((u) => u.hp > 0);
   for (const side of ['attacker', 'defender'] as Side[]) {
     const lost = dead.filter((u) => u.side === side && unitDef(state, u).kind !== 'decoy').length;
-    const per = RULES.unitsPerMoralePoint;
+    const per = scenarioOf(state).unitsPerMoralePoint ?? RULES.unitsPerMoralePoint;
     const before = Math.floor(state.stats.lost[side] / per);
     state.stats.lost[side] += lost;
     state.morale[side] -= Math.floor(state.stats.lost[side] / per) - before;
@@ -572,7 +601,7 @@ export function canAttack(state: Pick<GameState, 'sides'>, unit: Pick<Unit, 'sid
 /** Вклад одного атакующего юнита с модификаторами (минимум 0). */
 export function unitAttackValue(
   state: Pick<GameState, 'sides' | 'round' | 'weather'>,
-  unit: Pick<Unit, 'side' | 'role' | 'battered'>,
+  unit: Pick<Unit, 'side' | 'role' | 'battered' | 'veteran'>,
   target: Tile,
   supplied: boolean,
   nightAttack = false,
@@ -584,6 +613,7 @@ export function unitAttackValue(
   if (pinned) v -= RULES.combat.pinned;
   if (def.kind === 'vehicle') v += vehicleMod(state, target);
   if (def.traits?.includes('assault') && ['city', 'ruins', 'village'].includes(target.terrain)) v += 2;
+  if (unit.veteran) v += 1;
   if (unit.battered) v -= 1;
   if (!supplied) v -= 1;
   if (isNight(state) && !nightAttack) v -= 1;
@@ -740,6 +770,8 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
   const diff = attack - defense;
   const outcome = defenders.every((d) => unitDef(state, d).kind === 'decoy') ? 'rout' : outcomeOf(diff);
 
+  const scar = scarAt(state, action.target);
+  if (scar) scar.burnt += 1;
   for (const b of [...ownSupport, ...enemySupport]) b.supportedTurn = state.turn;
   for (const u of [...units, ...defenders, ...ownSupport, ...enemySupport]) reveal(state, u);
   const supportNote = (list: Unit[]) => (list.length ? ` (поддержка ${supportSum(list)})` : '');
@@ -1080,6 +1112,8 @@ function resolveFire(state: GameState, action: FireAction) {
     // Перезарядка: батарея пропускает свои следующие ходы (реактивная — на один больше).
     if (!prep) b.reloadUntil = nextTurnOf(state, side) + 2 * (RULES.fireReload - 1 + (unitDef(state, b).rocket ? 1 : 0));
   }
+  const scar = scarAt(state, action.target);
+  if (scar) scar.craters += batteries.reduce((sum, b) => sum + (unitDef(state, b).fire ?? 1), 0);
   const names = batteries.map((b) => unitDef(state, b).title).join(', ');
   const hpBefore = victims.reduce((sum, u) => sum + Math.max(0, u.hp), 0);
   distribute(state, victims, total, action.target);
@@ -1245,6 +1279,9 @@ export function sortieTargets(state: GameState, unitIds: string[], visible?: Set
   for (const t of state.map.tiles) {
     const key = coordToKey(t.coord);
     if (t.owner === side || distance(from, t.coord) > radius || isSmoked(state, key)) continue;
+    // Пустую реку бомбить незачем: цель на ней — только чужая стройка понтона. Разведчик летит куда угодно.
+    const empty = !t.build && groundAt(state, key).length === 0;
+    if (TERRAIN[t.terrain].capacity === 0 && empty && !roles.includes('recon')) continue;
     // Лётчики ищут цель сами: бить можно по любой вражеской клетке в радиусе, не только по видимой с земли.
     if (t.owner || seen.has(key) || roles.includes('recon')) out.add(key);
   }
@@ -1360,6 +1397,8 @@ function resolveSortie(state: GameState, action: SortieAction) {
     }
   }
   if (struck && target.owner) state.suppressed[action.target] = nextTurnOf(state, target.owner);
+  const scar = struck ? scarAt(state, action.target) : null;
+  if (scar) scar.craters += 3;
 
   // 4. Один вылет за ход: к следующему своему ходу самолёты снова готовы.
   for (const p of group) p.acted = true;
@@ -1667,6 +1706,11 @@ export function fortPointsUsed(state: GameState): number {
   return used;
 }
 
+/** Сколько очков укреплений у Обороны в этой партии. */
+export function fortPointsOf(state: Pick<GameState, 'scenario' | 'custom'>): number {
+  return scenarioOf(state).fortPoints ?? RULES.fortificationPoints;
+}
+
 /** Куда в расстановке можно переставить юнит. */
 export function relocateTargets(state: GameState, unitId: string): Set<string> {
   const out = new Set<string>();
@@ -1686,7 +1730,7 @@ export function fortBlock(state: GameState, at: string, fort: FortId): string | 
   if (state.phase !== 'setup' || state.active !== 'defender') return 'Укрепления ставит Оборона при подготовке';
   if (t.owner !== 'defender' || TERRAIN[t.terrain].capacity === 0) return 'Только на свою клетку';
   if (t.forts.includes(fort)) return 'Такое укрепление здесь уже есть';
-  if (fortPointsUsed(state) + RULES.fortificationCost[fort] > RULES.fortificationPoints) return 'Не хватает очков укреплений';
+  if (fortPointsUsed(state) + RULES.fortificationCost[fort] > fortPointsOf(state)) return 'Не хватает очков укреплений';
   return null;
 }
 
@@ -1712,8 +1756,12 @@ function setupAction(state: GameState, action: Action) {
       break;
     }
     case 'autoSetup': {
-      state.units = state.units.filter((u) => u.side !== side || isAircraft(state, u));
-      placeStartLayout(state, side);
+      if (state.custom) {
+        for (const u of state.units) if (u.side === side && u.home) u.at = u.home;
+      } else {
+        state.units = state.units.filter((u) => u.side !== side || isAircraft(state, u));
+        placeStartLayout(state, side);
+      }
       if (side === 'defender') placeStartForts(state);
       break;
     }
@@ -1886,8 +1934,7 @@ export function applyAction(prev: GameState, action: Action): GameState {
       trimHand(state, side);
       const endsNight = side === 'defender' && isNight(state);
       if (side === 'defender') {
-        const o = objectiveStatus(state);
-        if (o.city >= o.cityNeed && o.heights >= 1) win(state, 'attacker', 'взяты город и высота');
+        if (objectiveDone(state)) win(state, 'attacker', state.custom ? 'взяты ключевые точки' : 'взяты город и высота');
         state.round += 1;
       }
       if (endsNight && !state.winner) {

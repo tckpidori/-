@@ -15,7 +15,7 @@ export function cardInfo(view: Pick<PlayerView, 'sides'>, side: PlayerView['view
     const u = nationalUnit(view.sides[side].nation, def.unitId!);
     return { title: u.title, sub: u.subtitle, text: u.text, category: u.kind, type: def.type, art: art(`cards/${view.sides[side].nation}_${def.unitId}.webp`) };
   }
-  return { title: def.name, sub: TYPE_NAMES[def.type], text: def.text, category: def.type, type: def.type, art: null };
+  return { title: def.name, sub: TYPE_NAMES[def.type], text: def.text, category: def.type, type: def.type, art: art(`cards/tac_${card.cardId}.webp`) };
 }
 
 export interface HandProps {

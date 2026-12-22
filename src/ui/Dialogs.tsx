@@ -1,4 +1,5 @@
 import { CARDS } from '../data/cards';
+import { art } from './art';
 import { cardCost, objectiveStatus, reactionOptions, SIDE_NAMES, timeOf, unitDef, type GameState } from '../engine/game';
 import type { PlayerView } from '../engine/vision';
 
@@ -29,7 +30,9 @@ export function ReactionDialog({ game, view, onReact }: { game: GameState; view:
   return (
     <div className="handover handover--react" role="dialog" aria-modal="true" aria-labelledby="react-title">
       <div className="react">
-        <p className="react__kicker">Оборона · {view.sides[side].supply} ⛽</p>
+        <p className="react__kicker">
+          {SIDE_NAMES[side]} · {view.sides[side].supply} ⛽
+        </p>
         <h2 id="react-title">Атака на {action.target}</h2>
         <p className="react__who">
           Атакуют: {names.join(', ')}.<br />
@@ -40,6 +43,7 @@ export function ReactionDialog({ game, view, onReact }: { game: GameState; view:
           {options.map(({ card, block }) => (
             <li key={card.uid}>
               <button className="rcard" disabled={!!block} onClick={() => onReact(card.uid)}>
+                <img className="rcard__art" src={art(`cards/tac_${card.cardId}.webp`)} alt="" />
                 <span className="hcard__cost">{cardCost(game, side, card)}</span>
                 <b>{CARDS[card.cardId].name}</b>
                 <span>{CARDS[card.cardId].text}</span>
@@ -56,7 +60,18 @@ export function ReactionDialog({ game, view, onReact }: { game: GameState; view:
   );
 }
 
-export function VictoryDialog({ game, onMenu, onClose }: { game: GameState; onMenu: () => void; onClose: () => void }) {
+export function VictoryDialog({
+  game,
+  onMenu,
+  onClose,
+  next = 'Новая партия',
+}: {
+  game: GameState;
+  onMenu: () => void;
+  onClose: () => void;
+  /** Что написано на главной кнопке. */
+  next?: string;
+}) {
   const w = game.winner!;
   const { day } = timeOf({ round: Math.max(1, game.round - 1) });
   const o = objectiveStatus(game);
@@ -74,19 +89,28 @@ export function VictoryDialog({ game, onMenu, onClose }: { game: GameState; onMe
             </dd>
           </div>
           <div>
-            <dt>Город у Атакующего</dt>
+            <dt>{game.custom ? 'Опорные пункты у Атакующего' : 'Город у Атакующего'}</dt>
             <dd>
-              {o.city} из 4
+              {o.city} из {game.custom ? 3 : 4}
             </dd>
           </div>
-          <div>
-            <dt>Высоты</dt>
-            <dd>{o.heights} из 2</dd>
-          </div>
+          {game.custom ? (
+            <div>
+              <dt>Потеряно рот</dt>
+              <dd>
+                {game.stats.lost.attacker} : {game.stats.lost.defender}
+              </dd>
+            </div>
+          ) : (
+            <div>
+              <dt>Высоты</dt>
+              <dd>{o.heights} из 2</dd>
+            </div>
+          )}
         </dl>
         <div className="victory__actions">
           <button className="btn" onClick={onMenu} autoFocus>
-            Новая партия
+            {next}
           </button>
           <button className="btn btn--ghost" onClick={onClose}>
             Посмотреть карту
