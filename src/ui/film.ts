@@ -1,6 +1,7 @@
 import { CARDS } from '../data/cards';
 import { TERRAIN } from '../data/terrain';
 import {
+  airBattle,
   attackAngle,
   enemyOf,
   FIRE_RAID_DAMAGE,
@@ -55,6 +56,8 @@ export interface Shooter {
   /** Сколько прочности потерял сам. */
   lost: number;
   dead: boolean;
+  /** Самолёт не дошёл до цели: его перехватили или связали воздушным боем. */
+  stopped?: boolean;
 }
 
 export interface Loss {
@@ -242,6 +245,15 @@ function strikeOf(f: Frame, viewer: Side): StrikeScene | null {
     ];
   } else {
     const supply = suppliedTiles(prev.map, side);
+    const battle =
+      a.type === 'sortie'
+        ? airBattle(
+            prev,
+            prev.units.filter((u) => a.unitIds.includes(u.id)),
+            at,
+          )
+        : null;
+    const stopped = new Set([...(battle?.duels ?? []).map((x) => x.escort.id), ...(battle?.turned ?? []).map((x) => x.plane.id)]);
     shooters = a.unitIds.flatMap((id): Shooter[] => {
       const u = prev.units.find((x) => x.id === id);
       if (!u) return [];
@@ -253,9 +265,10 @@ function strikeOf(f: Frame, viewer: Side): StrikeScene | null {
       const def = unitDef(prev, u);
       const from = seen(u.at) ? u.at : null;
       const loss = lossBy.get(id);
-      const lost = loss ? loss.before - loss.after : 0;
+      const after = next.units.find((x) => x.id === id)?.hp ?? 0;
+      const lost = a.type === 'sortie' ? u.hp - after : loss ? loss.before - loss.after : 0;
       // Чужой самолёт сбивают над целью, а числится он на своём аэродроме в тумане: среди видимых потерь его нет.
-      const dead = a.type === 'sortie' ? !next.units.some((x) => x.id === id && x.hp > 0) : loss?.after === 0;
+      const dead = a.type === 'sortie' ? after <= 0 : loss?.after === 0;
       let value = '';
       let label: string | undefined;
       let note = from ? `с ${from}` : 'из тумана';
@@ -273,9 +286,26 @@ function strikeOf(f: Frame, viewer: Side): StrikeScene | null {
         detail = `${def.title}: урон ${v} с учётом укрытия.`;
       } else {
         value = dead ? 'сбит' : lost ? `−${lost}` : 'цел';
-        detail = `${def.title}: ${dead ? 'сбит над целью' : lost ? `потерял прочности: ${lost}` : 'вернулся без потерь'}.`;
+        if (stopped.has(id)) label = 'перехвачен';
+        const end = dead ? 'сбит' : lost ? `потерял прочности: ${lost}` : 'вернулся без потерь';
+        detail = `${def.title}: ${stopped.has(id) ? `до цели не дошёл, ${end}` : end}.`;
       }
-      return [{ id, title: def.title, art: unitArt(prev, u), side, from, value, label, note, detail, lost: a.type === 'attack' ? lost : 0, dead }];
+      return [
+        {
+          id,
+          title: def.title,
+          art: unitArt(prev, u),
+          side,
+          from,
+          value,
+          label,
+          note,
+          detail,
+          lost: a.type === 'attack' ? lost : 0,
+          dead,
+          ...(stopped.has(id) ? { stopped: true } : {}),
+        },
+      ];
     });
   }
   if (shooters.length === 0) return null;
@@ -314,12 +344,12 @@ function strikeOf(f: Frame, viewer: Side): StrikeScene | null {
     const known = facing.length > 0 && (enemy === viewer || f.now.visible.has(at) || f.was.visible.has(at));
     const extra = losses.filter((l) => l.side === enemy && l.at !== at && !isAircraft(prev, prev.units.find((u) => u.id === l.id)!));
     const air = log.filter((t) => /Воздушный бой|перехватывает|Зенитки бьют/.test(t));
-    const downed = kind === 'air' && shooters.every((x) => x.dead);
+    const downed = kind === 'air' && shooters.every((x) => x.dead || x.stopped);
     const broken = log.filter((t) => /разрушено|разрушен\.|превращён|взорван/.test(t));
     caption = [
       ...air,
       ...broken,
-      downed ? 'Все самолёты сбиты до удара.' : '',
+      downed ? 'До цели никто не дошёл.' : '',
       !known && !broken.length && !downed ? 'Что с противником на клетке, не видно.' : '',
       n && !f.now.units.some((u) => u.at === at && u.side === enemy && !(u.role && isAircraft(next, { side: enemy, role: u.role })))
         ? `На ${at} никого не осталось: ${own ? 'клетку можно занять без боя' : 'клетка без защиты'}.`
@@ -334,7 +364,7 @@ function strikeOf(f: Frame, viewer: Side): StrikeScene | null {
         : 'За каждую снятую прочность оборона роты ниже на 1.';
     if (!n && !known) tag = broken.length ? 'Разрушено' : '?';
     if (downed) {
-      tag = 'Сбиты';
+      tag = shooters.every((x) => x.dead) ? 'Сбиты' : 'Перехват';
       good = !own;
     }
   }
@@ -463,7 +493,7 @@ function marchOf(frames: Frame[], viewer: Side): MarchScene | null {
     if (f.action.type === 'engineer') for (const w of works(f, viewer)) items.set(w.id, w);
     losses.push(...lossesOf(f, viewer));
   }
-  // Сам по себе патруль эпизода не стоит: линия и так видна на карте.
+  // Сам по себе патруль эпизода не стоит: зона и так видна на карте.
   const list = [...items.values()];
   if (!losses.length && !list.some((i) => i.from || i.to)) return null;
   const first = frames[0];

@@ -1,3 +1,4 @@
+import { upgradeState } from '../engine/save';
 import type { Operation } from './operation';
 
 const KEY = 'liniya-fronta:operation';
@@ -13,7 +14,9 @@ export function writeOperation(op: Operation) {
 export function readOperation(): Operation | null {
   try {
     const op = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Operation | null;
-    return op && op.v === 1 && Array.isArray(op.divisions) && op.phase !== 'over' ? op : null;
+    if (!op || op.v !== 1 || !Array.isArray(op.divisions) || op.phase === 'over') return null;
+    if (op.battle) upgradeState(op.battle.state);
+    return op;
   } catch {
     return null;
   }

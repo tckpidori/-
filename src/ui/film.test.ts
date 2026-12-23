@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { botAction } from '../bot/bot';
-import { applyAction, newGame, type GameState } from '../engine/game';
+import { applyAction, newGame, type GameState, type Unit } from '../engine/game';
+import { coordToKey } from '../engine/map';
+import { calmGame } from '../engine/testing';
 import type { Side } from '../engine/types';
 import { getPlayerView } from '../engine/vision';
 import { scenesOf, type Scene, type Step } from './film';
@@ -96,19 +98,32 @@ describe('показ хода', () => {
     expect(found).toBe(true);
   });
 
-  it('сбитый чужой самолёт не числится целым', () => {
-    let downed = 0;
-    for (const viewer of ['attacker', 'defender'] as const)
-      for (const steps of all)
-        for (const s of scenesOf(steps, viewer, true)) {
-          if (s.type !== 'strike' || s.kind !== 'air') continue;
-          for (const x of s.shooters) {
-            const lost = !s.after.units.some((u) => u.id === x.id);
-            expect(x.dead).toBe(lost);
-            expect(x.value === 'сбит').toBe(lost);
-            if (lost && s.side !== viewer) downed += 1;
-          }
-        }
-    expect(downed).toBeGreaterThan(0);
+  it('перехваченный чужой самолёт: до цели не дошёл, а сбитый не числится целым', () => {
+    const raid = (hp: number) => {
+      const prev = calmGame();
+      const at = 'E3';
+      const plane = (id: string, side: Side, role: string, base: string, extra: Partial<Unit>): Unit => ({
+        ...prev.units[0],
+        id,
+        side,
+        role,
+        at: base,
+        acted: false,
+        ...extra,
+      });
+      prev.active = 'defender';
+      prev.sides.defender.orders = 5;
+      prev.units = [
+        ...prev.units.filter((u) => u.at !== at && !['fighter', 'attackplane', 'bomber'].includes(u.role)),
+        plane('ju', 'defender', 'attackplane', 'F8', { hp }),
+        plane('yak', 'attacker', 'fighter', 'E1', { hp: 2, patrol: { at } }),
+        plane('rifle', 'attacker', 'rifle', at, { hp: 2 }),
+      ];
+      prev.map.tiles.find((t) => coordToKey(t.coord) === at)!.owner = 'attacker';
+      const action = { type: 'sortie' as const, unitIds: ['ju'], target: at };
+      return scenesOf([{ action, prev, next: applyAction(prev, action) }], 'attacker', false)[0];
+    };
+    expect(raid(2)).toMatchObject({ type: 'strike', tag: 'Перехват', hits: [], shooters: [{ dead: false, stopped: true, value: '−1' }] });
+    expect(raid(1)).toMatchObject({ type: 'strike', tag: 'Сбиты', hits: [], shooters: [{ dead: true, stopped: true, value: 'сбит' }] });
   });
 });

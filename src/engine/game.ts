@@ -12,7 +12,7 @@ import {
   isNight,
   isSmoked,
   airPenalty,
-  onPatrolLine,
+  inPatrolZone,
   patrolName,
   nextTurnOf,
   SIDE_NAMES,
@@ -1045,15 +1045,32 @@ function distribute(state: GameState, units: Unit[], amount: number) {
   }
 }
 
-/** Прочность рот на клетке после такого урона огнём — для прогноза, состояние не меняется. */
-export function hpAfterHit(state: GameState, key: string, amount: number): Map<string, number> {
+/**
+  Урон с воздуха: по 1 прочности с роты, начиная с самой дорогой, и не больше одного раза за ход,
+  сколько бы самолётов ни прилетело. Возвращает, сколько снято.
+*/
+function distributeAir(state: GameState, units: Unit[], amount: number): number {
+  const order = units
+    .filter((u) => u.hp > 0 && u.airHit !== state.turn)
+    .sort((a, b) => unitDef(state, b).cost - unitDef(state, a).cost || a.id.localeCompare(b.id))
+    .slice(0, amount);
+  for (const u of order) {
+    damage(state, u, 1);
+    u.airHit = state.turn;
+  }
+  return order.length;
+}
+
+/** Прочность рот на клетке после такого урона — для прогноза, состояние не меняется. */
+export function hpAfterHit(state: GameState, key: string, amount: number, air = false): Map<string, number> {
   const copy = structuredClone(state);
   const units = groundAt(copy, key);
-  distribute(copy, units, amount);
+  if (air) distributeAir(copy, units, amount);
+  else distribute(copy, units, amount);
   return new Map(units.map((u) => [u.id, Math.max(0, u.hp)]));
 }
 
-/** Мост или понтон → река; кто стоял на переправе — гибнет. Взорванный мост сапёры могут восстановить. */
+/** Мост или понтон → река; кто стоял на переправе — отходит к своим, а если некуда — гибнет. Взорванный мост сапёры могут восстановить. */
 function destroyCrossing(state: GameState, key: string) {
   const tile = tileOf(state, key);
   const bridge = tile.terrain === 'bridge';
@@ -1061,9 +1078,10 @@ function destroyCrossing(state: GameState, key: string) {
   tile.owner = null;
   tile.forts = [];
   tile.blownBridge = bridge;
-  for (const u of groundAt(state, key)) u.hp = 0;
   log(state, `${bridge ? 'Мост' : 'Переправа'} ${key} взорван${bridge ? '' : 'а'}.`);
-  removeDead(state, 'переправа взорвана');
+  removeDead(state, 'удар по переправе');
+  const stranded = groundAt(state, key);
+  if (stranded.length > 0) retreat(state, stranded, key, suppliedTiles(state.map, stranded[0].side));
 }
 
 /** Огонь по стройке сапёров противника сбрасывает её прогресс. */
@@ -1212,7 +1230,7 @@ function strikeAirfield(state: GameState, key: string, fromAir: boolean) {
     log(state, `Аэродром ${key} повреждён.`);
     return;
   }
-  for (const p of planesAt(state, key)) damage(state, p, 1);
+  distributeAir(state, planesAt(state, key), Infinity);
   log(state, `Аэродром ${key} повреждён, самолёты на земле под ударом.`);
   removeDead(state, 'налёт на аэродром');
 }
@@ -1294,7 +1312,7 @@ export function airRadius(state: GameState, u: Unit): number {
   return (unitDef(state, u).radius ?? 0) - (state.weather === 'cloudy' || state.weather === 'fog' ? 1 : 0);
 }
 
-/** Истребители стороны, которые сейчас на линии: патруль назначен, аэродром работает, на штурмовку не улетали. */
+/** Истребители стороны, которые сейчас в воздухе: зона назначена, аэродром работает, на штурмовку не улетали. */
 export function patrolsOf(state: GameState, side: Side): Unit[] {
   return state.units.filter((u) => {
     if (u.side !== side || !u.patrol || u.hp <= 0 || (u.awayUntil ?? 0) >= state.turn || unitDef(state, u).airRole !== 'fighter') return false;
@@ -1303,24 +1321,50 @@ export function patrolsOf(state: GameState, side: Side): Unit[] {
   });
 }
 
-/** Истребители стороны, чья линия патруля проходит через клетку: чужие налёты перехватывают, свои — прикрывают. */
+/** Истребители стороны, чья зона накрывает клетку: чужие налёты перехватывают, свои — прикрывают. Кто уже дрался в этот ход, второй раз не дерётся. */
 export function interceptors(state: GameState, side: Side, target: string): Unit[] {
-  return patrolsOf(state, side).filter((u) => onPatrolLine(u.patrol!, target));
+  return patrolsOf(state, side).filter((u) => u.airFight !== state.turn && inPatrolZone(u.patrol!, target));
 }
 
-function resolvePatrol(state: GameState, unitId: string, axis: 'row' | 'col', index: number) {
+/** Куда можно поставить центр зоны: любая клетка в радиусе полёта от рабочего аэродрома. */
+export function patrolTargets(state: GameState, unitId: string): Set<string> {
+  const out = new Set<string>();
+  const u = state.units.find((x) => x.id === unitId);
+  if (!u || u.side !== state.active || u.acted || unitDef(state, u).airRole !== 'fighter') return out;
+  const af = airfieldAt(state, u.at);
+  if (!af || !airfieldWorks(state, af, u.side)) return out;
+  for (const t of state.map.tiles) if (distance(keyToCoord(u.at), t.coord) <= airRadius(state, u)) out.add(coordToKey(t.coord));
+  return out;
+}
+
+function resolvePatrol(state: GameState, unitId: string, at: string) {
   const u = findUnit(state, unitId);
   if (u.side !== state.active) throw new Error('Это не ваш самолёт');
   if (unitDef(state, u).airRole !== 'fighter') throw new Error('Патрулируют только истребители');
   if (u.acted) throw new Error(`${unitDef(state, u).title} уже действовал в этот ход`);
-  if (!Number.isInteger(index) || index < 0 || index > 7) throw new Error('Нет такой линии');
-  u.patrol = { axis, index };
-  u.acted = true;
+  if (!patrolTargets(state, unitId).has(at)) throw new Error(`До ${at} истребителю отсюда не долететь`);
+  u.patrol = { at };
   log(state, `${unitDef(state, u).title} патрулирует: ${patrolName(u.patrol)}.`);
 }
 
-function mostExpensive(state: GameState, list: Unit[]): Unit | undefined {
-  return list.filter((u) => u.hp > 0).sort((a, b) => unitDef(state, b).cost - unitDef(state, a).cost)[0];
+export interface AirBattle {
+  /** Перехватчик и тот, кто принял бой на себя. */
+  duels: { foe: Unit; escort: Unit }[];
+  /** Перехватчик и самолёт, который он не пустил к цели. */
+  turned: { foe: Unit; plane: Unit }[];
+}
+
+/** Кто с кем встретится над целью: сначала перехватчиков связывает прикрытие, остальные заворачивают самые дорогие ударные самолёты. */
+export function airBattle(state: GameState, group: Unit[], target: string): AirBattle {
+  const side = group[0].side;
+  const foes = interceptors(state, enemyOf(side), target);
+  const fighter = (u: Unit) => unitDef(state, u).airRole === 'fighter';
+  const escorts = [...interceptors(state, side, target).filter((u) => !group.some((g) => g.id === u.id)), ...group.filter(fighter)];
+  const prey = group.filter((u) => !fighter(u)).sort((a, b) => unitDef(state, b).cost - unitDef(state, a).cost);
+  return {
+    duels: foes.slice(0, escorts.length).map((foe, i) => ({ foe, escort: escorts[i] })),
+    turned: foes.slice(escorts.length, escorts.length + prey.length).map((foe, i) => ({ foe, plane: prey[i] })),
+  };
 }
 
 function resolveSortie(state: GameState, action: SortieAction) {
@@ -1330,36 +1374,36 @@ function resolveSortie(state: GameState, action: SortieAction) {
   if (!sortieTargets(state, action.unitIds).has(action.target)) throw new Error(`Самолёты не могут лететь на ${action.target}`);
   spendOrders(state, [group[0].at]);
 
-  // Прикрытие — истребители самой группы и те, чья линия патруля проходит через цель.
   const fighters = group.filter((u) => unitDef(state, u).airRole === 'fighter');
-  const escorts = [...fighters, ...interceptors(state, side, action.target).filter((u) => !group.includes(u))];
-  const strikers = group;
   const names = group.map((u) => unitDef(state, u).title).join(', ');
   log(state, `Вылет: ${names} → ${action.target}.`);
 
-  // 1. Перехват.
-  const enemyFighters = interceptors(state, enemy, action.target);
-  enemyFighters.forEach((f, i) => {
-    const escort = escorts[i];
-    const power = unitDef(state, f).strike ?? 2;
-    if (escort) {
-      damage(state, f, unitDef(state, escort).strike ?? 2);
-      damage(state, escort, power);
-      log(state, `Воздушный бой над ${action.target}: ${unitDef(state, f).title} против ${unitDef(state, escort).title}.`);
-    } else {
-      const victim = mostExpensive(state, strikers);
-      if (victim) {
-        damage(state, victim, power);
-        log(state, `${unitDef(state, f).title} перехватывает ${unitDef(state, victim).title}.`);
-      }
-    }
-  });
+  // 1. Перехват. Кто дрался в воздухе или повернул назад, до цели не доходит.
+  const battle = airBattle(state, group, action.target);
+  const busy = new Set<string>();
+  const fight = (foe: Unit, own: Unit) => {
+    damage(state, own, unitDef(state, foe).strike ?? 1);
+    foe.airFight = state.turn;
+    busy.add(own.id);
+  };
+  for (const { foe, escort } of battle.duels) {
+    fight(foe, escort);
+    damage(state, foe, unitDef(state, escort).strike ?? 1);
+    escort.airFight = state.turn;
+    escort.acted = true;
+    log(state, `Воздушный бой над ${action.target}: ${unitDef(state, foe).title} против ${unitDef(state, escort).title}.`);
+  }
+  for (const { foe, plane } of battle.turned) {
+    fight(foe, plane);
+    log(state, `${unitDef(state, foe).title} перехватывает ${unitDef(state, plane).title}: до цели не дошёл.`);
+  }
 
-  // 2. ПВО у цели и рядом.
+  // 2. ПВО у цели и рядом — по тем, кто дошёл.
+  const strikers = group.filter((u) => !busy.has(u.id));
   const near = new Set([action.target, ...neighbors(keyToCoord(action.target)).map(coordToKey)]);
   const flak = state.units.filter((u) => u.side === enemy && near.has(u.at) && unitDef(state, u).traits?.includes('antiair'));
   for (const _ of flak) for (const p of strikers) if (p.hp > 0) damage(state, p, 1);
-  if (flak.length) log(state, `Зенитки бьют по самолётам: ${flak.length} × 1 урона каждому.`);
+  if (flak.length && strikers.length) log(state, `Зенитки бьют по самолётам: ${flak.length} × 1 урона каждому.`);
 
   // 3. Удар выживших.
   const target = tileOf(state, action.target);
@@ -1382,25 +1426,20 @@ function resolveSortie(state: GameState, action: SortieAction) {
     struck = true;
     // Истребитель прочёсывает клетку из пулемётов: укрытие не спасает, но урон малый.
     if (def.airRole === 'fighter') {
-      distribute(state, victims, STRAFE_DAMAGE);
+      distributeAir(state, victims, STRAFE_DAMAGE);
       continue;
     }
     if (def.airRole === 'bomber' && (INFRASTRUCTURE.includes(target.terrain) || airfieldAt(state, action.target))) {
-      distribute(state, victims, STRAFE_DAMAGE);
+      distributeAir(state, victims, STRAFE_DAMAGE);
       heavyHit(state, action.target, true);
       continue;
     }
-    const vehicles = victims.filter((u) => unitDef(state, u).kind === 'vehicle');
+    // Штурмовики бьют сначала по технике, на пехоту остаётся обычный удар.
+    const vehicles = victims.filter((u) => def.airRole === 'attack' && u.hp > 0 && unitDef(state, u).kind === 'vehicle');
     const dmg = airDamage(def, vehicles.length > 0, cover, airPenalty(state));
-    // Штурмовики бьют сначала по технике.
-    if (def.airRole === 'attack' && vehicles.length > 0) {
-      const rest = victims.filter((u) => !vehicles.includes(u));
-      const left = Math.max(0, dmg - vehicles.reduce((sum, v) => sum + v.hp, 0));
-      distribute(state, vehicles, dmg);
-      if (left > 0) distribute(state, rest, left);
-    } else {
-      distribute(state, victims, dmg);
-    }
+    const left = Math.min(dmg - distributeAir(state, vehicles, dmg), airDamage(def, false, cover, airPenalty(state)));
+    const rest = victims.filter((u) => !vehicles.includes(u));
+    distributeAir(state, rest, left);
   }
   if (struck && target.owner) {
     const dealt = hpBefore - victims.reduce((sum, u) => sum + Math.max(0, u.hp), 0);
@@ -1409,7 +1448,7 @@ function resolveSortie(state: GameState, action: SortieAction) {
   const scar = struck ? scarAt(state, action.target) : null;
   if (scar) scar.craters += fighters.length === group.length ? 1 : 3;
 
-  // 4. Один вылет за ход: к следующему своему ходу самолёты снова готовы. Истребитель до тех пор не на линии.
+  // 4. Один вылет за ход: к следующему своему ходу самолёты снова готовы. Зона истребителя до тех пор без прикрытия.
   for (const p of group) p.acted = true;
   for (const p of fighters) p.awayUntil = state.turn + 1;
   removeDead(state, 'авиаудар и воздушный бой');
@@ -1418,7 +1457,7 @@ function resolveSortie(state: GameState, action: SortieAction) {
 /** Сколько прочности снимает штурмовка истребителя (укрытия её не уменьшают) и бомбардировщик, занятый объектом. */
 export const STRAFE_DAMAGE = 1;
 
-/** Урон одного штурмовика или бомбардировщика по ротам на клетке. Штурмовик сильнее бьёт по технике. */
+/** Удар одного штурмовика или бомбардировщика: со скольких рот на клетке он снимет по 1 прочности. Штурмовик сильнее бьёт по технике. */
 export function airDamage(def: UnitDef, vehicles: boolean, cover: number, penalty: number): number {
   return Math.max(1, (def.strike ?? 0) + (def.airRole === 'attack' && vehicles ? 1 : 0) - cover - penalty);
 }
@@ -2065,7 +2104,7 @@ export function applyAction(prev: GameState, action: Action): GameState {
       break;
 
     case 'patrol':
-      resolvePatrol(state, action.unitId, action.axis, action.index);
+      resolvePatrol(state, action.unitId, action.at);
       break;
 
     case 'endTurn': {

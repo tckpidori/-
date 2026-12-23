@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { botAction } from '../bot/bot';
 import { applyAction, newGame, type GameState } from './game';
 import { parseSave, serializeGame } from './save';
+import { calmGame } from './testing';
 
 function advance(s: GameState, n: number): GameState {
   for (let i = 0; i < n && !s.winner; i++) s = applyAction(s, botAction(s));
@@ -32,5 +33,17 @@ describe('сохранение', () => {
     const weather = s.log.filter((e) => e.text.startsWith('Погода на сутки') && !e.text.startsWith('Погода на сутки 1:'));
     expect(weather.length).toBeGreaterThan(0);
     for (const e of weather) expect(e.round! % 3).toBe(0);
+  });
+
+  it('патруль над рядом или колонной из прежних версий становится зоной', () => {
+    const s = calmGame();
+    const fighters = s.units.filter((u) => u.role === 'rifle').slice(0, 3);
+    fighters.forEach((u) => (u.role = 'fighter'));
+    const [row, col, zone] = fighters as unknown as { patrol: unknown }[];
+    row.patrol = { axis: 'row', index: 1 };
+    col.patrol = { axis: 'col', index: 6 };
+    zone.patrol = { at: 'B2' };
+    const { units } = parseSave(serializeGame(s, {})).state;
+    expect(fighters.map((f) => units.find((u) => u.id === f.id)!.patrol)).toEqual([{ at: 'D2' }, { at: 'G4' }, { at: 'B2' }]);
   });
 });

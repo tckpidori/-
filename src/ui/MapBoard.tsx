@@ -1,7 +1,7 @@
 import { useContext, type CSSProperties, type ReactNode } from 'react';
-import type { Scar } from '../engine/game';
+import { PATROL_RADIUS, type Patrol, type Scar } from '../engine/game';
 import type { GameMap } from '../engine/map';
-import { coordToKey, inBounds, MAP_SIZE, neighbors, tileAt } from '../engine/map';
+import { coordToKey, inBounds, keyToCoord, MAP_SIZE, neighbors, tileAt } from '../engine/map';
 import type { Side, TerrainId, Tile } from '../engine/types';
 import { TERRAIN } from '../data/terrain';
 import './map.css';
@@ -51,25 +51,25 @@ function frontEdges(map: GameMap): ReactNode[] {
   return lines;
 }
 
-export interface PatrolLine {
+export interface PatrolZone extends Patrol {
+  id: string;
   side: Side;
-  axis: 'row' | 'col';
-  index: number;
+  /** Зона под курсором или пальцем: истребителю её ещё не назначили. */
   preview?: boolean;
-  /** Картинка истребителя, который ходит над линией. */
+  /** Картинка истребителя, который кружит над зоной. */
   plane?: string;
 }
 
-/** Линия патруля через всё поле: пунктир цвета стороны, свои и чужие линии чуть разведены. */
-function patrolPath(p: PatrolLine, flip: boolean): string {
-  // Выше середины клетки: там нет ни жетонов, ни значков укреплений.
-  const shift = p.preview ? 0 : p.side === 'attacker' ? -16 : -5;
-  if (p.axis === 'row') {
-    const y = screenY(flip, p.index) * STEP + STEP / 2 + shift;
-    return `M 4 ${y} H ${MAP_SIZE * STEP - 4}`;
-  }
-  const x = screenX(flip, p.index) * STEP + STEP / 2 + shift;
-  return `M ${x} 4 V ${MAP_SIZE * STEP - 4}`;
+/** Квадрат зоны, обрезанный краем поля. Соседние зоны чуть разведены, чтобы рамки не сливались. */
+function zoneBox(z: PatrolZone, flip: boolean, inset: number) {
+  const c = keyToCoord(z.at);
+  const span = (v: number) => {
+    const from = Math.max(0, v - PATROL_RADIUS) * STEP + inset;
+    return [from, (Math.min(MAP_SIZE - 1, v + PATROL_RADIUS) + 1) * STEP - inset - from];
+  };
+  const [x, width] = span(screenX(flip, c.col));
+  const [y, height] = span(screenY(flip, c.row));
+  return { x, y, width, height, rx: 14 };
 }
 
 export interface MapBoardProps {
@@ -96,8 +96,12 @@ export interface MapBoardProps {
   effects?: Fx[];
   /** Клетки вне обзора. */
   fogged?: Set<string>;
-  /** Линии патруля истребителей; preview — линия, на которую наводят в панели. */
-  patrols?: PatrolLine[];
+  /** Зоны патруля истребителей. */
+  patrols?: PatrolZone[];
+  /** Зоны сейчас важны (выбран самолёт) — рисовать их ярче. */
+  patrolsOn?: boolean;
+  /** Мышь встала на клетку или ушла с поля. */
+  onHover?: (key: string | null) => void;
   /** Следы боя на земле. */
   scars?: Record<string, Scar>;
   /** Клетки, над которыми ещё дымит подбитая техника. */
@@ -123,6 +127,8 @@ export function MapBoard({
   hatched,
   fogged,
   patrols,
+  patrolsOn,
+  onHover,
   verdicts,
   effects,
   scars,
@@ -134,7 +140,7 @@ export function MapBoard({
   const flip = useContext(Flipped);
   const edges = frontEdges(map);
   return (
-    <div className="field" role="grid" aria-label="Карта боя">
+    <div className="field" role="grid" aria-label="Карта боя" onPointerLeave={onHover && (() => onHover(null))}>
       <TerrainCanvas map={map} fogged={fogged} scars={scars} outside={outside} />
       {map.tiles.map((t) => {
         const key = coordToKey(t.coord);
@@ -165,6 +171,7 @@ export function MapBoard({
               .join(' ')}
             style={style}
             onClick={() => onSelect?.(t)}
+            onPointerEnter={onHover && ((e) => e.pointerType === 'mouse' && onHover(key))}
             aria-label={`${key}, ${def.name}${t.keyPoint ? ', ключевая точка' : ''}`}
             aria-pressed={selected === key}
           >
@@ -199,13 +206,21 @@ export function MapBoard({
       })}
 
       {patrols && patrols.length > 0 && (
-        <svg className="field__front field__patrols" viewBox="0 0 800 800" aria-hidden="true">
-          {patrols.map((p, i) => (
-            <g key={i} className={`patrol${p.preview ? ' patrol--preview' : ''}`} style={{ color: SIDE_COLOR[p.side] }}>
-              <path className="patrol__halo" d={patrolPath(p, flip)} />
-              <path className="patrol__line" d={patrolPath(p, flip)} />
-            </g>
-          ))}
+        <svg className={`field__front field__patrols${patrolsOn ? ' is-on' : ''}`} viewBox="0 0 800 800" aria-hidden="true">
+          {patrols.map((z, i) => {
+            const box = zoneBox(z, flip, 6 + (i % 4) * 7);
+            const c = keyToCoord(z.at);
+            return (
+              <g key={z.id} className={`patrol${z.preview ? ' patrol--preview' : ''}`} style={{ color: SIDE_COLOR[z.side] }}>
+                <rect className="patrol__area" {...box} />
+                <rect className="patrol__halo" {...box} />
+                <rect className="patrol__line" {...box} />
+                {(z.preview || !z.plane) && (
+                  <path className="patrol__center" d={`M${(screenX(flip, c.col) + 0.5) * STEP - 18} ${(screenY(flip, c.row) + 0.5) * STEP} h36 m-18 -18 v36`} />
+                )}
+              </g>
+            );
+          })}
         </svg>
       )}
 
@@ -232,18 +247,20 @@ export function MapBoard({
         );
       })}
       {patrols?.map(
-        (p, i) =>
-          p.plane && (
-            <img
-              key={`plane${i}`}
-              className={`patrolplane patrolplane--${p.axis}${(p.side === 'attacker') === flip ? ' is-back' : ''}`}
-              src={p.plane}
-              alt=""
+        (z, i) =>
+          z.plane && (
+            <span
+              key={z.id}
+              className="patrolplane"
               style={{
-                [p.axis === 'row' ? 'top' : 'left']: `${((p.axis === 'row' ? screenY(flip, p.index) : screenX(flip, p.index)) + 0.4) * 12.5}%`,
-                animationDelay: `${-2.3 * i}s`,
+                left: `${(screenX(flip, keyToCoord(z.at).col) + 0.5) * 12.5}%`,
+                top: `${(screenY(flip, keyToCoord(z.at).row) + 0.5) * 12.5}%`,
+                animationDelay: `${-3.1 * i}s`,
               }}
-            />
+              aria-hidden="true"
+            >
+              <img src={z.plane} alt="" />
+            </span>
           ),
       )}
       {shots && <BattleFx shots={shots} />}

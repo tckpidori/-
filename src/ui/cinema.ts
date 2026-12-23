@@ -349,7 +349,7 @@ export function planOf(s: Exclude<Scene, { type: 'summary' }>, flip: boolean, qu
     title(0, 'Заход на цель');
     sound(start - 80, 'plane');
     if (intercept || underFire) title(start + 470, intercept ? 'Перехват' : 'Огонь ПВО');
-    if (s.shooters.every((x) => x.dead)) title(out.hit - 200, 'Вылет сорван');
+    if (s.shooters.every((x) => x.dead || x.stopped)) title(out.hit - 200, 'Вылет сорван');
     const roles: string[] = [];
     s.shooters.forEach((g, i) => {
       const unit = s.before.units.find((x) => x.id === g.id);
@@ -368,11 +368,16 @@ export function planOf(s: Exclude<Scene, { type: 'summary' }>, flip: boolean, qu
       };
       const picture = art(`planes/${nation}_${unit.role}.webp`);
       const numbered = s.shooters.length > 1;
-      if (i === 0 && intercept) {
+      if (g.stopped || (i === 0 && intercept && !s.shooters.some((x) => x.stopped))) {
         const meet = route(0.382);
         const foe = (q: number): Point => plus(meet, uy * (q - 0.5) * 8 - ux * (q - 0.5) * 3, -ux * (q - 0.5) * 8 - uy * (q - 0.5) * 3);
         plane(art(`planes/${s.before.sides[enemyOf(s.side)].nation}_fighter.webp`), t0 + 160, 1170, foe, 0.94);
         for (let j = 0; j < 5; j++) trace(foe(0.34 + j * 0.021), route(0.36 + j * 0.022), t0 + 565 + 46 * j, 159, false, true);
+        if (/Воздушный бой/.test(s.caption) && !g.stopped) {
+          // Перехватчика связало прикрытие: свой истребитель сидит у него на хвосте.
+          plane(art(`planes/${nation}_fighter.webp`), t0 + 330, 1170, foe, 0.94);
+          for (let j = 0; j < 5; j++) trace(foe(0.3 + j * 0.03), foe(0.45 + j * 0.03), t0 + 700 + 60 * j, 140, false, true);
+        }
         sound(t0 + 570, 'rifles');
       }
       if (underFire) {
@@ -398,6 +403,24 @@ export function planOf(s: Exclude<Scene, { type: 'summary' }>, flip: boolean, qu
         for (let j = 0; j < 10; j++) puff(fall(0.68 + j * 0.032), t0 + 684 + j * 32, 0.23 + j * 0.012, 'dark', 770, 0.21);
         blast(fall(1), t0 + death, 0.95, 'air');
         sound(t0 + death, 'boom');
+        return;
+      }
+      if (g.stopped) {
+        // Не дошёл: отворачивает перед целью и уходит назад, бомб не бросает.
+        const away = (q: number): Point => {
+          if (q <= 0.42) return route(q);
+          const v = (q - 0.42) / 0.58;
+          const turn = Math.PI * Math.min(1, v * 1.7);
+          const p = route(0.42);
+          const back = Math.max(0, v - 0.59) * 11;
+          return plus(
+            p,
+            uy * (1 - Math.cos(turn)) * 1.1 + ux * (Math.sin(turn) * 1.1 - back),
+            -ux * (1 - Math.cos(turn)) * 1.1 + uy * (Math.sin(turn) * 1.1 - back),
+          );
+        };
+        if (numbered) badge(i + 1, t0, life, away);
+        plane(picture, t0, life, away, 1.28);
         return;
       }
       if (mode) roles.push(mode);

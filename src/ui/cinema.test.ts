@@ -68,7 +68,7 @@ describe('кино боя', () => {
 
   it('ролик из меню: шесть разных эпизодов, и каждый рисуется', () => {
     const clips = demoClips();
-    expect(clips.map((c) => c.title)).toEqual(['Артиллерия', 'Авианалёт', 'Марш', 'Артналёт', 'Штурм', 'Перехват']);
+    expect(clips.map((c) => c.title)).toEqual(['Артиллерия', 'Авианалёт', 'Марш', 'Артналёт', 'Штурм', 'Воздушный бой']);
     for (const c of clips) check(planOf(c.scene, false, false));
   });
 });

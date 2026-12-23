@@ -23,6 +23,7 @@ import {
   moveTargets,
   newGame,
   patrolsOf,
+  patrolTargets,
   supportUnits,
   unitDef,
   relocateTargets,
@@ -37,7 +38,6 @@ import {
   type CardInst,
   type GameState,
   type NewGameOptions,
-  type Patrol,
   type Scar,
   type Unit,
 } from '../engine/game';
@@ -47,7 +47,7 @@ import type { FortId, TerrainId, Tile } from '../engine/types';
 import { getPlayerView, hiddenRoles, previewCombat, type PlayerView, type ViewUnit } from '../engine/vision';
 import { art } from './art';
 import type { Shot } from './BattleFx';
-import { MapBoard, type PatrolLine, type Verdict } from './MapBoard';
+import { MapBoard, type PatrolZone, type Verdict } from './MapBoard';
 import { MapView, type DragTone, type Focus } from './MapView';
 import { diffFx, type Fx, type FxBanner } from './fx';
 import { CINEMA_SIZE, useCinema } from './cinema';
@@ -255,7 +255,10 @@ export function Battle({
   const [attackIds, setAttackIds] = useState<string[]>([]);
   const [fireTarget, setFireTarget] = useState<string | null>(null);
   const [sortieTarget, setSortieTarget] = useState<string | null>(null);
-  const [patrolHover, setPatrolHover] = useState<Patrol | null>(null);
+  /** Клетка, вокруг которой истребитель встанет, если нажать или отпустить палец. */
+  const [patrolHover, setPatrolHover] = useState<string | null>(null);
+  /** Выбранный истребитель летит на штурмовку; иначе нажатие на карту ставит зону патруля. */
+  const [strafing, setStrafing] = useState(false);
   const [drawer, setDrawer] = useState<'log' | 'advice' | null>(null);
   /** Карту сейчас несут на поле: из руки или из открытой панели. */
   const [carrying, setCarrying] = useState<DragSource | null>(null);
@@ -646,22 +649,23 @@ export function Battle({
       }),
     [game, picked],
   );
-  const patrolLines = useMemo(() => {
+  const patrolZones = useMemo(() => {
     if (stage.phase !== 'play') return [];
-    const lines: PatrolLine[] = (['attacker', 'defender'] as const).flatMap((s) =>
-      patrolsOf(stage, s).map((u) => ({ side: s, ...u.patrol!, plane: extras && art(`planes/${stage.sides[s].nation}_fighter.webp`) })),
+    const zones: PatrolZone[] = (['attacker', 'defender'] as const).flatMap((s) =>
+      patrolsOf(stage, s).map((u) => ({ id: u.id, side: s, ...u.patrol!, plane: extras && art(`planes/${stage.sides[s].nation}_fighter.webp`) })),
     );
-    if (patrolHover) lines.push({ side, ...patrolHover, preview: true });
-    return lines;
+    if (patrolHover) zones.push({ id: 'preview', side, at: patrolHover, preview: true });
+    return zones;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stage, patrolHover, side]);
   const busy = !!(attackTarget || fireTarget || sortieTarget || cardTarget);
 
   const sorties = useMemo(() => {
     if (sortieTarget) return new Set([sortieTarget]);
-    if (!playing || busy || planesPicked.length === 0 || card) return new Set<string>();
+    if (!playing || busy || planesPicked.length === 0 || card || zoning(planesPicked)) return new Set<string>();
     return sortieTargets(game, planesPicked, pv.visible);
-  }, [game, planesPicked, card, busy, sortieTarget, pv, playing]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [game, planesPicked, card, busy, sortieTarget, pv, playing, strafing]);
 
   const fires = useMemo(() => {
     if (card || busy || batteries.length === 0 || game.phase === 'setup') return new Set<string>();
@@ -768,6 +772,7 @@ export function Battle({
     setCardTarget(null);
     setBenchKey(null);
     setPatrolHover(null);
+    setStrafing(false);
     setDrawer(null);
   }
 
@@ -777,6 +782,16 @@ export function Battle({
     setError(null);
   }
 
+  /** Один истребитель, и он не на штурмовке: нажатие на карту ставит ему зону патруля. */
+  function zoning(ids: string[]): boolean {
+    return ids.length === 1 && !strafing && isFighter(game, ids[0]);
+  }
+
+  /** Показать зону, которую истребитель прикроет с этой клетки. */
+  function previewZone(id: string, key: string | null) {
+    setPatrolHover(key && patrolTargets(game, id).has(key) ? key : null);
+  }
+
   /** Чем станет приказ этим ротам на этой клетке. */
   function orderKind(key: string, ids: string[]): DragTone | null {
     if (ids.length === 0) return null;
@@ -784,6 +799,7 @@ export function Battle({
     const units = ids.map((id) => game.units.find((u) => u.id === id)!);
     const planes = units.some((u) => isAircraft(game, u));
     const guns = units.filter((u) => fireBlock(game, u) === null).map((u) => u.id);
+    if (playing && zoning(ids)) return patrolTargets(game, ids[0]).has(key) ? 'patrol' : null;
     if (playing && planes) return sortieTargets(game, ids, pv.visible).has(key) ? 'air' : null;
     if (playing && attackTargets(game, ids).has(key)) return 'attack';
     if (guns.length > 0 && fireTargets(game, guns, pv.visible).has(key)) return 'fire';
@@ -848,6 +864,7 @@ export function Battle({
     const ids = pulled.current;
     pulled.current = [];
     setOverDock(false);
+    setPatrolHover(null);
     if (!point || ids.length === 0) return;
     const from = game.units.find((u) => u.id === ids[0])!.at;
     if (key === from) return;
@@ -1063,6 +1080,11 @@ export function Battle({
       if (act({ type: 'move', unitIds: ids, to: key })) clearAll();
       return;
     }
+    if (kind === 'patrol') {
+      // Зона назначена: дальше нажатия на карту снова выбирают клетки, а аэродром остаётся открытым.
+      if (act({ type: 'patrol', unitId: ids[0], at: key })) resetSelection();
+      return;
+    }
     aimedAt.current = performance.now();
     if (kind === 'air') setSortieTarget(key);
     else if (kind === 'fire') setFireTarget(key);
@@ -1085,6 +1107,7 @@ export function Battle({
       return !!u && isAircraft(game, u);
     };
     setPatrolHover(null);
+    setStrafing(false);
     setPicked((p) => {
       if (p.includes(unit.id)) return p.filter((id) => id !== unit.id);
       const same = p.filter((id) => game.units.find((u) => u.id === id)?.at === unit.at && plane(id) === plane(unit.id));
@@ -1365,7 +1388,10 @@ export function Battle({
               return ok;
             }}
             orderTone={(key) => orderKind(key, pulled.current)}
-            onOrderMove={(x, y) => bench && setOverDock(inDock(x, y))}
+            onOrderMove={(x, y) => {
+              if (bench) setOverDock(inDock(x, y));
+              else if (playing && zoning(pulled.current)) previewZone(pulled.current[0], tileAtPoint(x, y));
+            }}
             onOrder={(key, point) => {
               setPulling(false);
               onPullEnd(key, point);
@@ -1383,7 +1409,9 @@ export function Battle({
               drop={dropKey}
               hatched={showSupply ? unsupplied : undefined}
               fogged={fogged}
-              patrols={patrolLines}
+              patrols={patrolZones}
+              patrolsOn={!scene && planesPicked.length > 0}
+              onHover={playing && !card && !busy && zoning(picked) ? (key) => previewZone(picked[0], key) : undefined}
               verdicts={scene ? undefined : verdicts}
               effects={scene ? undefined : fx}
               scars={scars}
@@ -1541,11 +1569,11 @@ export function Battle({
                 fireIds={batteries}
                 sortieTarget={sortieTarget}
                 onSortie={confirmOrder}
-                onPatrol={(unitId, p) => {
-                  setPatrolHover(null);
-                  if (act({ type: 'patrol', unitId, ...p })) setPicked([]);
+                strafing={strafing}
+                onStrafing={(on) => {
+                  cancelOrder();
+                  setStrafing(on);
                 }}
-                onPatrolHover={setPatrolHover}
                 onRebase={(to) => finish({ type: 'rebase', unitIds: planesPicked, to }, to)}
                 onEngineer={(unitId, o) => finish({ type: 'engineer', unitId, task: o.task, at: o.at }, tileKey)}
                 canFireAtAttack={!!attackTarget && batteries.length > 0 && fireTargets(game, batteries, pv.visible).has(attackTarget)}

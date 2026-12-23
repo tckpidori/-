@@ -16,6 +16,7 @@ import {
   planeReady,
   reactionOptions,
   rebaseTargets,
+  patrolTargets,
   sortieTargets,
   tacticTargets,
   TARGETED_TACTICS,
@@ -108,18 +109,14 @@ export function getLegalActions(state: GameState, side: Side): Action[] {
     }
   }
 
-  // Авиация: все готовые ударные самолёты аэродрома вместе; истребители — на патруль по линиям или по одному на штурмовку.
+  // Авиация: все готовые ударные самолёты аэродрома вместе; истребители — на патруль зоны или по одному на штурмовку.
   const fields = new Map<string, string[]>();
   const strike = new Map<string, string[]>();
   for (const u of own) {
     if (!isAircraft(state, u) || !planeReady(state, u)) continue;
     fields.set(u.at, [...(fields.get(u.at) ?? []), u.id]);
     if (unitDef(state, u).airRole === 'fighter') {
-      for (const axis of ['row', 'col'] as const) {
-        for (let index = 0; index < 8; index++) {
-          if (u.patrol?.axis !== axis || u.patrol.index !== index) out.push({ type: 'patrol', unitId: u.id, axis, index });
-        }
-      }
+      for (const at of patrolTargets(state, u.id)) if (at !== u.patrol?.at) out.push({ type: 'patrol', unitId: u.id, at });
       for (const target of sortieTargets(state, [u.id], visible)) out.push({ type: 'sortie', unitIds: [u.id], target });
     } else {
       strike.set(u.at, [...(strike.get(u.at) ?? []), u.id]);

@@ -28,6 +28,16 @@ function isObject(x: unknown): x is Record<string, unknown> {
   return typeof x === 'object' && x !== null && !Array.isArray(x);
 }
 
+/** Партии прежних версий: патруль над целым рядом или колонной становится зоной с центром на этой линии. */
+export function upgradeState(state: GameState) {
+  for (const u of state.units) {
+    const old = u.patrol as unknown as { at?: string; axis?: string; index?: number } | null | undefined;
+    if (!old || old.at) continue;
+    const index = old.index ?? 3;
+    u.patrol = { at: old.axis === 'row' ? `D${index + 1}` : `${'ABCDEFGH'[index]}4` };
+  }
+}
+
 /**
   Читает сохранение. Ошибки — понятным текстом: «не JSON», «не наш файл», «из новой версии», «повреждено».
   Метаданные интерфейса не проверяются: это делает вызывающий.
@@ -61,6 +71,7 @@ export function parseSave(text: string): SaveFile {
   // Последняя проверка — движок должен суметь показать партию и перечислить ходы.
   const state = s as unknown as GameState;
   try {
+    upgradeState(state);
     getPlayerView(state, 'attacker');
     getPlayerView(state, 'defender');
     if (!state.winner) getLegalActions(state, state.pending ? (state.active === 'attacker' ? 'defender' : 'attacker') : state.active);

@@ -537,51 +537,62 @@
   }
 }
 
-/* Линии патруля истребителей */
+/* Зоны патруля истребителей: рамка в 3 клетки вокруг точки. Пока самолёт не выбран, они только намечены. */
 
 .field__patrols {
   z-index: 3;
+  opacity: 0.6;
+  transition: opacity 0.2s;
 }
 
+.field__patrols.is-on {
+  opacity: 1;
+}
+
+.patrol rect,
 .patrol path {
   fill: none;
   stroke-linecap: round;
 }
 
+.patrol .patrol__area {
+  fill: currentColor;
+  opacity: 0.05;
+}
+
+.is-on .patrol__area {
+  opacity: 0.1;
+}
+
 .patrol__halo {
-  stroke: rgb(0 0 0 / 0.5);
-  stroke-width: 7;
+  stroke: rgb(0 0 0 / 0.45);
+  stroke-width: 6;
 }
 
 .patrol__line {
   stroke: currentColor;
-  stroke-width: 4;
-  stroke-dasharray: 18 12;
+  stroke-width: 3;
+  stroke-dasharray: 16 10;
   filter: brightness(1.5) saturate(1.2);
-  animation: patrol-fly 1.6s linear infinite;
 }
 
-.patrol--preview .patrol__halo {
-  stroke: rgb(255 255 255 / 0.28);
-  stroke-width: 96;
-  stroke-linecap: butt;
+.patrol__center {
+  stroke: currentColor;
+  stroke-width: 4;
+  filter: brightness(1.7);
+}
+
+.patrol--preview {
+  color: #9de6ff !important;
+}
+
+.patrol--preview .patrol__area {
+  opacity: 0.16;
 }
 
 .patrol--preview .patrol__line {
-  stroke: #fff;
+  stroke-width: 5;
   filter: none;
-}
-
-@keyframes patrol-fly {
-  to {
-    stroke-dashoffset: -30;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .patrol__line {
-    animation: none;
-  }
 }
 
 /* — Бои операции: следы на земле, холст эффектов, дым и патрульные самолёты — */
@@ -658,69 +669,33 @@
   }
 }
 
+/* Истребитель кружит над серединой своей зоны: крутится пустая точка, самолёт стоит в стороне от неё. */
 .patrolplane {
   position: absolute;
   z-index: 7;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  animation: patrol-circle 14s linear infinite;
+}
+
+.patrolplane img {
+  position: absolute;
   width: calc(var(--cell) * 0.62);
   max-width: none;
-  pointer-events: none;
-  filter: drop-shadow(calc(var(--cell) * 0.12) calc(var(--cell) * 0.2) 2px rgb(0 0 0 / 0.45));
-  animation: patrol-row 9s linear infinite;
+  filter: drop-shadow(0 calc(var(--cell) * 0.14) 2px rgb(0 0 0 / 0.45));
+  transform: translate(-50%, -50%) translateX(calc(var(--cell) * -1.35));
 }
 
-.patrolplane--col {
-  animation-name: patrol-col;
-}
-
-.patrolplane.is-back {
-  animation-name: patrol-row-back;
-}
-
-.patrolplane--col.is-back {
-  animation-name: patrol-col-back;
-}
-
-@keyframes patrol-row {
-  from {
-    left: -8%;
-    transform: translate(-50%, -50%) rotate(90deg);
-  }
+@keyframes patrol-circle {
   to {
-    left: 108%;
-    transform: translate(-50%, -50%) rotate(90deg);
+    transform: rotate(360deg);
   }
 }
 
-@keyframes patrol-row-back {
-  from {
-    left: 108%;
-    transform: translate(-50%, -50%) rotate(-90deg);
-  }
-  to {
-    left: -8%;
-    transform: translate(-50%, -50%) rotate(-90deg);
-  }
-}
-
-@keyframes patrol-col {
-  from {
-    top: 108%;
-    transform: translate(-50%, -50%);
-  }
-  to {
-    top: -8%;
-    transform: translate(-50%, -50%);
-  }
-}
-
-@keyframes patrol-col-back {
-  from {
-    top: -8%;
-    transform: translate(-50%, -50%) rotate(180deg);
-  }
-  to {
-    top: 108%;
-    transform: translate(-50%, -50%) rotate(180deg);
+@media (prefers-reduced-motion: reduce) {
+  .patrolplane {
+    animation: none;
   }
 }
 

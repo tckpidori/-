@@ -52,7 +52,7 @@ export interface Focus {
 }
 
 export type Anchor = 'center' | 'end';
-export type DragTone = 'move' | 'attack' | 'fire' | 'air';
+export type DragTone = 'move' | 'attack' | 'fire' | 'air' | 'patrol';
 
 export interface MapViewProps {
   children: ReactNode;

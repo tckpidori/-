@@ -1,6 +1,6 @@
 import { RULES } from '../data/rules';
 import { nationalUnit, type NationId } from '../data/nations';
-import { keyToCoord, tileAt, type GameMap } from './map';
+import { distance, keyToCoord, tileAt, type GameMap } from './map';
 import type { ScenarioDef } from '../data/scenarios/standard';
 import type { FortId, Side, Tile, UnitDef } from './types';
 
@@ -24,15 +24,19 @@ export interface Unit {
   firedTurn: number;
   supportedTurn: number;
   reloadUntil: number;
-  /** Истребитель: линия патруля (ряд или колонна целиком). */
+  /** Истребитель: зона патруля. */
   patrol?: Patrol | null;
   /** Операция: какая это рота дивизии и где она стояла в начале боя. */
   company?: string;
   home?: string;
   /** Операция: ветераны — +1 к атаке. */
   veteran?: boolean;
-  /** Истребитель улетел на штурмовку: до этого хода включительно его нет на линии патруля. */
+  /** Истребитель улетел на штурмовку: до этого хода включительно его зона без прикрытия. */
   awayUntil?: number;
+  /** Ход, в который истребитель уже провёл воздушный бой: больше одного за ход он не ведёт. */
+  airFight?: number;
+  /** Ход, в который по роте (или по самолёту на земле) уже попали с воздуха: больше в этот ход авиация с неё ничего не снимет. */
+  airHit?: number;
 }
 
 /** Ручная расстановка: роты ждут, пока игрок сам поставит их на поле. Кто остался — уходит в резерв картами. */
@@ -52,19 +56,19 @@ export interface Scar {
   wrecks: Side[];
 }
 
-/** Линия патруля истребителя: весь ряд (index 0 — ряд 1) или вся колонна (index 0 — A). */
+/** Зона патруля истребителя: квадрат в PATROL_RADIUS клеток вокруг этой точки. */
 export interface Patrol {
-  axis: 'row' | 'col';
-  index: number;
+  at: string;
 }
 
-export function onPatrolLine(p: Patrol, key: string): boolean {
-  const c = keyToCoord(key);
-  return p.axis === 'row' ? c.row === p.index : c.col === p.index;
+export const PATROL_RADIUS = 3;
+
+export function inPatrolZone(p: Patrol, key: string): boolean {
+  return distance(keyToCoord(p.at), keyToCoord(key)) <= PATROL_RADIUS;
 }
 
 export function patrolName(p: Patrol): string {
-  return p.axis === 'row' ? `ряд ${p.index + 1}` : `колонна ${'ABCDEFGH'[p.index]}`;
+  return `зона вокруг ${p.at}`;
 }
 
 export interface SideState {
@@ -211,8 +215,8 @@ export type Action =
   | FireAction
   | SortieAction
   | { type: 'rebase'; unitIds: string[]; to: string }
-  /** Истребитель встаёт на патруль над рядом или колонной. Приказов не стоит. */
-  | { type: 'patrol'; unitId: string; axis: 'row' | 'col'; index: number }
+  /** Истребитель прикрывает зону вокруг клетки. Приказов не стоит, точку можно менять. */
+  | { type: 'patrol'; unitId: string; at: string }
   | { type: 'deploy'; uid: string; at: string }
   | AttackAction
   /** Тактика из руки; target — клетка, если карта требует цель. */
@@ -262,7 +266,7 @@ export function isNight(state: Pick<GameState, 'round'>): boolean {
   return timeOf(state).part === 2;
 }
 
-/** Штраф к урону авиаудара: ночь −1, дождь −1. Летать можно всегда. */
+/** Штраф к удару с воздуха: ночь −1, дождь −1. Летать можно всегда. */
 export function airPenalty(state: Pick<GameState, 'round' | 'weather'>): number {
   return (isNight(state) ? 1 : 0) + (state.weather === 'rain' ? 1 : 0);
 }

@@ -785,7 +785,7 @@ button.filmunit {
 }
 
 /* Пауза останавливает и то, что движется стилями. */
-.is-still :is(.filmlayer *, .patrolplane, .patrol__line, .smolder i, .tile__smoke, .is-hit, .token--moving) {
+.is-still :is(.filmlayer *, .patrolplane, .smolder i, .tile__smoke, .is-hit, .token--moving) {
   animation-play-state: paused !important;
 }
 

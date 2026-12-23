@@ -20,13 +20,15 @@ function scramble(state: GameState): { state: GameState; hidden: number; moved: 
     u.role = roles[(i + 1) % roles.length];
     u.hp = Math.max(1, unitDef(s, u).hp - 1);
   });
-  // Роты, которых не видно совсем, — на другие невидимые клетки той же стороны. Берег не трогаем:
-  // понтон нельзя наводить рядом с чужой ротой, даже скрытой, — это и бот, и игрок узнают из самих правил.
+  // Роты, которых не видно совсем, — на другие невидимые клетки той же стороны. Две вещи и бот, и игрок узнают
+  // из самих правил, их не трогаем: понтон нельзя наводить рядом с чужой ротой, даже скрытой, а на соседнюю
+  // со своими клетку, до которой ночью достаёт ход, но не взгляд, нельзя войти, если там кто-то есть.
   const bank = (k: string) => neighbors(keyToCoord(k)).some((n) => s.map.tiles[n.row * 8 + n.col].terrain === 'river');
+  const beside = (k: string) => neighbors(keyToCoord(k)).some((n) => s.map.tiles[n.row * 8 + n.col].owner === side);
   const dark = s.map.tiles
     .filter((t) => t.owner === enemy && TERRAIN[t.terrain].capacity > 0 && !visible.has(coordToKey(t.coord)))
     .map((t) => coordToKey(t.coord))
-    .filter((k) => !bank(k));
+    .filter((k) => !bank(k) && !beside(k));
   let moved = 0;
   for (const u of hidden.filter((x) => dark.includes(x.at))) {
     const to = dark[(dark.indexOf(u.at) + 3) % dark.length];

@@ -212,7 +212,8 @@
 .orderarrow--fire {
   color: #ffad4d;
 }
-.orderarrow--air {
+.orderarrow--air,
+.orderarrow--patrol {
   color: #7fd0ff;
 }
 
@@ -2199,47 +2200,47 @@ label.sheet__row > span {
   }
 }
 
-/* Выбор линии патруля истребителя */
+/* Что делать истребителю: прикрывать зону или лететь на штурмовку */
 
-.patrolpick {
+.airmode {
   display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 0.35rem;
-  margin-top: 0.45rem;
+  margin: 0.2rem 0 0.45rem;
 }
 
-.patrolpick__row {
+.airmode button {
   display: grid;
-  grid-template-columns: 6.2rem repeat(8, 1fr);
-  gap: 0.2rem;
-  align-items: center;
-}
-
-.patrolpick__row span {
-  font-size: 0.82rem;
-  color: var(--muted);
-}
-
-.patrolpick__row button {
-  min-height: 2rem;
-  padding: 0;
-  font: 600 0.95rem / 1 var(--display);
+  gap: 0.1rem;
+  min-height: 2.75rem;
+  padding: 0.35rem 0.5rem;
+  font: 600 1rem / 1.15 var(--display);
   color: inherit;
   background: rgb(0 0 0 / 0.3);
-  border: 1px solid rgb(255 255 255 / 0.14);
-  border-radius: 0.4rem;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  border-radius: 0.45rem;
   cursor: pointer;
 }
 
-.patrolpick__row button:hover,
-.patrolpick__row button:focus-visible {
-  border-color: #7fd0ff;
-  background: rgb(127 208 255 / 0.18);
+.airmode small {
+  font: 400 0.78rem / 1.2 var(--body, inherit);
+  opacity: 0.8;
 }
 
-.patrolpick__row button.is-active {
-  color: var(--on-gold);
-  background: var(--gold);
-  border-color: var(--gold);
+.airmode button:hover:not(:disabled),
+.airmode button:focus-visible {
+  border-color: #7fd0ff;
+}
+
+.airmode button.is-active {
+  color: #0d1a22;
+  background: #9fdcff;
+  border-color: #9fdcff;
+}
+
+.airmode button:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* Роты сторон: на поле и в резерве */

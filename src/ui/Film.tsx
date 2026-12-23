@@ -138,7 +138,7 @@ function StrikeInfo({ scene, hit, solo, onSolo }: { scene: StrikeScene; hit: boo
               </span>
               <em>
                 {!hit && scene.kind === 'air' ? 'в пути' : s.value}
-                {s.label && <small>{s.label}</small>}
+                {s.label && (hit || scene.kind !== 'air') && <small>{s.label}</small>}
                 {hit && s.lost > 0 && <small className="is-loss">{s.dead ? 'погибла' : `потери −${s.lost}`}</small>}
               </em>
             </button>

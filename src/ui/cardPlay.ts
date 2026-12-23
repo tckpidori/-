@@ -145,9 +145,9 @@ export function attackBoosts(
   const own = view.sides[side];
   const out: Boost[] = [];
   // Скрытая рота на клетке: кому достанется урон, неизвестно, поэтому прогноз не трогаем.
-  const hit = (amount: number): PlayerView | null => {
+  const hit = (amount: number, air = false): PlayerView | null => {
     if (p.unknown > 0) return null;
-    const hp = hpAfterHit(game, target, amount);
+    const hp = hpAfterHit(game, target, amount, air);
     return { ...view, units: view.units.map((u) => (hp.has(u.id) ? { ...u, hp: hp.get(u.id)! } : u)).filter((u) => u.hp !== 0) };
   };
   /** Удар никого не оставит: атаковать будет некого, клетку занимают обычным движением. */
@@ -204,7 +204,7 @@ export function attackBoosts(
     const fighter = game.units.find(
       (u) => u.side === side && !u.acted && unitDef(game, u).airRole === 'fighter' && sortieTargets(game, [u.id], view.visible).has(target),
     );
-    const after = hit(STRAFE_DAMAGE);
+    const after = hit(STRAFE_DAMAGE, true);
     const empty = cleared(after);
     const q = empty ? p : again(after ?? view);
     const change = (empty && CLEARED) || gain(q) || (p.unknown > 0 ? `снимет ${STRAFE_DAMAGE} прочности` : '');

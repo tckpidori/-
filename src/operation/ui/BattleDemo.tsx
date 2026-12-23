@@ -35,14 +35,14 @@ export function demoClips(): Clip[] {
     battle = next;
   }
   const scenes = scenesOf(steps, 'attacker', false);
-  const downed = (s: StrikeScene) => s.shooters.some((x) => x.dead);
+  const fought = (s: StrikeScene) => /Воздушный бой|перехватывает/.test(s.caption);
   const wanted: [string, (s: Scene) => boolean][] = [
     ['Артиллерия', (s) => isStrike(s, 'fire') && s.hits.length > 0],
-    ['Авианалёт', (s) => isStrike(s, 'air') && s.side === 'attacker' && !downed(s)],
+    ['Авианалёт', (s) => isStrike(s, 'air') && s.side === 'attacker' && s.hits.length > 0],
     ['Марш', (s) => s.type === 'march' && s.items.some((x) => x.from && x.to)],
     ['Артналёт', (s) => isStrike(s, 'raid')],
     ['Штурм', (s) => isStrike(s, 'attack') && !s.awaiting],
-    ['Перехват', (s) => isStrike(s, 'air') && downed(s)],
+    ['Воздушный бой', (s) => isStrike(s, 'air') && s.side === 'defender' && fought(s)],
   ];
   ready = wanted.flatMap(([title, fits]) => {
     const scene = scenes.find(fits);
