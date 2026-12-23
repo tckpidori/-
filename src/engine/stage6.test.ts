@@ -383,11 +383,11 @@ describe('реакции', () => {
     expect(applyAction(waiting, { type: 'react', uid }).sides.defender.supply).toBe(0);
   });
 
-  it('«Ни шагу назад»: +2 к обороне, защитники не отступают и теряют не больше 1', () => {
+  it('«Ни шагу назад»: +2 к обороне, защитники не отступают, урон вдвое меньше', () => {
     const { s, a, d, uid } = attackSetup('noStepBack');
     const tank = place(s, 'attacker', 'mediumtank', 'F2');
     tileOf(s, 'F3').terrain = 'field';
-    s.units.find((u) => u.id === d)!.hp = 3;
+    s.units.find((u) => u.id === d)!.hp = 4;
     const waiting = applyAction(s, { type: 'attack', target: 'F3', unitIds: [a, tank] });
     const done = applyAction(waiting, { type: 'react', uid });
     // (3 + фланг 1) + (6 + 2 поле + 2 давит пехоту) = 14 против 2 + 2 = 4 → разгром, но защитник стоит

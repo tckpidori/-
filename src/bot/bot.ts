@@ -13,6 +13,8 @@ import {
   INFRASTRUCTURE,
   inPatrolZone,
   isNight,
+  assaultDamage,
+  outcomeOf,
   STRAFE_DAMAGE,
   supportUnits,
   tacticArea,
@@ -42,6 +44,8 @@ export const BOT_WEIGHTS = {
   attackLikely: 7,
   tileValue: 3,
   capture: 6,
+  /** За каждую прочность, которую снимет удачная атака. */
+  assaultDamage: 0.8,
   advance: 1.4,
   reinforce: 1.2,
   holeAtFront: 5,
@@ -275,8 +279,10 @@ function scoreAttack(ctx: Ctx, action: AttackAction): number {
   const t = tileAt(ctx.view, action.target);
   const sources = new Set(action.unitIds.map((id) => unitById(ctx, id).at)).size;
   const cost = sources * 1.2 + action.unitIds.length * 0.3;
-  if (worst >= 1) return w.attackSure + tileValue(t) * w.tileValue + Math.min(worst, 4) - cost;
-  if (mid >= w.attackMargin[ctx.side]) return w.attackLikely + tileValue(t) * 2 + mid - cost - p.unknown;
+  const hp = groundOf(ctx.view, action.target, ctx.enemy).reduce((sum, u) => sum + (u.hp ?? 2), 0);
+  const hit = (diff: number) => Math.min(hp, assaultDamage(outcomeOf(diff), action.unitIds.length, p.angle.rear)) * w.assaultDamage;
+  if (worst >= 1) return w.attackSure + tileValue(t) * w.tileValue + Math.min(worst, 4) + hit(worst) - cost;
+  if (mid >= w.attackMargin[ctx.side]) return w.attackLikely + tileValue(t) * 2 + mid + hit(mid) - cost - p.unknown;
   return -10;
 }
 

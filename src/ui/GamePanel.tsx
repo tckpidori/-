@@ -6,6 +6,7 @@ import {
   airDamage,
   airfieldAt,
   airPenalty,
+  assaultDamage,
   PATROL_RADIUS,
   patrolName,
   airfieldProblem,
@@ -14,6 +15,7 @@ import {
   enemyOf,
   isAircraft,
   canAttack,
+  canRetreatTo,
   cardCost,
   engineerOptions,
   fortPointsOf,
@@ -686,6 +688,16 @@ function AttackForecast({
         ? 'Рискованно: при неудаче потеряете роты'
         : 'Рискованно: всё решают скрытые роты';
   const need = p.defenseMax + 1 - p.attack;
+  // Урон зависит от числа рот: игрок должен видеть его до удара.
+  const hits = [worst, best].map((o) => assaultDamage(o, picked.length, p.angle.rear)).filter((n) => n > 0);
+  const foes = view.units.filter((u) => u.at === target && u.side !== side);
+  // Чьи клетки вокруг — видно обеим сторонам: котёл можно показать заранее.
+  const around = neighbors(keyToCoord(target)).map((n) => view.map.tiles[n.row * 8 + n.col]);
+  const trapped = foes.every((u) => {
+    const kind = u.role ? unitDef(view, { side: u.side, role: u.role }).kind : 'infantry';
+    return !around.some((t) => t.owner === u.side && canRetreatTo(kind, t));
+  });
+  const foeHp = foes.every((u) => u.hp !== null) ? foes.reduce((sum, u) => sum + (u.hp ?? 0), 0) : null;
 
   const tips: string[] = [];
   if (canFail) {
@@ -727,6 +739,15 @@ function AttackForecast({
           оборона <b>{p.defenseMin === p.defenseMax ? p.defenseMax : `${p.defenseMin}–${p.defenseMax}`}</b>
         </span>
       </div>
+      {hits.length > 0 && (
+        <p className="forecast__note">
+          {canFail ? 'При удаче' : 'Удар'} снимет прочности: <b>{hits[0] === hits.at(-1) ? hits[0] : `${hits[0]}–${hits.at(-1)}`}</b>
+          {foeHp !== null && hits[0] >= foeHp
+            ? ' — погибнут все'
+            : `${foeHp !== null ? ` из ${foeHp}` : ''}${trapped ? '; отойти им некуда — погибнут все' : ', уцелевшие отойдут'}`}
+          . Больше рот — больше урон.
+        </p>
+      )}
       {!sure && need > 0 && (
         <p className="forecast__note">
           Наверняка — при атаке {p.defenseMax + 1}: не хватает {need}. Ничья — в пользу обороны.
@@ -763,7 +784,7 @@ function AttackForecast({
               .filter(Boolean)
               .join(', ')}{' '}
             к атаке
-            {p.angle.rear > 0 && `; при успехе защитники теряют ещё ${RULES.combat.rearDamage} прочности`}.
+            {p.angle.rear > 0 && `; при успехе — ещё ${p.angle.rear * RULES.combat.rearDamage} урона`}.
           </p>
         )}
         {p.angle.defense > 0 && (

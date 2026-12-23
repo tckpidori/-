@@ -87,17 +87,61 @@ describe('наземный бой: четыре исхода', () => {
     expect(next.sides.attacker.orders).toBe(5); // одна клетка-источник
   });
 
-  it('≥ 3: разгром — защитник −2 HP', () => {
+  it('≥ 3: разгром — каждая атаковавшая рота снимает по 2 HP', () => {
     const s = empty();
     const a = place(s, 'attacker', 'mediumtank', 'H2', 3);
     const b = place(s, 'attacker', 'assault', 'H2');
-    const d = place(s, 'defender', 'rifle', 'H3', 3);
+    const d = place(s, 'defender', 'rifle', 'H3', 5);
     const r = computeCombat(s, { type: 'attack', target: 'H3', unitIds: [a, b] });
     expect(r.attack).toBe(6 + 2 + 2 + 4); // танк в поле +2, давит пехоту +2
     expect(r.outcome).toBe('rout');
     const next = applyAction(s, { type: 'attack', target: 'H3', unitIds: [a, b] });
     expect(hpOf(next, d)).toBe(1);
     expect(at(next, d)).toBe('G3');
+  });
+});
+
+describe('урон зависит от числа атакующих рот', () => {
+  it('один танк в лоб не пробивает два таких же, а с фланга снимает 1 прочность на двоих', () => {
+    const s = empty();
+    Object.assign(tileOf(s, 'H4'), { terrain: 'city', owner: 'defender' }); // в город техника отходит и без пехоты
+    tileOf(s, 'G3').owner = 'attacker';
+    const front = place(s, 'attacker', 'mediumtank', 'H2', 3);
+    const flank = place(s, 'attacker', 'mediumtank', 'G3', 3);
+    const a = place(s, 'defender', 'mediumtank', 'H3', 3);
+    const b = place(s, 'defender', 'mediumtank', 'H3', 3);
+    expect(computeCombat(s, { type: 'attack', target: 'H3', unitIds: [front] }).outcome).toBe('repelled');
+    const next = applyAction(s, { type: 'attack', target: 'H3', unitIds: [flank] });
+    expect((hpOf(next, a) ?? 0) + (hpOf(next, b) ?? 0)).toBe(5);
+  });
+
+  it('три роты выбивают пехоту из окопа, даже если оборона только сломлена', () => {
+    const s = empty();
+    const ids = ['E3', 'E3', 'E3'].map((k) => place(s, 'attacker', 'rifle', k));
+    const d = place(s, 'defender', 'rifle', 'F3');
+    place(s, 'defender', 'rifle', 'F3');
+    place(s, 'defender', 'rifle', 'F3');
+    tileOf(s, 'F3').forts = ['trench', 'bunker'];
+    const r = computeCombat(s, { type: 'attack', target: 'F3', unitIds: ids });
+    expect(r.outcome).toBe('broken');
+    const next = applyAction(s, { type: 'attack', target: 'F3', unitIds: ids });
+    expect(next.units.filter((u) => u.side === 'defender').reduce((sum, u) => sum + u.hp, 0)).toBe(3); // 6 − 3
+    expect(hpOf(next, d)).toBe(1);
+  });
+
+  it('соседние свои клетки забиты — рота отходит дальше в тыл, а не гибнет', () => {
+    const s = empty();
+    const tank = place(s, 'attacker', 'mediumtank', 'H2', 3);
+    const d = place(s, 'defender', 'mediumtank', 'H3', 3);
+    for (const k of ['G3', 'H4', 'G4']) {
+      if (tileOf(s, k).owner !== 'defender') continue;
+      for (let i = 0; i < 3; i++) place(s, 'defender', 'rifle', k);
+    }
+    const next = applyAction(s, { type: 'attack', target: 'H3', unitIds: [tank] });
+    expect(tileOf(next, 'H3').owner).toBe('attacker');
+    expect(hpOf(next, d)).toBeGreaterThan(0);
+    expect(tileOf(next, at(next, d)!).owner).toBe('defender');
+    expect(['G3', 'H4', 'G4']).not.toContain(at(next, d));
   });
 });
 

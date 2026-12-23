@@ -55,7 +55,7 @@ const de: NationUnit[] = [
   { role: 'aagun', title: 'Flak 38', subtitle: 'Зенитная батарея, 20 мм' },
   { role: 'lighttank', title: 'Pz.38(t)', subtitle: 'Лёгкая танковая рота' },
   { role: 'mediumtank', title: 'Pz.IV Ausf.G', subtitle: 'Танковая рота', overrides: { cost: 5, attack: 7 } },
-  { role: 'heavytank', title: 'Tiger I', subtitle: 'Тяжёлая танковая рота', overrides: { cost: 8, attack: 9, defense: 6 } },
+  { role: 'heavytank', title: 'Tiger I', subtitle: 'Тяжёлая танковая рота', overrides: { cost: 8, attack: 9, defense: 7 } },
   { role: 'decoy', title: 'Макет Pz.IV', subtitle: 'Дерево и брезент' },
   { role: 'mortar', title: 'GrW 34', subtitle: 'Миномётная батарея, 81 мм' },
   { role: 'divgun', title: 'leFH 18', subtitle: 'Артиллерийская батарея, 105 мм' },

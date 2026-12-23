@@ -599,6 +599,17 @@ export function canAttack(state: Pick<GameState, 'sides'>, unit: Pick<Unit, 'sid
   return def.attack !== null && (def.kind === 'infantry' || def.kind === 'vehicle');
 }
 
+/**
+  Сколько прочности удачная атака снимает со всей клетки: чем больше рот бьёт, тем больше урон.
+  Отбитая и разбитая атаки считаются отдельно. halved — «Ни шагу назад».
+*/
+export function assaultDamage(outcome: CombatOutcome, companies: number, rear: number, halved = false): number {
+  if (outcome === 'routedAttack' || outcome === 'repelled') return 0;
+  const { brokenDamage, routDamage, rearDamage } = RULES.combat;
+  const full = companies * (outcome === 'rout' ? routDamage : brokenDamage) + rear * rearDamage;
+  return halved ? Math.ceil(full / 2) : full;
+}
+
 /** Вклад одного атакующего юнита с модификаторами (минимум 0). */
 export function unitAttackValue(
   state: Pick<GameState, 'sides' | 'round' | 'weather'>,
@@ -815,14 +826,11 @@ function resolveAttack(state: GameState, action: AttackAction, reaction: string 
   }
 
   // Оборона сломлена или разгром.
-  // Удар с тыла: защитники теряют больше.
-  const full = (outcome === 'rout' ? 2 : 1) + (angle.rear > 0 ? RULES.combat.rearDamage : 0);
-  // «Ни шагу назад»: каждая рота теряет не больше 1.
-  const loss = reaction === 'noStepBack' ? 1 : full;
-  for (const d of defenders) {
-    damage(state, d, loss);
-    if (outcome === 'broken') d.battered = true;
-  }
+  // Урон идёт на всю клетку, а не каждой роте: одна рота не выбьет сразу две. Макеты рассыпаются сами.
+  const real = defenders.filter((d) => unitDef(state, d).kind !== 'decoy');
+  for (const d of defenders) if (!real.includes(d)) damage(state, d, d.hp);
+  distribute(state, real, assaultDamage(outcome, units.length, angle.rear, reaction === 'noStepBack'));
+  if (outcome === 'broken') for (const d of real) d.battered = true;
   removeDead(state, 'бой');
   for (const u of units) u.battered = true;
   // «Ни шагу назад»: защитники не отступают, клетку берут, только если все они погибли.
@@ -883,11 +891,14 @@ export function reactionBlock(state: GameState, card: CardInst, action: AttackAc
   }
   if (card.cardId === 'fallBack') {
     const defenders = groundAt(state, action.target).filter((u) => u.side === side);
-    const room = neighbors(keyToCoord(action.target))
-      .map(coordToKey)
-      .filter((k) => tileOf(state, k).owner === side)
-      .reduce((sum, k) => sum + Math.max(0, freeCapacity(state, k)), 0);
-    if (room < defenders.length) return 'Некуда отходить';
+    const probe = structuredClone(state);
+    retreat(
+      probe,
+      probe.units.filter((u) => defenders.some((d) => d.id === u.id)),
+      action.target,
+      new Set(),
+    );
+    if (probe.units.length < state.units.length) return 'Некуда отходить';
   }
   return null;
 }
@@ -902,18 +913,41 @@ export function reactionOptions(state: GameState): { card: CardInst; block: stri
 }
 
 /**
-  Отступление (6.3): на соседнюю свою клетку со свободным местом,
-  предпочтительно снабжённую; некуда — юнит уничтожен (котёл).
+  Куда рота может отойти: ближайшие свои клетки со свободным местом. Соседние забиты — отходит дальше
+  в тыл сквозь своих; пусто — рота в котле. Отступая, техника входит в город и без пехоты.
 */
+function retreatCells(state: GameState, u: Unit, from: string): string[] {
+  const seen = new Set([from]);
+  let edge = [from];
+  while (edge.length > 0) {
+    const next: string[] = [];
+    for (const at of edge) {
+      for (const k of neighbors(keyToCoord(at)).map(coordToKey)) {
+        const t = tileOf(state, k);
+        if (seen.has(k) || t.owner !== u.side || !canRetreatTo(unitDef(state, u).kind, t)) continue;
+        seen.add(k);
+        next.push(k);
+      }
+    }
+    const free = next.filter((k) => freeCapacity(state, k) > 0);
+    if (free.length > 0) return free;
+    edge = next;
+  }
+  return [];
+}
+
+/** Пройдёт ли рота через клетку, отступая: техника не идёт только в болото и реку. */
+export function canRetreatTo(kind: UnitDef['kind'], tile: Tile): boolean {
+  const def = TERRAIN[tile.terrain];
+  return def.capacity > 0 && (kind !== 'vehicle' || def.vehicleAccess !== 'no');
+}
+
+/** Отступление (6.3): предпочтительно на снабжённую клетку; некуда — юнит уничтожен (котёл). */
 function retreat(state: GameState, units: Unit[], from: string, supplied: Set<string>) {
   for (const u of units) {
-    const options = neighbors(keyToCoord(from))
-      .map(coordToKey)
-      .filter((k) => {
-        const t = tileOf(state, k);
-        return t.owner === u.side && freeCapacity(state, k) > 0 && canEnterTerrain(state, [u], t);
-      })
-      .sort((a, b) => Number(supplied.has(b)) - Number(supplied.has(a)) || freeCapacity(state, b) - freeCapacity(state, a));
+    const options = retreatCells(state, u, from).sort(
+      (a, b) => Number(supplied.has(b)) - Number(supplied.has(a)) || freeCapacity(state, b) - freeCapacity(state, a),
+    );
     if (options.length === 0) {
       u.hp = 0;
       continue;
