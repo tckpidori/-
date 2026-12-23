@@ -7,6 +7,7 @@ import {
   fireDamage,
   groundAt,
   hasNightAttack,
+  INFRASTRUCTURE,
   isAircraft,
   patrolName,
   tacticArea,
@@ -17,10 +18,10 @@ import {
   type GameState,
   type Unit,
 } from '../engine/game';
-import { coordToKey, keyToCoord, MAP_SIZE, neighbors } from '../engine/map';
+import { coordToKey, distance, keyToCoord, MAP_SIZE, neighbors } from '../engine/map';
 import { suppliedTiles } from '../engine/supply';
 import type { Side } from '../engine/types';
-import { getPlayerView, type PlayerView, type ViewUnit } from '../engine/vision';
+import { getPlayerView, sightOf, type PlayerView, type ViewUnit } from '../engine/vision';
 import { art } from './art';
 import { FORT_NAMES } from './GamePanel';
 
@@ -86,6 +87,8 @@ export interface StrikeScene extends Base {
   shooters: Shooter[];
   /** Условная клетка, с которой прилетает огонь из тумана: только сторона, а не настоящее место. */
   fog: string | null;
+  /** Почему чужой огонь прилетел оттуда, куда игрок не видит. */
+  fogNote: string;
   /** Потери на клетке-цели. */
   hits: Loss[];
   /** Крупная плашка на клетке: «−3» или чем кончилось. */
@@ -183,6 +186,23 @@ function supportOf(f: Frame, side: Side, seen: (key: string) => boolean, total: 
   if (used.length > known.length) out.push({ ...base, id: 'support', title: 'Артиллерия', art: null, from: null, value: '', note: 'из тумана' });
   if (out.length === 1 && total) out[0].value = `+${total}`;
   return out;
+}
+
+/**
+  Откуда противник знал, куда стрелять. Наводчик называется, только если игрок сам его видит;
+  иначе — общие слова, по которым скрытую роту не вычислить.
+*/
+function fogNoteOf(f: Frame, side: Side, at: string, kind: StrikeScene['kind']): string {
+  if (kind === 'attack') return 'Цель видят сами атакующие. Батарея стоит дальше, чем вы видите.';
+  const spotter = f.was.units.find((v) => {
+    const u = v.side === side && v.role && f.prev.units.find((x) => x.id === v.id);
+    return u && !isAircraft(f.prev, u) && distance(keyToCoord(u.at), keyToCoord(at)) <= sightOf(f.prev, u);
+  });
+  const far = kind === 'raid' ? 'Дальняя артиллерия стоит за картой.' : 'Батарея стоит дальше, чем вы видите.';
+  if (spotter) return `Навела ${unitDef(f.prev, { side, role: spotter.role! }).title} с ${spotter.at}. ${far}`;
+  if (kind === 'fire' && INFRASTRUCTURE.includes(tileOf(f.prev, at).terrain))
+    return `Мосты, аэродромы, станции и КП есть на картах обеих сторон: по ним бьют без разведки. ${far}`;
+  return `Противник разведал ${at}, но кем — вам не видно. ${far}`;
 }
 
 function strikeOf(f: Frame, viewer: Side): StrikeScene | null {
@@ -346,6 +366,7 @@ function strikeOf(f: Frame, viewer: Side): StrikeScene | null {
     at,
     shooters,
     fog,
+    fogNote: fog && !own && kind !== 'air' && !awaiting ? fogNoteOf(f, side, at, kind) : '',
     hits,
     losses,
     tag,

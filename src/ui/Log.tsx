@@ -40,14 +40,39 @@ export function LogList({ log }: { log: LogEntry[] }) {
   );
 }
 
-/** Последнее событие одной строкой поверх карты; нажатие открывает весь журнал. */
+/** Последнее событие и подсказка над рукой; нажатие открывает весь журнал. */
 export function Ticker({ log, hint, onOpen }: { log: LogEntry[]; hint: string | null; onOpen: () => void }) {
   return (
-    <div className="ticker">
-      <button type="button" className="ticker__last" onClick={onOpen} title={`Весь журнал: ${entries(log.length)}`}>
-        <span>{log[log.length - 1]?.text ?? 'Журнал пуст'}</span>
-      </button>
-      {hint && <p className="ticker__hint">{hint}</p>}
-    </div>
+    <button type="button" className="ticker" onClick={onOpen} title={`Весь журнал: ${entries(log.length)}`}>
+      <span className="ticker__last">{log[log.length - 1]?.text ?? 'Журнал пуст'}</span>
+      {hint && <span className="ticker__hint">{hint}</span>}
+    </button>
+  );
+}
+
+/** Сводка в свободном месте блока приказов: что делать сейчас и что было. */
+export function Brief({ log, hint, tips, onOpen }: { log: LogEntry[]; hint: string | null; tips: string[]; onOpen: () => void }) {
+  const last = log.slice(-12).reverse();
+  return (
+    <section className="brief" aria-label="Сводка">
+      {hint && <p className="brief__main">{hint}</p>}
+      {tips.map((t) => (
+        <p key={t} className="advice__tip">
+          {t}
+        </p>
+      ))}
+      {last.length > 0 && (
+        <>
+          <button type="button" className="brief__log" onClick={onOpen} title={`Весь журнал: ${entries(log.length)}`}>
+            Журнал
+          </button>
+          <ol>
+            {last.map((e, i) => (
+              <li key={log.length - i}>{e.text}</li>
+            ))}
+          </ol>
+        </>
+      )}
+    </section>
   );
 }

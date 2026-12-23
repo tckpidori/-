@@ -13,12 +13,14 @@ import { coordToKey, keyToCoord, MAP_SIZE } from '../engine/map';
 import { Flipped, screenX, screenY } from './orient';
 
 /*
-  Камера: карта занимает весь экран, панели лежат поверх неё.
+  Камера: у карты своё место на экране, панели на неё не заходят.
   Двигается пальцем или мышью (с инерцией), масштаб — щипок, колесо, кнопка.
-  Панели помечены data-inset: камера знает, что под ними, и не прячет туда нужную клетку.
+  Палец, начавший жест на своей роте, тянет приказ, а не карту.
 */
 
 const MAX_CELL = 230;
+/** Клетка, в которую ещё попадает палец: если вся карта влезает с такой, с неё и начинаем. */
+const TOUCH_CELL = 40;
 const MIN_START_CELL = 54;
 const MAX_START_CELL = 165;
 /** Сколько клеток помещается по короткой стороне свободного места в начале боя. */
@@ -36,20 +38,15 @@ interface View {
 interface Screen {
   w: number;
   h: number;
-  /** Что закрыто постоянными панелями и что — открытой панелью приказов. */
-  top: number;
-  bottom: number;
-  panelRight: number;
-  panelBottom: number;
 }
-
-const ZERO: Screen = { w: 0, h: 0, top: 0, bottom: 0, panelRight: 0, panelBottom: 0 };
 
 /** Просьба показать клетку; n отличает повторные просьбы. margin — запас вокруг, в клетках. */
 export interface Focus {
   key?: string;
   /** Взять в кадр все эти клетки, меняя и масштаб; пустой список — всю карту. Когда просьба снята, камера возвращается. */
   keys?: string[];
+  /** С keys: двигать камеру, только если какой-то из этих клеток сейчас не видно. */
+  hiddenOnly?: boolean;
   n: number;
   margin?: number;
 }
@@ -62,47 +59,44 @@ export interface MapViewProps {
   focus?: Focus | null;
   /** Какую часть карты показать в начале, если вся не влезает: середину или низ. */
   anchor?: Anchor;
-  /** Клетка, с которой палец тянет приказ, а не карту (выбранная, с готовыми ротами). */
-  orderFrom?: string | null;
+  /** Палец потянул с этой клетки (точка — где он лёг): true — там есть кому приказать, карта не едет. */
+  onOrderStart?: (key: string, x: number, y: number) => boolean;
   /** Чем станет приказ, если отпустить палец на клетке; null — ничем. */
   orderTone?: (key: string) => DragTone | null;
-  onOrder?: (key: string) => void;
-  /** Какая панель открыта: от неё зависит, сколько карты видно. */
-  panel?: boolean | string;
-  /** Растёт при каждом нажатии «вся карта / ближе». */
-  fitRequest?: number;
+  onOrderMove?: (x: number, y: number) => void;
+  /** Палец отпустили: клетка (null — мимо поля) и точка экрана; без точки — жест сорвался. */
+  onOrder?: (key: string | null, point: { x: number; y: number } | null) => void;
 }
 
-const fitCell = (s: Screen) => Math.max(20, Math.min(s.w - 24, s.h - s.top - s.bottom - 24) / MAP_SIZE);
+const fitCell = (s: Screen) => Math.max(20, Math.min(s.w - 14, s.h - 14) / MAP_SIZE);
+const isWhole = (v: View, s: Screen) => v.cell <= fitCell(s) * 1.02;
 
 function clampView(v: View, s: Screen): View {
   const cell = Math.min(MAX_CELL, Math.max(Math.min(fitCell(s), MAX_CELL), v.cell));
   const size = cell * MAP_SIZE;
   const m = cell * 0.5;
-  const axis = (pos: number, from: number, to: number, toPanel: number) => {
-    const mid = (from + to - size) / 2;
-    return Math.min(Math.max(from + m, mid), Math.max(Math.min(toPanel - size - m, mid), pos));
+  const axis = (pos: number, to: number) => {
+    const mid = (to - size) / 2;
+    // Поле помещается целиком — стоит посередине и никуда не ездит.
+    if (mid >= 0) return mid;
+    return Math.min(Math.max(m, mid), Math.max(Math.min(to - size - m, mid), pos));
   };
-  return {
-    cell,
-    x: axis(v.x, 0, s.w, s.w - s.panelRight),
-    y: axis(v.y, s.top, s.h - s.bottom, s.h - Math.max(s.bottom, s.panelBottom)),
-  };
+  return { cell, x: axis(v.x, s.w), y: axis(v.y, s.h) };
 }
 
 function framed(cell: number, s: Screen, anchor: Anchor): View {
   const size = cell * MAP_SIZE;
-  const free = s.h - s.top - s.bottom;
-  const y = anchor === 'end' && size > free ? s.h - s.bottom - size - cell * 0.15 : s.top + (free - size) / 2;
+  const y = anchor === 'end' && size > s.h ? s.h - size - cell * 0.15 : (s.h - size) / 2;
   return clampView({ cell, x: (s.w - size) / 2, y }, s);
 }
 
 function startCell(s: Screen): number {
-  const wish = Math.min(s.w, s.h - s.top - s.bottom) / START_CELLS;
-  return Math.max(fitCell(s), Math.min(MAX_START_CELL, Math.max(MIN_START_CELL, wish)));
+  const fit = fitCell(s);
+  if (fit >= TOUCH_CELL) return fit;
+  return Math.max(fit, Math.min(MAX_START_CELL, Math.max(MIN_START_CELL, Math.min(s.w, s.h) / START_CELLS)));
 }
 
-/** Вид, в котором все клетки помещаются в свободную от панелей часть экрана. */
+/** Вид, в котором помещаются все эти клетки. */
 function frameOf(keys: string[], s: Screen, flip: boolean): View {
   const all = keys.length === 0;
   const cols = all ? [0, MAP_SIZE - 1] : keys.map((k) => screenX(flip, keyToCoord(k).col));
@@ -110,20 +104,16 @@ function frameOf(keys: string[], s: Screen, flip: boolean): View {
   const pad = all ? 0.25 : 1;
   const [x0, x1] = [Math.min(...cols) - pad, Math.max(...cols) + 1 + pad];
   const [y0, y1] = [Math.min(...rows) - pad, Math.max(...rows) + 1 + pad];
-  const w = s.w - s.panelRight;
-  const bottom = s.h - Math.max(s.bottom, s.panelBottom);
-  const h = bottom - s.top;
-  const whole = Math.min(w, h) / (MAP_SIZE + 0.5);
-  const cell = Math.max(whole, Math.min(MAX_START_CELL, w / (x1 - x0), h / (y1 - y0)));
+  const cell = Math.max(fitCell(s), Math.min(MAX_START_CELL, s.w / (x1 - x0), s.h / (y1 - y0)));
   const size = cell * MAP_SIZE;
-  const axis = (from: number, to: number, a: number, b: number) => {
-    if (size <= to - from) return (from + to - size) / 2;
-    return Math.min(from + cell * 0.4, Math.max(to - size - cell * 0.4, (from + to) / 2 - ((a + b) / 2) * cell));
+  const axis = (to: number, a: number, b: number) => {
+    if (size <= to) return (to - size) / 2;
+    return Math.min(cell * 0.4, Math.max(to - size - cell * 0.4, to / 2 - ((a + b) / 2) * cell));
   };
-  return { cell, x: axis(0, w, x0, x1), y: axis(s.top, bottom, y0, y1) };
+  return { cell, x: axis(s.w, x0, x1), y: axis(s.h, y0, y1) };
 }
 
-export function MapView({ children, focus, anchor = 'center', orderFrom, orderTone, onOrder, panel = false, fitRequest = 0 }: MapViewProps) {
+export function MapView({ children, focus, anchor = 'center', onOrderStart, orderTone, onOrderMove, onOrder }: MapViewProps) {
   const flip = useContext(Flipped);
   const ref = useRef<HTMLDivElement>(null);
   const [view, setViewState] = useState<View>({ cell: 0, x: 0, y: 0 });
@@ -132,11 +122,20 @@ export function MapView({ children, focus, anchor = 'center', orderFrom, orderTo
   const [anim, setAnim] = useState(false);
   const [moving, setMoving] = useState(false);
   const [order, setOrder] = useState<{ from: string; to: string | null } | null>(null);
-  const screen = useRef<Screen>(ZERO);
+  const screen = useRef<Screen>({ w: 0, h: 0 });
   const viewRef = useRef(view);
   const touched = useRef(false);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const gesture = useRef<{ x: number; y: number; mode: 'wait' | 'pan' | 'pinch' | 'order'; dist: number; vx: number; vy: number; t: number } | null>(null);
+  const gesture = useRef<{
+    x: number;
+    y: number;
+    mode: 'wait' | 'pan' | 'pinch' | 'order';
+    dist: number;
+    vx: number;
+    vy: number;
+    t: number;
+    from?: string;
+  } | null>(null);
   const swallowClick = useRef(false);
   const settleTimer = useRef(0);
   const glide = useRef(0);
@@ -164,32 +163,18 @@ export function MapView({ children, focus, anchor = 'center', orderFrom, orderTo
     [setView, settle],
   );
 
-  const measure = useCallback((): Screen => {
-    const el = ref.current!;
-    const r = el.getBoundingClientRect();
-    const s: Screen = { ...ZERO, w: r.width, h: r.height };
-    for (const node of el.closest('.shell')?.querySelectorAll<HTMLElement>('[data-inset]') ?? []) {
-      const q = node.getBoundingClientRect();
-      if (q.width === 0 || q.height === 0) continue;
-      if (node.dataset.inset === 'top') s.top = Math.max(s.top, q.bottom - r.top);
-      else if (node.dataset.inset === 'bottom') s.bottom = Math.max(s.bottom, r.bottom - q.top);
-      else if (q.width > r.width * 0.6) s.panelBottom = r.bottom - q.top;
-      else s.panelRight = r.right - q.left;
-    }
-    screen.current = s;
-    return s;
-  }, []);
-
   // Размер экрана (поворот телефона, окно): до первого касания — стартовый вид, потом сохраняем середину.
   useLayoutEffect(() => {
     const el = ref.current!;
     const place = () => {
       const old = screen.current;
-      const s = measure();
+      const r = el.getBoundingClientRect();
+      const s: Screen = { w: r.width, h: r.height };
       if (s.w === 0 || s.h === 0 || (old.w === s.w && old.h === s.h)) return;
+      screen.current = s;
       const v = viewRef.current;
       let next: View;
-      if (!touched.current || v.cell === 0) next = framed(startCell(s), s, anchor);
+      if (!touched.current || v.cell === 0 || isWhole(v, old)) next = framed(startCell(s), s, anchor);
       else next = clampView({ cell: v.cell, x: v.x + (s.w - old.w) / 2, y: v.y + (s.h - old.h) / 2 }, s);
       setView(next);
       setLaid(next.cell);
@@ -201,12 +186,6 @@ export function MapView({ children, focus, anchor = 'center', orderFrom, orderTo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const [, remeasured] = useState(0);
-  useLayoutEffect(() => {
-    measure();
-    remeasured((n) => n + 1);
-  }, [panel, measure]);
-
   // Экран перешёл к другой стороне — показать её край карты.
   const firstAnchor = useRef(true);
   useEffect(() => {
@@ -214,50 +193,47 @@ export function MapView({ children, focus, anchor = 'center', orderFrom, orderTo
       firstAnchor.current = false;
       return;
     }
-    animate(framed(startCell(measure()), screen.current, anchor));
-  }, [anchor, animate, measure]);
+    animate(framed(startCell(screen.current), screen.current, anchor));
+  }, [anchor, animate]);
 
-  // Показать клетку: сдвинуть карту ровно настолько, чтобы клетка вышла из-под панелей.
+  // Показать клетку: сдвинуть карту ровно настолько, чтобы её было видно.
   const beforeFrame = useRef<View | null>(null);
   useEffect(() => {
     if (pointers.current.size > 0) return;
     if (focus?.keys) {
-      const s = measure();
-      beforeFrame.current ??= viewRef.current;
+      const s = screen.current;
+      const v = viewRef.current;
+      const inside = (pos: number, i: number, to: number) => pos + (i + 0.2) * v.cell >= 0 && pos + (i + 0.8) * v.cell <= to;
+      const seen = (k: string) => {
+        const c = keyToCoord(k);
+        return inside(v.x, screenX(flip, c.col), s.w) && inside(v.y, screenY(flip, c.row), s.h);
+      };
+      if (focus.hiddenOnly && focus.keys.every(seen)) return;
+      beforeFrame.current ??= v;
       touched.current = true;
       animate(frameOf(focus.keys, s, flip));
       return;
     }
     const back = beforeFrame.current;
     beforeFrame.current = null;
-    if (back) animate(clampView(back, measure()));
+    if (back) animate(clampView(back, screen.current));
     if (!focus?.key) return;
-    const s = measure();
+    const s = screen.current;
     const v = viewRef.current;
+    if (isWhole(v, s)) return;
     const { col, row } = keyToCoord(focus.key);
     const m = (focus.margin ?? 0.3) * v.cell;
-    const axis = (pos: number, i: number, from: number, to: number) => {
+    const axis = (pos: number, i: number, to: number) => {
       const a = pos + i * v.cell - m;
       const b = pos + (i + 1) * v.cell + m;
-      if (b - a > to - from) return pos + (from + to) / 2 - (a + b) / 2;
-      return a < from ? pos + from - a : b > to ? pos + to - b : pos;
+      if (b - a > to) return pos + to / 2 - (a + b) / 2;
+      return a < 0 ? pos - a : b > to ? pos + to - b : pos;
     };
-    const x = axis(v.x, screenX(flip, col), 0, s.w - s.panelRight);
-    const y = axis(v.y, screenY(flip, row), s.top, s.h - Math.max(s.bottom, s.panelBottom));
+    const x = axis(v.x, screenX(flip, col), s.w);
+    const y = axis(v.y, screenY(flip, row), s.h);
     if (Math.abs(x - v.x) < 1 && Math.abs(y - v.y) < 1) return;
     animate(clampView({ cell: v.cell, x, y }, s));
-  }, [focus, animate, measure, flip]);
-
-  // «Вся карта» ↔ «ближе».
-  useEffect(() => {
-    if (fitRequest === 0) return;
-    touched.current = true;
-    const s = measure();
-    const fit = fitCell(s);
-    const whole = viewRef.current.cell <= fit * 1.02;
-    animate(framed(whole ? Math.max(startCell(s), fit * 1.35) : fit, s, anchor));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fitRequest]);
+  }, [focus, animate, flip]);
 
   const zoomAt = useCallback(
     (factor: number, cx: number, cy: number) => {
@@ -277,14 +253,13 @@ export function MapView({ children, focus, anchor = 'center', orderFrom, orderTo
       e.preventDefault();
       cancelAnimationFrame(glide.current);
       setAnim(false);
-      measure();
       const r = el.getBoundingClientRect();
       zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
       settle(160);
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [zoomAt, settle, measure]);
+  }, [zoomAt, settle]);
 
   useEffect(
     () => () => {
@@ -296,6 +271,8 @@ export function MapView({ children, focus, anchor = 'center', orderFrom, orderTo
 
   function keyAt(clientX: number, clientY: number): string | null {
     const r = ref.current!.getBoundingClientRect();
+    // Приближенная карта продолжается за своим окном — там уже не поле, а панели.
+    if (clientX < r.left || clientX > r.right || clientY < r.top || clientY > r.bottom) return null;
     const v = viewRef.current;
     // Поворот на 180° обратен сам себе, поэтому те же функции переводят экран в клетку.
     const col = screenX(flip, Math.floor((clientX - r.left - v.x) / v.cell));
@@ -306,10 +283,10 @@ export function MapView({ children, focus, anchor = 'center', orderFrom, orderTo
   function onPointerDown(e: ReactPointerEvent) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     cancelAnimationFrame(glide.current);
-    measure();
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const pts = [...pointers.current.values()];
     if (pts.length > 1) {
+      if (gesture.current?.mode === 'order') onOrder?.(null, null);
       setOrder(null);
       setAnim(false);
       setMoving(true);
@@ -344,8 +321,10 @@ export function MapView({ children, focus, anchor = 'center', orderFrom, orderTo
       if (Math.hypot(e.clientX - g.x, e.clientY - g.y) < DRAG_PX) return;
       ref.current!.setPointerCapture(e.pointerId);
       const from = keyAt(g.x, g.y);
-      if (from && from === orderFrom && onOrder) g.mode = 'order';
-      else {
+      if (from && onOrderStart?.(from, g.x, g.y)) {
+        g.mode = 'order';
+        g.from = from;
+      } else {
         g.mode = 'pan';
         touched.current = true;
         setAnim(false);
@@ -354,7 +333,9 @@ export function MapView({ children, focus, anchor = 'center', orderFrom, orderTo
     }
     if (g.mode === 'order') {
       const to = keyAt(e.clientX, e.clientY);
-      setOrder({ from: orderFrom!, to: to === orderFrom ? null : to });
+      const next = to === g.from ? null : to;
+      setOrder((o) => (o && o.to === next ? o : { from: g.from!, to: next }));
+      onOrderMove?.(e.clientX, e.clientY);
       return;
     }
     const dx = e.clientX - prev.x;
@@ -397,9 +378,9 @@ export function MapView({ children, focus, anchor = 'center', orderFrom, orderTo
     gesture.current = null;
     setMoving(false);
     if (g.mode === 'order') {
-      const to = e.type === 'pointerup' ? keyAt(e.clientX, e.clientY) : null;
       setOrder(null);
-      if (to && to !== orderFrom && orderTone?.(to)) onOrder?.(to);
+      if (e.type === 'pointerup') onOrder?.(keyAt(e.clientX, e.clientY), { x: e.clientX, y: e.clientY });
+      else onOrder?.(null, null);
     }
     if (g.mode === 'pan' && e.type === 'pointerup' && e.timeStamp - g.t < 60 && Math.hypot(g.vx, g.vy) > 0.15) startGlide(g.vx, g.vy);
     if (g.mode === 'pan' || g.mode === 'pinch') settle(0);
@@ -409,7 +390,8 @@ export function MapView({ children, focus, anchor = 'center', orderFrom, orderTo
 
   const { cell, x, y } = view;
   const s = screen.current;
-  const floor = s.h - Math.max(s.bottom, s.panelBottom);
+  // Буквы — всегда по верхнему краю: внизу стоят свои роты.
+  const lettersAt = Math.max(9, y - 11);
   const tone = order?.to ? (orderTone?.(order.to) ?? null) : null;
   const center = (key: string) => {
     const c = keyToCoord(key);
@@ -432,7 +414,7 @@ export function MapView({ children, focus, anchor = 'center', orderFrom, orderTo
         const v = viewRef.current;
         const px = v.x + (screenX(flip, c.col) + 0.5) * v.cell;
         const py = v.y + (screenY(flip, c.row) + 0.5) * v.cell;
-        if (px < 0 || px > s.w || py < s.top || py > s.h - s.bottom) animate(clampView({ cell: v.cell, x: v.x + s.w / 2 - px, y: v.y + s.h / 2 - py }, s));
+        if (px < 0 || px > s.w || py < 0 || py > s.h) animate(clampView({ cell: v.cell, x: v.x + s.w / 2 - px, y: v.y + s.h / 2 - py }, s));
       }}
       onClickCapture={(e) => {
         if (!swallowClick.current) return;
@@ -464,7 +446,7 @@ export function MapView({ children, focus, anchor = 'center', orderFrom, orderTo
               key={`c${i}`}
               className="coord"
               style={{
-                transform: `translate(${x + (screenX(flip, i) + 0.5) * cell}px, ${Math.min(floor - 9, y + cell * MAP_SIZE + 11)}px) translate(-50%, -50%)`,
+                transform: `translate(${x + (screenX(flip, i) + 0.5) * cell}px, ${lettersAt}px) translate(-50%, -50%)`,
               }}
             >
               {'ABCDEFGH'[i]}
@@ -479,6 +461,20 @@ export function MapView({ children, focus, anchor = 'center', orderFrom, orderTo
               {i + 1}
             </span>
           ))}
+          {!isWhole(view, s) && (
+            <button
+              type="button"
+              className="iconbtn mapview__fit"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => animate(framed(fitCell(s), s, anchor))}
+              aria-label="Вся карта"
+              title="Вся карта"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />
+              </svg>
+            </button>
+          )}
         </>
       )}
     </div>

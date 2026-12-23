@@ -6,6 +6,7 @@ import { getPlayerView, type ViewUnit } from '../../engine/vision';
 import { CINEMA_SIZE, useCinema } from '../../ui/cinema';
 import { FilmOverlay, FilmPanel } from '../../ui/Film';
 import { scenesOf, strikeUnits, type Scene, type Step, type StrikeScene } from '../../ui/film';
+import { useLayout } from '../../ui/layout';
 import { MapBoard } from '../../ui/MapBoard';
 import { MapView } from '../../ui/MapView';
 import { UnitToken } from '../../ui/UnitToken';
@@ -51,6 +52,7 @@ export function demoClips(): Clip[] {
 }
 
 export function BattleDemo({ onClose }: { onClose: () => void }) {
+  const layout = useLayout();
   const [clips] = useState(demoClips);
   const [{ n, index }, setShow] = useState({ n: 1, index: 0 });
   const [paused, setPaused] = useState(false);
@@ -107,41 +109,43 @@ export function BattleDemo({ onClose }: { onClose: () => void }) {
   return (
     <div className="app app--battle">
       <div className="battle">
-        <div className={`shell has-film demo${playing ? '' : ' is-still'}`}>
-          <MapView focus={focus} anchor="center" panel="film">
-            <MapBoard
-              map={view.map}
-              scars={stage.scars}
-              fogged={fogged}
-              renderContent={(key) => {
-                const here = units.filter((u) => u.at === key);
-                const planes = here.filter(isPlane);
-                const troops = here.filter((u) => !isPlane(u));
-                return (
-                  <>
-                    {troops.length > 0 && (
-                      <span className="tile__units">
-                        {troops.map((u) => (
-                          <UnitToken key={u.id} sides={view.sides} unit={u} picked={false} />
-                        ))}
-                      </span>
-                    )}
-                    {planes.length > 0 && (
-                      <span className="tile__air">
-                        {planes.map((u) => (
-                          <UnitToken key={u.id} sides={view.sides} unit={u} picked={false} air />
-                        ))}
-                      </span>
-                    )}
-                  </>
-                );
-              }}
-            />
-            <FilmOverlay key={n} scene={scene} hit={hit} solo={solo} />
-            <canvas key={`c${n}`} ref={canvas} className="cinema" width={CINEMA_SIZE} height={CINEMA_SIZE} aria-hidden="true" />
-          </MapView>
-          <div className="overlay">
-            <header className="filmbar" data-inset="top">
+        <div className={`shell ${layout.className} has-film demo${playing ? '' : ' is-still'}`}>
+          <div className="shell__map">
+            <MapView focus={focus} anchor="center">
+              <MapBoard
+                map={view.map}
+                scars={stage.scars}
+                fogged={fogged}
+                renderContent={(key) => {
+                  const here = units.filter((u) => u.at === key);
+                  const planes = here.filter(isPlane);
+                  const troops = here.filter((u) => !isPlane(u));
+                  return (
+                    <>
+                      {troops.length > 0 && (
+                        <span className="tile__units">
+                          {troops.map((u) => (
+                            <UnitToken key={u.id} sides={view.sides} unit={u} picked={false} />
+                          ))}
+                        </span>
+                      )}
+                      {planes.length > 0 && (
+                        <span className="tile__air">
+                          {planes.map((u) => (
+                            <UnitToken key={u.id} sides={view.sides} unit={u} picked={false} air />
+                          ))}
+                        </span>
+                      )}
+                    </>
+                  );
+                }}
+              />
+              <FilmOverlay key={n} scene={scene} hit={hit} solo={solo} />
+              <canvas key={`c${n}`} ref={canvas} className="cinema" width={CINEMA_SIZE} height={CINEMA_SIZE} aria-hidden="true" />
+            </MapView>
+          </div>
+          <div className="shell__top">
+            <header className="filmbar">
               <span className="filmbar__time">Показ боя</span>
               <b className="filmbar__title" role="status">
                 {clips[index].title}
@@ -167,24 +171,28 @@ export function BattleDemo({ onClose }: { onClose: () => void }) {
                 ))}
               </div>
             </header>
-            <FilmPanel
-              demo
-              scenes={clips.map((c) => c.scene)}
-              index={index}
-              viewer="attacker"
-              first={clips[0].scene.before}
-              hit={hit}
-              short={false}
-              playing={playing}
-              speed={`${rate === 0.5 ? '½' : rate}×`}
-              solo={solo}
-              onSolo={setSolo}
-              onSeek={seek}
-              onPlay={toggle}
-              onSpeed={() => setRate(rate === 2 ? 0.5 : rate * 2)}
-              onClose={onClose}
-            />
           </div>
+          <section className="shell__dock" aria-label="Разбор эпизода">
+            <div className="dock__main">
+              <FilmPanel
+                demo
+                scenes={clips.map((c) => c.scene)}
+                index={index}
+                viewer="attacker"
+                first={clips[0].scene.before}
+                hit={hit}
+                short={false}
+                playing={playing}
+                speed={`${rate === 0.5 ? '½' : rate}×`}
+                solo={solo}
+                onSolo={setSolo}
+                onSeek={seek}
+                onPlay={toggle}
+                onSpeed={() => setRate(rate === 2 ? 0.5 : rate * 2)}
+                onClose={onClose}
+              />
+            </div>
+          </section>
         </div>
       </div>
     </div>

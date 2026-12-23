@@ -155,6 +155,18 @@
   }
 }
 
+/* Клетка под картой, которую несут: видно, куда она ляжет. */
+.tile.is-drop {
+  z-index: 5;
+  outline: 3px solid rgb(255 255 255 / 0.55);
+  outline-offset: -1px;
+}
+
+.tile.is-drop.is-target {
+  outline: 4px solid #fff;
+  background: rgb(255 233 163 / 0.45);
+}
+
 /* — Жетоны рот — */
 
 .tile__units {

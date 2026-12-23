@@ -24,7 +24,17 @@ export function forcesOf(game: GameState, side: Side): { field: number; reserve:
   return { field: game.units.filter((u) => u.side === side).length, reserve: waiting + cards.filter((id) => CARDS[id].type === 'unit').length };
 }
 
-/** Строка состояния поверх карты: чей ход, время, ресурсы, цель. */
+/** Подпись показателя: на узком экране — короче. */
+const Label = ({ children, short }: { children: string; short: string }) => (
+  <dt>
+    <span className="long">{children}</span>
+    <span className="short" aria-hidden="true">
+      {short}
+    </span>
+  </dt>
+);
+
+/** Строка состояния: чей ход, время, ресурсы, цель. */
 export function Hud({ game, view, who, actor, onMenu }: HudProps) {
   const side = view.viewer;
   const s = view.sides[side];
@@ -43,7 +53,7 @@ export function Hud({ game, view, who, actor, onMenu }: HudProps) {
   const foe = custom ? forcesOf(game, side === 'attacker' ? 'defender' : 'attacker') : null;
 
   return (
-    <header className="hud" data-inset="top">
+    <header className="hud">
       <div className="hud__lead">
         <span className={`hud__who hud__who--${actor}`}>{who}</span>
         <span className={`hud__weather hud__weather--${view.weather}`} title={WEATHER_NOTES[view.weather]}>
@@ -82,13 +92,15 @@ export function Hud({ game, view, who, actor, onMenu }: HudProps) {
               </>
             )}
           </dd>
-          <dt>{setup ? 'расстановка' : prep ? 'артподготовка' : `сутки · ${PHASE_NAMES[part].toLowerCase()}`}</dt>
+          <Label short={setup ? 'расст.' : prep ? 'арта' : PHASE_NAMES[part].toLowerCase()}>
+            {setup ? 'расстановка' : prep ? 'артподготовка' : `сутки · ${PHASE_NAMES[part].toLowerCase()}`}
+          </Label>
         </div>
         {setup ? (
           side === 'defender' && (
             <div className="stat" title="Очки укреплений: окопы, ДОТы, мины, заграждения">
               <dd>{fortPointsOf(game) - fortPointsUsed(game)}</dd>
-              <dt>укрепления</dt>
+              <Label short="укреп.">укрепления</Label>
             </div>
           )
         ) : prep ? (
@@ -103,7 +115,7 @@ export function Hud({ game, view, who, actor, onMenu }: HudProps) {
                 <IconSupply className="stat__icon" />
                 {s.supply}
               </dd>
-              <dt>снабжение</dt>
+              <Label short="снабж.">снабжение</Label>
             </div>
             <div className="stat" title="Приказы: движение, атака, огонь, вылет, инженерные работы">
               <dd>{s.orders}</dd>
@@ -117,7 +129,7 @@ export function Hud({ game, view, who, actor, onMenu }: HudProps) {
             <small>:</small>
             <span className="stat__def">{view.morale.defender}</span>
           </dd>
-          <dt>боевой дух</dt>
+          <Label short="дух">боевой дух</Label>
         </div>
         {custom ? (
           <div className="stat" title={`Атакующий побеждает, если в конце раунда держит ${o.cityNeed} опорных пункта из 3 — клетки с золотым жетоном`}>
@@ -164,8 +176,13 @@ export interface TurnBarProps {
   /** Сколько советов есть на этот ход. */
   tips: number;
   onNext: () => void;
-  onFit: () => void;
-  onAdvice: () => void;
+  /** Без этого свойства кнопки советов нет: они и так на виду. */
+  onAdvice?: () => void;
+  /** Рука закрыта панелью: вернуть её. cards — сколько в ней карт. */
+  onCards?: () => void;
+  cards: number;
+  /** Расстановка обороны: открыть укрепления; points — сколько очков осталось. */
+  forts?: { points: number; open: boolean; onToggle: () => void };
   onEndTurn: () => void;
   /** Отменить последний приказ; null — отменять нечего. Без этого свойства кнопки нет. */
   onUndo?: (() => void) | null;
@@ -173,8 +190,8 @@ export interface TurnBarProps {
   onReplay?: (() => void) | null;
 }
 
-/** Угол под большой палец: советы, вид карты, следующая готовая рота и конец хода. */
-export function TurnBar({ view, locked, over, ready, confirm, tips, onNext, onFit, onAdvice, onEndTurn, onUndo, onReplay }: TurnBarProps) {
+/** Кнопки хода: отмена, повтор, советы, следующая готовая рота и конец хода. */
+export function TurnBar({ view, locked, over, ready, confirm, tips, onNext, onAdvice, onCards, cards, forts, onEndTurn, onUndo, onReplay }: TurnBarProps) {
   const [armed, setArmed] = useState(false);
   const playing = view.phase === 'play';
   // Конец хода с готовыми ротами переспрашиваем: на сенсоре легко задеть кнопку.
@@ -188,7 +205,7 @@ export function TurnBar({ view, locked, over, ready, confirm, tips, onNext, onFi
 
   const label = over ? 'Партия окончена' : locked ? 'Ход бота…' : view.phase === 'setup' ? 'Готово' : view.phase === 'prep' ? 'Начать бой' : 'Завершить ход';
   return (
-    <div className={`turnbar${onUndo !== undefined ? ' turnbar--full' : ''}`}>
+    <div className="turnbar">
       {onUndo !== undefined && (
         <button type="button" className="iconbtn" onClick={() => onUndo?.()} disabled={!onUndo} aria-label="Отменить приказ" title="Отменить последний приказ">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -210,20 +227,37 @@ export function TurnBar({ view, locked, over, ready, confirm, tips, onNext, onFi
           </svg>
         </button>
       )}
-      <button type="button" className="iconbtn" onClick={onAdvice} aria-label="Советы на этот ход" title="Советы на этот ход">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z" />
-        </svg>
-        {tips > 0 && <b>{tips}</b>}
-      </button>
-      <button type="button" className="iconbtn" onClick={onFit} aria-label="Вся карта или ближе" title="Вся карта / ближе">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" />
-        </svg>
-      </button>
+      {onCards ? (
+        <button type="button" className="iconbtn" onClick={onCards} aria-label="К картам" title="Закрыть панель и вернуться к картам">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M8 7h10v13H8zM5 17V4h10" />
+          </svg>
+          {cards > 0 && <b>{cards}</b>}
+        </button>
+      ) : (
+        onAdvice && (
+          <button type="button" className="iconbtn" onClick={onAdvice} aria-label="Советы на этот ход" title="Советы на этот ход">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z" />
+            </svg>
+            {tips > 0 && <b>{tips}</b>}
+          </button>
+        )
+      )}
+      {forts && (
+        <button
+          type="button"
+          className={`iconbtn iconbtn--forts${forts.open ? ' is-active' : ''}`}
+          onClick={forts.onToggle}
+          aria-pressed={forts.open}
+          title="Окопы, ДОТы, мины и заграждения"
+        >
+          Укрепления <b>{forts.points}</b>
+        </button>
+      )}
       {playing && !locked && (
         <button type="button" className="iconbtn iconbtn--next" onClick={onNext} disabled={ready === 0} title="Показать следующую готовую роту">
-          Готовы <b>{ready}</b>
+          <span>Готовы</span> <b>{ready}</b>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M9 5l7 7-7 7" />
           </svg>

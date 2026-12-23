@@ -35,7 +35,7 @@ export function FilmBar({
   const { day, part } = timeOf(scenes[0].before);
   const last = scenes.length - 1;
   return (
-    <header className="filmbar" data-inset="top">
+    <header className="filmbar">
       <span className="filmbar__time">
         Сутки {day} · {PHASE_NAMES[part].toLowerCase()}
       </span>
@@ -145,6 +145,7 @@ function StrikeInfo({ scene, hit, solo, onSolo }: { scene: StrikeScene; hit: boo
           </li>
         ))}
       </ul>
+      {scene.fogNote && <p className="film__fog">{scene.fogNote}</p>}
     </>
   );
 }
@@ -288,7 +289,7 @@ export function FilmPanel({
       </div>
     );
   return (
-    <section className={`gpanel film${short ? ' film--short' : ''}`} aria-label="Показ хода" data-inset="panel">
+    <section className={`gpanel film${short ? ' film--short' : ''}`} aria-label="Показ хода">
       <div className="film__body" key={index}>
         {body}
       </div>

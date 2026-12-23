@@ -39,6 +39,7 @@ import { coordToKey, keyToCoord, neighbors } from '../engine/map';
 import type { FortId } from '../engine/types';
 import { hiddenRoles, previewCombat, type CombatPreview, type PlayerView, type ViewUnit } from '../engine/vision';
 import { WEATHER_NAMES, WEATHER_NOTES } from '../engine/random';
+import type { CardDrag } from './cardDrag';
 import { cardInfo } from './Hand';
 import { LogList } from './Log';
 import { art } from './art';
@@ -71,6 +72,8 @@ export interface GamePanelProps {
   cardTargets: number;
   cardBlock: string | null;
   onPlayCard: () => void;
+  /** Карту можно понести на поле и прямо из панели. */
+  drag: CardDrag;
   onDiscardCard: () => void;
   /** Ручная расстановка: вернуть выбранные роты на лавку; null — такой расстановки нет. */
   onRecall: (() => void) | null;
@@ -112,7 +115,7 @@ export interface GamePanelProps {
 export function GamePanel(props: GamePanelProps) {
   const { view, tileKey } = props;
   return (
-    <section className="gpanel" aria-label="Приказы" data-inset="panel">
+    <section className="gpanel" aria-label="Приказы">
       <div className="gpanel__body">
         {props.drawer === 'log' ? (
           <DrawerBlock title="Журнал" onClose={props.onClear}>
@@ -885,7 +888,7 @@ const CARD_AIM: Record<string, string> = {
   scouts: 'Выберите середину квадрата 3×3.',
 };
 
-function CardBlock({ game, view, uid, cardTarget, cardTargets, cardBlock, onPlayCard, onDiscardCard, onClear }: GamePanelProps & { uid: string }) {
+function CardBlock({ game, view, uid, cardTarget, cardTargets, cardBlock, onPlayCard, onDiscardCard, onClear, drag }: GamePanelProps & { uid: string }) {
   const side = view.active;
   const card = view.hand.find((c) => c.uid === uid);
   if (!card) return null;
@@ -909,7 +912,7 @@ function CardBlock({ game, view, uid, cardTarget, cardTargets, cardBlock, onPlay
   return (
     <section className="gpanel__cardsel">
       <div className="cardsel">
-        <div className="cardsel__card">
+        <div className="cardsel__card" {...(def.type === 'reaction' ? {} : drag.grip(card.uid, info, 'panel'))}>
           {def.type === 'unit' ? <UnitCard nation={view.sides[side].nation} role={def.unitId!} width={null} /> : <PlayCard cardId={card.cardId} cost={cost} />}
         </div>
         <div className="cardsel__text">

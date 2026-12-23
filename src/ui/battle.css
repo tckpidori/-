@@ -1,7 +1,7 @@
 /*
-  Экран боя, как в сенсорных стратегиях: карта — весь экран, остальное лежит поверх неё.
-  Сверху состояние, снизу рука и угол под большой палец, панель приказов — только когда нужна:
-  на широком экране справа, на узком — снизу вместо руки.
+  Экран боя: у карты своё место, на которое ничего не заходит, у приказов — своё.
+  Широкий экран — приказы справа от карты, высокий — под ней (layout.ts).
+  Размеры обеих частей не меняются от того, что открыто: карта под пальцем не прыгает.
 */
 
 .battle:not([hidden]) {
@@ -12,6 +12,7 @@
   --glass: rgb(16 23 19 / 0.84);
   --edge: 1px solid rgb(255 255 255 / 0.13);
   position: relative;
+  display: grid;
   height: 100%;
   /* clip, а не hidden: иначе браузер сам прокручивает экран к клетке в фокусе */
   overflow: clip;
@@ -19,27 +20,100 @@
   touch-action: manipulation;
 }
 
-.overlay {
+.shell.is-side {
+  --side: clamp(20rem, 29vw, 27rem);
+  grid-template: 'map top' auto 'map dock' minmax(0, 1fr) / minmax(0, 1fr) var(--side);
+}
+
+/* Карта квадратная, поэтому на телефоне ей отдана вся ширина, а всё, что ниже, — приказам. */
+.shell.is-stack {
+  --top: calc(5rem + env(safe-area-inset-top));
+  --dock: clamp(15.5rem, 100dvh - 100vw - var(--top), 27rem);
+  grid-template: 'top' var(--top) 'map' minmax(0, 1fr) 'dock' var(--dock) / minmax(0, 1fr);
+}
+
+@media (max-height: 740px) {
+  .shell.is-stack {
+    --top: calc(2.9rem + env(safe-area-inset-top));
+  }
+}
+
+.shell__top {
+  grid-area: top;
+  container: top / inline-size;
+  background: var(--surface);
+}
+
+.shell__map {
+  grid-area: map;
+  position: relative;
+  overflow: clip;
+}
+
+.shell__dock {
+  grid-area: dock;
+  container: dock / size;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+
+.is-side :is(.shell__top, .shell__dock) {
+  border-left: 1px solid var(--line);
+}
+
+.is-side .shell__top {
+  padding: max(0.5rem, env(safe-area-inset-top)) max(0.6rem, env(safe-area-inset-right)) 0.4rem 0.6rem;
+}
+
+.is-side .shell__dock {
+  padding-right: env(safe-area-inset-right);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.is-stack .shell__top {
+  display: grid;
+  align-items: center;
+  padding: env(safe-area-inset-top) 0.4rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.is-stack .shell__dock {
+  padding-bottom: env(safe-area-inset-bottom);
+  border-top: 1px solid var(--line);
+}
+
+/* Рука и открытая панель: рядом, если есть место, иначе по очереди. */
+.dock__main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.is-stack:not(.is-compact) .dock__main {
+  flex-direction: row;
+}
+
+.is-stack:not(.is-compact) .dock__main > * {
+  flex: 1 1 0;
+}
+
+/* Роту с поля держат над резервом: отпустишь — вернётся. */
+.shell__dock.is-drop::after {
+  content: 'Отпустите — рота вернётся в резерв';
   position: absolute;
   inset: 0;
-  z-index: 10;
+  z-index: 5;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
-  gap: 0.4rem;
-  padding: max(0.4rem, env(safe-area-inset-top)) max(0.5rem, env(safe-area-inset-right)) max(0.5rem, env(safe-area-inset-bottom))
-    max(0.5rem, env(safe-area-inset-left));
-  pointer-events: none;
-}
-
-/* Слои делят одну колонку: панель ложится поверх, а не раздвигает соседей. */
-.overlay > * {
-  grid-column: 1;
-}
-
-/* Сквозь сами слои карта доступна, нажимаются только кнопки и панели. */
-.overlay :is(button, .gpanel, .stat, .final-banner) {
-  pointer-events: auto;
+  place-items: center;
+  padding: 1rem;
+  font: 600 1.2rem / 1.2 var(--display);
+  text-align: center;
+  color: #fff;
+  background: rgb(40 34 14 / 0.9);
+  box-shadow: inset 0 0 0 3px var(--gold);
 }
 
 /* — Камера — */
@@ -53,6 +127,10 @@
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   cursor: grab;
+}
+
+.mapview.is-ordering .tile {
+  cursor: grabbing;
 }
 
 .mapview.is-moving,
@@ -86,6 +164,14 @@
     0 0 3px #000,
     0 0 6px #000;
   pointer-events: none;
+}
+
+/* «Вся карта» — только пока карта приближена. */
+.mapview__fit {
+  position: absolute;
+  right: 0.5rem;
+  bottom: 0.5rem;
+  z-index: 9;
 }
 
 /* Стрелка приказа за пальцем */
@@ -134,27 +220,39 @@
 
 .hud {
   display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
   align-items: center;
-  gap: 0.4rem;
 }
 
 .hud__lead {
+  flex: 1;
   display: flex;
-  align-items: center;
   gap: 0.35rem;
+  align-items: center;
+  overflow: hidden;
+}
+
+.hud__who,
+.hud__weather,
+.hud__effect {
+  display: flex;
+  flex: none;
+  gap: 0.35rem;
+  align-items: center;
+  height: 2.5rem;
+  padding: 0 0.6rem;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  border-radius: 0.5rem;
 }
 
 .hud__who {
-  display: grid;
-  align-items: center;
-  height: 2.75rem;
-  padding: 0 0.8rem;
+  padding: 0 0.75rem;
+  font-size: 1rem;
   font-weight: 700;
-  white-space: nowrap;
   color: #fff;
   background: var(--side-attacker);
-  border-radius: 0.6rem;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.45);
 }
 
 .hud__who--defender {
@@ -162,43 +260,45 @@
 }
 
 .hud__weather {
-  display: grid;
-  align-items: center;
-  height: 2.75rem;
-  padding: 0 0.7rem;
-  font-size: 0.85rem;
-  white-space: nowrap;
   color: #cfdacf;
-  background: var(--glass);
-  border: var(--edge);
-  border-radius: 0.6rem;
+  background: var(--raised);
 }
 
 .hud__weather--rain,
 .hud__weather--fog {
-  color: #b9d4ee;
-  border-color: #47698a;
+  color: #cfe4f8;
+  background: #2b4256;
+}
+
+/* Сыгранные карты действуют до конца хода. */
+.hud__effect {
+  flex-shrink: 1;
+  font-weight: 600;
+  color: #ffe2a0;
+  background: rgb(58 40 12 / 0.92);
+  box-shadow: inset 0 0 0 1px var(--gold);
+}
+
+/* Пока карта действует, её плашка важнее погоды: места на обе нет. */
+.hud__lead:has(.hud__effect) .hud__weather:not(.hud__forces) {
+  display: none;
 }
 
 .hud__stats {
+  order: 3;
+  flex: 1 0 100%;
   display: flex;
-  margin: 0 auto;
-  background: var(--glass);
-  border: var(--edge);
-  border-radius: 0.6rem;
+  justify-content: space-between;
+  margin: 0;
 }
 
 .stat {
+  flex: 0 1 auto;
   display: grid;
   justify-items: center;
   align-content: center;
-  min-width: 4.4rem;
-  height: 2.65rem;
-  padding: 0 0.6rem;
-}
-
-.stat + .stat {
-  border-left: 1px solid rgb(255 255 255 / 0.09);
+  height: 2.4rem;
+  padding: 0 0.35rem;
 }
 
 .stat dd {
@@ -223,6 +323,20 @@
   color: var(--muted);
 }
 
+.stat dt .short {
+  display: none;
+}
+
+@container top (max-width: 25.5rem) {
+  .stat dt .long {
+    display: none;
+  }
+
+  .stat dt .short {
+    display: inline;
+  }
+}
+
 .stat__icon {
   align-self: center;
   width: 0.8em;
@@ -244,15 +358,16 @@
 
 .stat--night {
   background: #1a2140;
-  border-radius: 0.55rem 0 0 0.55rem;
+  border-radius: 0.45rem;
 }
 
 .hud__menu {
   width: 2.75rem;
-  height: 2.75rem;
+  height: 2.5rem;
+  min-height: 2.5rem;
   padding: 0;
-  background: var(--glass);
-  border: var(--edge);
+  background: var(--raised);
+  border: 0;
 }
 
 .hud__menu svg {
@@ -260,91 +375,190 @@
   height: 1.4rem;
 }
 
-/* Узко — показатели отдельной строкой во всю ширину. */
-@media (max-width: 700px) {
-  .hud {
-    flex-wrap: wrap;
-    justify-content: space-between;
-  }
-
-  .hud__stats {
-    order: 3;
-    flex: 1 0 100%;
-  }
-
-  .stat {
-    flex: 1 1 auto;
-    min-width: 0;
-    height: 2.4rem;
-    padding: 0 0.2rem;
-  }
-
-  .stat dd {
-    font-size: 1.1rem;
-  }
-
-  .stat dt {
-    font-size: 0.68rem;
-  }
+.is-stack .hud {
+  gap: 0.2rem 0.35rem;
 }
 
-@media (max-width: 380px) {
-  .stat dt {
-    font-size: 0.6rem;
-  }
+.is-stack :is(.hud__who, .hud__weather, .hud__effect, .hud__menu) {
+  height: 2.25rem;
+  min-height: 2.25rem;
 }
 
-/* — Последнее событие и подсказка — */
-
-.ticker {
-  grid-row: 2;
-  justify-self: start;
-  display: grid;
-  justify-items: start;
-  gap: 0.25rem;
-  max-width: min(30rem, 100%);
-  font-size: 0.85rem;
-  line-height: 1.3;
+.is-stack .stat {
+  height: 2.25rem;
 }
 
-.ticker__last span {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-}
-
-.ticker__last {
-  padding: 0.3rem 0.65rem;
-  text-align: left;
-  color: #e3eadf;
-  background: rgb(16 23 19 / 0.72);
-  border: 0;
-  border-radius: 0.5rem;
-  cursor: pointer;
-}
-
-.ticker__hint {
-  padding: 0.3rem 0.65rem;
-  color: var(--hint-text);
-  background: rgb(38 35 20 / 0.82);
-  border-radius: 0.5rem;
-}
-
-.has-panel .ticker__hint {
+/* Телефон боком: каждая строка на счету. */
+.is-low .hud__weather:not(.hud__forces) {
   display: none;
 }
 
+.is-low .hud {
+  gap: 0.15rem 0.35rem;
+}
+
+.is-low :is(.hud__who, .hud__weather, .hud__effect, .hud__menu) {
+  height: 2.1rem;
+  min-height: 2.1rem;
+}
+
+.is-low .stat {
+  height: 2.1rem;
+}
+
+.is-low .stat dd {
+  font-size: 1.05rem;
+}
+
+.is-low .shell__top {
+  padding-block: max(0.35rem, env(safe-area-inset-top)) 0.15rem;
+}
+
+/* Невысокий телефон: чей ход, показатели и меню — в одну строку. */
+@media (max-height: 740px) {
+  .is-stack .hud {
+    flex-wrap: nowrap;
+  }
+
+  .is-stack.is-compact .hud__lead {
+    flex: none;
+  }
+
+  .is-stack.is-compact :is(.hud__weather, .hud__effect) {
+    display: none;
+  }
+
+  .is-stack .hud__who {
+    height: 2.3rem;
+    padding: 0 0.5rem;
+    font-size: 0.85rem;
+  }
+
+  .is-stack .hud__stats {
+    order: 0;
+    flex: 1;
+    justify-content: space-around;
+  }
+
+  .is-stack .stat {
+    padding: 0 0.15rem;
+  }
+
+  .is-stack .hud__menu {
+    width: 2.5rem;
+    height: 2.3rem;
+    min-height: 2.3rem;
+  }
+}
+
+/* — Последнее событие и подсказка над рукой — */
+
+.ticker {
+  flex: none;
+  display: grid;
+  gap: 0.1rem;
+  width: 100%;
+  padding: 0.35rem 0.6rem 0.2rem;
+  font-size: 0.8rem;
+  line-height: 1.3;
+  text-align: left;
+  color: #d5dccf;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.ticker span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ticker .ticker__hint {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  color: var(--hint-text);
+}
+
+/* Места на две строки нет: подсказка важнее того, что игрок и так видел. */
+@container dock (max-height: 19rem) {
+  .ticker:has(.ticker__hint) .ticker__last {
+    display: none;
+  }
+
+  .ticker .ticker__hint {
+    display: block;
+    white-space: nowrap;
+  }
+}
+
+.is-low .ticker {
+  padding-top: 0;
+}
+
+/* — Сводка: свободное место блока приказов — */
+
+.brief {
+  flex: 1;
+  min-height: 0;
+  padding: 0.5rem 0.75rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 0.88rem;
+  line-height: 1.4;
+  color: #c3cfc4;
+}
+
+.brief > * + * {
+  margin-top: 0.5rem;
+}
+
+.brief__main {
+  font-size: 1rem;
+  color: var(--text);
+}
+
+.brief ol {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0;
+  margin: 0.25rem 0 0;
+  list-style: none;
+}
+
+.brief__log {
+  display: block;
+  padding: 0.35rem 0 0;
+  font: 500 1rem / 1.3 var(--display);
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--line);
+  text-underline-offset: 0.25em;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.brief__log:hover {
+  text-decoration-color: var(--gold);
+}
+
+/* — Короткие сообщения: единственное, что ложится на карту, и само исчезает — */
+
 .toast {
   position: absolute;
-  top: 7.5rem;
+  bottom: 0.6rem;
   left: 50%;
   z-index: 31;
-  max-width: min(26rem, 92%);
+  width: max-content;
+  max-width: min(26rem, 94%);
   padding: 0.55rem 0.9rem;
   font-size: 0.95rem;
   font-weight: 500;
   color: var(--warn-text);
+  pointer-events: none;
   background: var(--warn-bg);
   border-radius: 0.6rem;
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.6);
@@ -352,29 +566,20 @@
 }
 
 .final-banner {
-  grid-row: 3;
-  align-self: start;
-  justify-self: center;
+  flex: none;
   padding: 0.6rem 0.9rem;
   font-weight: 600;
   background: #3a3115;
-  border-radius: 0.6rem;
 }
 
-/* — Низ экрана: рука и угол под большой палец — */
-
-.tray {
-  grid-row: 4;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.6rem;
-  align-items: end;
-}
+/* — Кнопки хода — */
 
 .turnbar {
-  display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr);
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
   gap: 0.4rem;
+  padding: 0.45rem 0.6rem 0.6rem;
 }
 
 .iconbtn {
@@ -389,7 +594,7 @@
   font-size: 0.9rem;
   font-weight: 600;
   color: var(--text);
-  background: var(--glass);
+  background: var(--raised);
   border: var(--edge);
   border-radius: 0.6rem;
   cursor: pointer;
@@ -405,7 +610,7 @@
   stroke-linejoin: round;
 }
 
-.iconbtn > b:not(.iconbtn--next b) {
+.iconbtn:not(.iconbtn--next, .iconbtn--forts) > b {
   position: absolute;
   top: -0.35rem;
   right: -0.35rem;
@@ -420,25 +625,29 @@
 }
 
 .iconbtn--next {
+  flex: 1 0 auto;
   padding: 0 0.5rem 0 0.8rem;
 }
 
-.iconbtn--next b {
+:is(.iconbtn--next, .iconbtn--forts) b {
   font: 600 1.15rem / 1 var(--display);
   color: var(--gold);
 }
 
+.iconbtn--forts {
+  flex: 0 1 auto;
+  padding: 0 0.7rem;
+}
+
 .iconbtn:disabled {
-  color: var(--muted);
+  color: #6d7f73;
   cursor: default;
 }
 
 .turnbar__end {
-  grid-column: 1 / -1;
-  min-width: 13.5rem;
-  min-height: 3.4rem;
+  flex: 1 0 100%;
+  min-height: 3.2rem;
   font-size: 1.1rem;
-  box-shadow: 0 3px 12px rgb(0 0 0 / 0.5);
 }
 
 .turnbar__end:disabled {
@@ -454,21 +663,80 @@
   border-color: var(--danger);
 }
 
+/* Телефон: всё в одну строку. */
+:is(.is-stack, .is-low) .turnbar {
+  flex-wrap: nowrap;
+  padding: 0.4rem 0.5rem 0.5rem;
+}
+
+:is(.is-stack, .is-low) .iconbtn--next {
+  flex: 0 0 auto;
+}
+
+:is(.is-stack, .is-low) .turnbar__end {
+  flex: 1 1 0;
+  min-height: 2.75rem;
+  padding: 0.2rem 0.4rem;
+  font-size: 1rem;
+  line-height: 1.15;
+}
+
+.is-stack .iconbtn--next {
+  padding: 0 0.35rem 0 0.6rem;
+}
+
+.is-low .iconbtn--next {
+  padding: 0 0.2rem 0 0.5rem;
+}
+
+.is-low .iconbtn--next span {
+  display: none;
+}
+
+@media (max-width: 380px) {
+  .is-stack .iconbtn--next span {
+    display: none;
+  }
+
+  .is-stack .iconbtn--forts {
+    padding: 0 0.5rem;
+  }
+
+  .bench__actions .btn {
+    padding: 0.2rem 0.45rem;
+    font-size: 0.78rem;
+  }
+
+  .bench__word {
+    display: none;
+  }
+}
+
+.is-low .bench__word {
+  display: none;
+}
+
+.is-low .bench__actions .btn {
+  padding: 0.2rem 0.45rem;
+  font-size: 0.78rem;
+}
+
+.iconbtn--forts.is-active {
+  background: var(--gold-soft);
+  border-color: var(--gold);
+}
+
+.is-low .turnbar__end {
+  font-size: 0.9rem;
+}
+
 /* — Панель приказов — */
 
 .gpanel {
-  grid-row: 2 / 4;
-  grid-column: 1;
-  align-self: end;
-  justify-self: end;
+  flex: 1;
   display: flex;
   flex-direction: column;
-  width: 23rem;
-  max-height: 100%;
-  background: var(--surface);
-  border: var(--edge);
-  border-radius: 0.9rem;
-  box-shadow: 0 8px 28px rgb(0 0 0 / 0.55);
+  min-height: 0;
   overflow: hidden;
   animation: panel-in 0.16s ease-out;
 }
@@ -480,7 +748,7 @@
 }
 
 .gpanel__body {
-  flex: 0 1 auto;
+  flex: 1;
   min-height: 0;
   padding: 0.65rem 0.75rem 0;
   overflow-y: auto;
@@ -1054,13 +1322,24 @@
   font-weight: 700;
 }
 
-/* — Рука: карты лежат прямо на поле боя — */
+/* — Рука: все карты видны сразу, без прокрутки — */
 
 .hand {
-  --card-w: 7.2rem;
-  --card-h: 9.6rem;
-  display: grid;
-  gap: 0.15rem;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.3rem 0.6rem 0.1rem;
+}
+
+.is-side .hand {
+  border-top: 1px solid var(--line);
+}
+
+/* Под картой рука занимает всё, что ей дали, и делит высоту между рядами. */
+:is(.is-stack, .is-low) .hand {
+  flex: 1 1 0;
+  min-height: 0;
 }
 
 /* В чужой ход гаснет всё, кроме ответов на атаку: сейчас как раз их время. */
@@ -1078,19 +1357,14 @@
   display: flex;
   gap: 0.5rem;
   align-items: baseline;
-  justify-self: center;
-  padding: 0.05rem 0.6rem;
-  background: rgb(16 23 19 / 0.72);
-  border-radius: 0.5rem;
 }
 
 .hand__head h2 {
-  font: 600 0.85rem / 1.2 var(--display);
-  text-transform: uppercase;
+  font: 600 0.95rem / 1.2 var(--display);
 }
 
 .hand__head p {
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   color: #c3cfc4;
 }
 
@@ -1104,68 +1378,75 @@
 }
 
 .hand__empty {
-  justify-self: center;
   font-size: 0.85rem;
   color: var(--muted);
 }
 
+/* Четыре карты в ряд, а если их больше восьми — пять. */
 .hand__cards {
-  display: flex;
-  justify-content: safe center;
+  --card-min: min(21.5cqw, 5.2rem);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--card-min), 1fr));
+  grid-auto-rows: clamp(5.4rem, 14dvh, 8.6rem);
+  gap: 0.45rem;
+  align-self: center;
+  width: 100%;
+  max-width: calc(var(--n) * 7.8rem);
+  padding: 0.3rem 0 0.2rem;
   margin: 0;
-  padding: 0.6rem 0.6rem 0;
   list-style: none;
 }
 
-/* Карт много — ложатся внахлёст, а не уезжают в прокрутку. */
-.hand__cards li {
-  position: relative;
-  flex: 0 1 calc(var(--card-w) + 0.45rem);
-  min-width: 2.6rem;
+.hand__cards.is-many {
+  --card-min: min(16.5cqw, 4.2rem);
 }
 
-.hand__cards li:last-child {
-  flex-shrink: 0;
+:is(.is-stack, .is-low) .hand__cards {
+  flex: 1;
+  grid-auto-rows: minmax(0, 9rem);
+  align-content: center;
+  min-height: 0;
 }
 
 .hcard {
   --cat: var(--cat-tactic);
   position: relative;
+  container: hcard / size;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  width: var(--card-w);
-  height: var(--card-h);
+  width: 100%;
+  height: 100%;
   padding: 0;
   text-align: left;
   color: #fff;
   touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
   background: linear-gradient(170deg, color-mix(in srgb, var(--cat) 80%, #000), color-mix(in srgb, var(--cat) 28%, #101010)) center 25% / cover;
   border: 0;
   border-top: 4px solid var(--cat);
   border-radius: 0.45rem;
   box-shadow: 0 2px 6px rgb(0 0 0 / 0.6);
-  cursor: pointer;
-  transition: transform 0.12s ease;
+  cursor: grab;
 }
 
-/* Под мышью карта поднимается и растёт: текст читается без нажатия. */
 @media (hover: hover) {
-  .hand__cards li:hover {
-    z-index: 5;
-  }
-
   .hcard:hover {
-    transform: translateY(-0.9rem) scale(1.16);
-    transform-origin: bottom center;
+    filter: brightness(1.18);
   }
 }
 
 .hcard.is-selected {
-  transform: translateY(-0.6rem);
   box-shadow:
     0 0 0 3px var(--gold),
     0 4px 10px rgb(0 0 0 / 0.7);
+}
+
+/* Карту взяли: на её месте остаётся тень. */
+.is-carrying .hcard.is-selected {
+  opacity: 0.35;
 }
 
 .hcard.is-blocked {
@@ -1204,7 +1485,7 @@
 
 .hcard__cost {
   position: absolute;
-  top: -0.55rem;
+  top: -0.5rem;
   left: -0.25rem;
   z-index: 1;
   display: grid;
@@ -1298,179 +1579,115 @@
 .hcard--ghost {
   position: fixed;
   z-index: 60;
-  width: 6rem;
-  height: 8rem;
-  opacity: 0.92;
+  width: 5.4rem;
+  height: 7rem;
+  opacity: 0.88;
   pointer-events: none;
-  transform: translate(-50%, -80%) rotate(-3deg);
+  /* над пальцем: клетка под ним должна быть видна */
+  transform: translate(-50%, -108%) rotate(-3deg);
   box-shadow: 0 10px 24px rgb(0 0 0 / 0.7);
 }
 
-/* Невысокий экран (телефон боком): карты ниже, панель во всю высоту справа. */
-@media (max-height: 560px) {
-  .hand {
-    --card-w: 5.6rem;
-    --card-h: 4.7rem;
-  }
+.is-carrying {
+  cursor: grabbing;
+}
 
-  .hand__head,
-  .hcard__short,
-  .hcard__ribbon,
-  .bench__note {
-    display: none;
-  }
-
+/* Чем ниже карта, тем меньше на ней текста: полный — в панели по нажатию. */
+@container hcard (max-height: 7.6rem) {
   .hcard__foot {
-    padding: 0.8rem 0.3rem 0.3rem;
+    gap: 0.15rem;
+    padding: 1rem 0.35rem 0.35rem;
   }
 
   .hcard__title {
-    font-size: 0.78rem;
-  }
-
-  .hcard__nums {
-    gap: 0.3rem;
-    font-size: 0.8rem;
-  }
-
-  .turnbar__end {
-    min-height: 2.75rem;
-    min-width: 11.5rem;
-    font-size: 1rem;
-  }
-
-  .stat {
-    min-width: 3.7rem;
-  }
-
-  /* Журнал и подсказка — в поле слева от карты. */
-  .ticker {
-    max-width: 11.5rem;
-    font-size: 0.8rem;
-  }
-
-  .gpanel .tilehead {
-    margin-bottom: 0.3rem;
-  }
-
-  .gpanel__attack .forecast {
-    padding: 0.4rem 0.6rem;
-  }
-
-  .gpanel__actions .btn {
-    min-height: 2.6rem;
-    padding-inline: 0.6rem;
-    font-size: 0.95rem;
-    white-space: nowrap;
-  }
-}
-
-@media (max-height: 560px) and (min-width: 600px) {
-  .gpanel {
-    grid-row: 2 / 5;
-    width: 19.5rem;
-  }
-
-  .has-panel:not(.is-setup) .turnbar {
-    visibility: hidden;
-  }
-
-  .has-panel .hand {
-    margin-right: 6.5rem;
-  }
-
-  .is-setup .gpanel {
-    grid-row: 2 / 4;
-  }
-}
-
-/* Узкий или высокий экран: панель — снизу вместо руки. */
-@media (max-width: 599px), (max-aspect-ratio: 1 / 1) {
-  .tray {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .turnbar {
-    order: -1;
-    grid-template-columns: auto auto auto minmax(0, 1fr);
-  }
-
-  .turnbar__end {
-    grid-column: auto / -1;
-    min-width: 0;
-    min-height: 2.75rem;
-    padding-inline: 0.5rem;
-    font-size: 1rem;
-  }
-
-  .gpanel {
-    grid-row: 3 / 5;
-    justify-self: stretch;
-    width: auto;
-    max-height: 26rem;
-  }
-
-  .has-panel .hand,
-  .has-panel:not(.is-setup) .turnbar {
-    display: none;
-  }
-
-  .is-setup .gpanel {
-    grid-row: 3;
-  }
-}
-
-@media (max-width: 599px) {
-  .ticker__last span {
-    -webkit-line-clamp: 1;
-  }
-
-  .hand {
-    --card-w: 6.1rem;
-    --card-h: 8rem;
-  }
-
-  .hcard__foot {
-    padding: 1rem 0.3rem 0.35rem;
-  }
-
-  .hcard__title {
-    font-size: 0.8rem;
+    font-size: 0.82rem;
   }
 
   .hcard__short {
-    font-size: 0.68rem;
+    font-size: 0.7rem;
     line-height: 1.15;
   }
 
   .hcard__nums {
     gap: 0.35rem;
-    font-size: 0.82rem;
+    font-size: 0.85rem;
   }
+}
 
-  /* Карт много: палец прокручивает ряд, а не ловит узкие полоски. */
-  .hand__cards {
-    justify-content: safe center;
-    padding-top: 0.85rem;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
-  }
-
-  .hand__cards li {
-    flex-shrink: 0;
-  }
-
-  .hcard {
-    touch-action: pan-x;
-  }
-
-  .hand__decks {
+@container hcard (max-height: 6rem) {
+  .hcard__short,
+  .hcard__ribbon {
     display: none;
   }
 
-  .hand__cards {
-    padding-inline: 0.2rem;
+  .hcard__foot {
+    padding-top: 0.7rem;
+  }
+
+  .hcard__title {
+    font-size: 0.76rem;
+  }
+}
+
+@container hcard (max-height: 4.8rem) {
+  .hcard__count {
+    right: -0.25rem;
+    left: auto;
+  }
+}
+
+@container hcard (max-width: 5.6rem) {
+  .hcard__nums {
+    gap: 0.25rem;
+    font-size: 0.78rem;
+  }
+
+  .hcard__nums svg {
+    width: 0.8rem;
+    height: 0.8rem;
+  }
+}
+
+.is-low .hand {
+  gap: 0.1rem;
+}
+
+.is-low .hand__head {
+  display: none;
+}
+
+/* — Низкий блок приказов: телефон — */
+
+@container dock (max-height: 27rem) {
+  .gpanel__body {
+    padding: 0.45rem 0.6rem 0;
+  }
+
+  .gpanel__attack .forecast,
+  .forecast {
+    margin-top: 0.45rem;
+    padding: 0.4rem 0.6rem;
+  }
+
+  .gpanel__actions {
+    margin-top: 0.4rem;
+    padding: 0.4rem 0 0.5rem;
+  }
+
+  .gpanel__actions:last-child,
+  .gpanel__body > :last-child .gpanel__actions:last-child {
+    padding-bottom: 0.5rem;
+  }
+
+  .gpanel__actions .btn {
+    min-height: 2.75rem;
+    padding-inline: 0.6rem;
+    font-size: 0.95rem;
+    white-space: nowrap;
+  }
+
+  .tilehead--sticky {
+    top: -0.45rem;
   }
 }
 
@@ -1678,16 +1895,27 @@ label.sheet__row > span {
   background: linear-gradient(rgb(10 15 12 / 0.15), rgb(10 15 12 / 0.75) 60%);
 }
 
-@media (min-aspect-ratio: 6 / 5) and (min-width: 700px) {
-  .handover--react {
-    place-items: center end;
-    padding: 1rem;
-    background: linear-gradient(90deg, rgb(10 15 12 / 0.15), rgb(10 15 12 / 0.75) 60%);
-  }
+.is-side .handover--react {
+  place-items: center end;
+  padding: 0;
+  background: linear-gradient(90deg, rgb(10 15 12 / 0.1), rgb(10 15 12 / 0.55) 70%);
+}
 
-  .handover--react .react {
-    width: min(31rem, 100%);
-  }
+.is-side .handover--react .react {
+  width: var(--side);
+  max-height: 100%;
+  overflow-y: auto;
+  border-radius: 0;
+}
+
+.is-stack .handover--react {
+  padding: 0;
+}
+
+.is-stack .handover--react .react {
+  max-height: max(21rem, 100dvh - var(--top) - 100vw);
+  overflow-y: auto;
+  border-radius: 0.9rem 0.9rem 0 0;
 }
 
 .react {
@@ -1806,15 +2034,16 @@ label.sheet__row > span {
 }
 
 .react__skip {
+  position: sticky;
+  bottom: 0;
   width: 100%;
+  box-shadow: 0 0 0 0.6rem var(--surface);
 }
 
-/* Телефон: окно реакции сжато, чтобы над ним осталась карта с атакованной клеткой. */
-@media (max-width: 640px) {
+/* Телефон, в том числе боком: окно реакции сжато, чтобы атакованная клетка осталась видна. */
+@media (max-width: 640px), (max-height: 560px) {
   .react {
-    max-height: 68dvh;
     padding: 0.75rem 0.85rem 0.85rem;
-    overflow-y: auto;
   }
 
   .react h2 {
@@ -2027,29 +2256,20 @@ label.sheet__row > span {
   font: 600 1.05rem / 1 var(--display);
 }
 
-@media (max-width: 640px) {
+@container top (max-width: 25.5rem) {
   .hud__forces small {
     display: none;
   }
-
-  .hud__lead .hud__weather {
-    padding: 0 0.5rem;
-  }
 }
 
-/* — Ручная расстановка: роты ждут внизу экрана — */
+/* — Ручная расстановка: роты в резерве — */
 
 .bench__head {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem 0.9rem;
+  gap: 0.3rem 0.6rem;
   align-items: center;
-  justify-self: center;
-  max-width: 100%;
-  padding: 0.4rem 0.75rem;
-  background: rgb(16 23 19 / 0.88);
-  border: var(--edge);
-  border-radius: 0.6rem;
+  justify-content: space-between;
 }
 
 .bench__count {
@@ -2059,21 +2279,20 @@ label.sheet__row > span {
 }
 
 .bench__count b {
-  font-size: 1.35rem;
+  font-size: 1.25rem;
   color: var(--gold);
-}
-
-.bench__note {
-  font-size: 0.85rem;
-  line-height: 1.3;
-  color: #d5dccf;
 }
 
 .bench__actions {
   display: flex;
-  flex-wrap: wrap;
   gap: 0.35rem;
-  pointer-events: auto;
+}
+
+.bench__actions .btn {
+  min-height: 2.2rem;
+  padding: 0.2rem 0.6rem;
+  font-size: 0.82rem;
+  white-space: nowrap;
 }
 
 .btn--small {
@@ -2087,39 +2306,6 @@ label.sheet__row > span {
   border-color: var(--gold);
 }
 
-/* — Действующие карты рядом с «Ваш ход» — */
-
-.hud__effect {
-  display: grid;
-  align-items: center;
-  height: 2.75rem;
-  padding: 0 0.7rem;
-  font-size: 0.85rem;
-  font-weight: 600;
-  white-space: nowrap;
-  color: #ffe2a0;
-  background: rgb(58 40 12 / 0.92);
-  border: 1px solid var(--gold);
-  border-radius: 0.6rem;
-}
-
-@media (max-width: 700px) {
-  .hud {
-    align-items: flex-start;
-  }
-
-  .hud__lead {
-    flex: 1 1 0;
-    flex-wrap: wrap;
-    min-width: 0;
-  }
-
-  .hud__effect {
-    height: 1.9rem;
-    font-size: 0.75rem;
-  }
-}
-
 /* — Выбранная карта в панели — */
 
 .cardsel {
@@ -2127,6 +2313,20 @@ label.sheet__row > span {
   display: grid;
   grid-template-columns: var(--card-w) minmax(0, 1fr);
   gap: 0.8rem;
+}
+
+/* Тесный блок: картинка меньше, чтобы текст и кнопки были видны сразу. */
+:is(.is-low, .is-stack.is-compact) .cardsel {
+  --card-w: 7.2rem;
+  gap: 0.65rem;
+}
+
+.cardsel__card {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  cursor: grab;
 }
 
 .cardsel__text {
@@ -2184,13 +2384,6 @@ label.sheet__row > span {
 
 .gpanel__do--air b {
   color: #a9dcff;
-}
-
-@media (max-width: 599px) {
-  .cardsel {
-    --card-w: 7.6rem;
-    gap: 0.65rem;
-  }
 }
 
 /* — Чем усилить атаку: карта из руки или истребитель — */
@@ -2345,32 +2538,5 @@ label.sheet__row > span {
 @media (prefers-reduced-motion: reduce) {
   .cardflash {
     animation: none;
-  }
-}
-
-/* — Угол приказов с отменой и повтором: значки в ряд, под ними — готовые роты и конец хода — */
-
-.turnbar--full {
-  display: flex;
-  flex-wrap: wrap;
-  width: 14rem;
-}
-
-.turnbar--full .iconbtn {
-  flex: 1 0 2.75rem;
-}
-
-.turnbar--full :is(.iconbtn--next, .turnbar__end) {
-  flex: 1 0 100%;
-  min-width: 0;
-}
-
-@media (max-width: 599px), (max-aspect-ratio: 1 / 1) {
-  .turnbar--full {
-    width: auto;
-  }
-
-  .turnbar--full .iconbtn--next {
-    flex: 2 0 8rem;
   }
 }

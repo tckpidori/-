@@ -4,6 +4,7 @@ import { CARDS } from '../data/cards';
 import { RULES } from '../data/rules';
 import { TERRAIN } from '../data/terrain';
 import {
+  airfieldAt,
   applyAction,
   attackTargets,
   canAttack,
@@ -16,6 +17,7 @@ import {
   fireTargets,
   fortBlock,
   fortPointsOf,
+  fortPointsUsed,
   groundAt,
   isAircraft,
   moveTargets,
@@ -37,6 +39,7 @@ import {
   type NewGameOptions,
   type Patrol,
   type Scar,
+  type Unit,
 } from '../engine/game';
 import { coordToKey, keyToCoord, neighbors } from '../engine/map';
 import { suppliedTiles } from '../engine/supply';
@@ -54,11 +57,13 @@ import { adviceFor, GamePanel } from './GamePanel';
 import { Flipped } from './orient';
 import { shotOf } from './shots';
 import { play, setSoundOn, soundOn } from './sound';
-import { Ticker } from './Log';
+import { Brief, Ticker } from './Log';
+import { useLayout } from './layout';
+import { useCardDrag, type DragSource } from './cardDrag';
 import { BattleMenu, Hud, SPEEDS, TurnBar, type SpeedId } from './Hud';
 import { UnitToken, type TokenMove } from './UnitToken';
 import { CardGallery } from './CardGallery';
-import { BenchHand, benchKeyOf, Hand } from './Hand';
+import { BenchHand, benchKeyOf, benchNote, cardInfo, Hand } from './Hand';
 import { NO_TARGET, verdictOf } from './cardPlay';
 import { PlayCard } from './PlayCard';
 import { StartMenu, type Bots } from './StartMenu';
@@ -252,9 +257,17 @@ export function Battle({
   const [sortieTarget, setSortieTarget] = useState<string | null>(null);
   const [patrolHover, setPatrolHover] = useState<Patrol | null>(null);
   const [drawer, setDrawer] = useState<'log' | 'advice' | null>(null);
-  const [fitRequest, setFitRequest] = useState(0);
-  /** Карту из руки сейчас несут на поле: панель не должна закрывать клетки. */
-  const [carrying, setCarrying] = useState(false);
+  /** Карту сейчас несут на поле: из руки или из открытой панели. */
+  const [carrying, setCarrying] = useState<DragSource | null>(null);
+  /** Клетка под картой, которую несут. */
+  const [dropKey, setDropKey] = useState<string | null>(null);
+  /** Роты, которых палец тянет по карте. */
+  const pulled = useRef<string[]>([]);
+  const [pulling, setPulling] = useState(false);
+  /** Расстановка: роту с поля держат над резервом. */
+  const [overDock, setOverDock] = useState(false);
+  const dock = useRef<HTMLElement>(null);
+  const layout = useLayout();
   // Куда смотреть камере: выбранная клетка, удар, ход бота.
   const [focus, setFocus] = useState<Focus | null>(null);
   const lookAt = (key: string, margin?: number) => setFocus((f) => ({ key, margin, n: (f?.n ?? 0) + 1 }));
@@ -668,11 +681,7 @@ export function Battle({
       }
       if (benchUnit) return relocateTargets(game, benchUnit.id);
       if (picked.length === 0) return new Set<string>();
-      // Куда можно переставить всю выбранную группу.
-      const sets = picked.map((id) => relocateTargets(game, id));
-      return new Set(
-        [...sets[0]].filter((k) => sets.every((s) => s.has(k)) && TERRAIN[tileOf(game, k).terrain].capacity - groundAt(game, k).length >= picked.length),
-      );
+      return moveInSetup(picked);
     }
     if (!playing) return new Set<string>();
     if (card) {
@@ -768,43 +777,129 @@ export function Battle({
     setError(null);
   }
 
-  /** Чем станет приказ выбранным ротам или карте на этой клетке. */
-  function orderKind(key: string): DragTone | null {
-    if (!playing && game.phase !== 'prep') return null;
-    if (card) return !cardBlock(card) && cardTiles(card).has(key) ? 'move' : null;
-    if (picked.length === 0) return null;
-    if (playing && planesPicked.length > 0 && sortieTargets(game, planesPicked, pv.visible).has(key)) return 'air';
-    if (playing && planesPicked.length === 0 && attackTargets(game, picked).has(key)) return 'attack';
-    if (batteries.length > 0 && fireTargets(game, batteries, pv.visible).has(key)) return 'fire';
-    if (!playing || planesPicked.length > 0) return null;
-    return moveTargets(game, picked).has(key) ? 'move' : null;
+  /** Чем станет приказ этим ротам на этой клетке. */
+  function orderKind(key: string, ids: string[]): DragTone | null {
+    if (ids.length === 0) return null;
+    if (game.phase === 'setup') return moveInSetup(ids).has(key) ? 'move' : null;
+    const units = ids.map((id) => game.units.find((u) => u.id === id)!);
+    const planes = units.some((u) => isAircraft(game, u));
+    const guns = units.filter((u) => fireBlock(game, u) === null).map((u) => u.id);
+    if (playing && planes) return sortieTargets(game, ids, pv.visible).has(key) ? 'air' : null;
+    if (playing && attackTargets(game, ids).has(key)) return 'attack';
+    if (guns.length > 0 && fireTargets(game, guns, pv.visible).has(key)) return 'fire';
+    return playing && moveTargets(game, ids).has(key) ? 'move' : null;
   }
 
-  function pickTile(key: string) {
-    resetSelection();
-    setTileKey(key);
-    lookAt(key, 1);
+  /** Расстановка: куда можно переставить все эти роты разом. */
+  function moveInSetup(ids: string[]): Set<string> {
+    const sets = ids.map((id) => relocateTargets(game, id));
+    return new Set(
+      [...(sets[0] ?? [])].filter((k) => sets.every((x) => x.has(k)) && TERRAIN[tileOf(game, k).terrain].capacity - groundAt(game, k).length >= ids.length),
+    );
+  }
+
+  /** Кого выбирает нажатие на клетку: свои готовые роты. */
+  function readyAt(key: string): string[] {
     // Свои готовые роты на клетке выбираются сразу все — лишние можно снять кликом в панели.
     const ready = pv.units.filter((u) => u.at === key && u.side === side && !u.acted && u.role);
     const ground = ready.filter((u) => !isAircraft(game, { side: u.side, role: u.role! }));
     // На аэродроме без готовых рот сразу выбираются ударные самолёты, а если их нет — истребитель: голубые цели видны с первого клика.
     const planes = game.phase === 'play' ? ready.filter((u) => isAircraft(game, { side: u.side, role: u.role! })) : [];
     const strikers = planes.filter((u) => !isFighter(game, u.id));
-    setPicked((ground.length > 0 ? ground : strikers.length > 0 ? strikers : planes.slice(0, 1)).map((u) => u.id));
+    return (ground.length > 0 ? ground : strikers.length > 0 ? strikers : planes.slice(0, 1)).map((u) => u.id);
   }
 
-  /** Поставить выбранную роту с лавки. Стопка остаётся выбранной, пока в ней кто-то есть. */
-  function placeUnit(key: string) {
-    if (!benchUnit) return;
-    if (!relocateTargets(game, benchUnit.id).has(key)) {
-      setError(tileOf(game, key).owner === side ? `${unitDef(game, benchUnit).title}: на ${key} не встать` : 'Ставить можно только на жёлтые клетки');
+  function pickTile(key: string, ids = readyAt(key)) {
+    resetSelection();
+    setTileKey(key);
+    lookAt(key, 1);
+    setPicked(ids);
+  }
+
+  /* — Приказ одним движением: взять роту на карте и отвести палец на клетку — */
+
+  function onPull(key: string, x: number, y: number): boolean {
+    if (botTurn || showing || game.pending || game.winner || fortTool) return false;
+    let ids = key === tileKey && !card && !busy && picked.length > 0 ? picked : readyAt(key);
+    if (game.phase === 'setup' && ids.length > 1) {
+      // В расстановке берут одну роту — ту, что ближе к пальцу.
+      const near = ids
+        .map((id) => {
+          const q = document.querySelector(`.tile [data-unit="${id}"]`)?.getBoundingClientRect();
+          return { id, far: q ? Math.hypot((q.left + q.right) / 2 - x, (q.top + q.bottom) / 2 - y) : Infinity };
+        })
+        .sort((a, b) => a.far - b.far);
+      ids = [near[0].id];
+    }
+    if (ids.length === 0) return false;
+    if (film) closeFilm();
+    setError(null);
+    pickTile(key, ids);
+    pulled.current = ids;
+    return true;
+  }
+
+  const inDock = (x: number, y: number) => {
+    const q = dock.current?.getBoundingClientRect();
+    return !!q && x >= q.left && x <= q.right && y >= q.top && y <= q.bottom;
+  };
+
+  function onPullEnd(key: string | null, point: { x: number; y: number } | null) {
+    const ids = pulled.current;
+    pulled.current = [];
+    setOverDock(false);
+    if (!point || ids.length === 0) return;
+    const from = game.units.find((u) => u.id === ids[0])!.at;
+    if (key === from) return;
+    if (game.phase === 'setup') {
+      if (bench && !key && inDock(point.x, point.y)) recall(ids);
+      else if (key && moveInSetup(ids).has(key)) relocate(ids, key);
+      else {
+        if (key) setError(tileOf(game, key).owner === side ? `На ${key} не встать: занято или местность не подходит` : 'Ставить можно только на свои клетки');
+        if (bench) clearAll();
+      }
       return;
     }
-    const next = act({ type: 'place', unitId: benchUnit.id, to: key });
+    if (!key) return;
+    const kind = orderKind(key, ids);
+    if (kind) giveOrder(key, kind, ids);
+    else setError(game.sides[side].orders < 1 && playing ? 'Приказы закончились' : `До ${key} отсюда не достать`);
+  }
+
+  /** Расстановка: переставить роты на другую клетку. */
+  function relocate(ids: string[], key: string) {
+    let next: GameState = game;
+    try {
+      for (const id of ids) next = applyAction(next, { type: 'relocate', unitId: id, to: key });
+      remember('relocate', next);
+      setGame(next);
+      setError(null);
+      play('move');
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    // Рота встала — внизу снова резерв.
+    resetSelection();
+    setTileKey(bench ? null : key);
+  }
+
+  /** Поставить роту с лавки. Стопка остаётся выбранной, пока в ней кто-то есть. */
+  function placeUnit(unit: Unit, key: string) {
+    if (!relocateTargets(game, unit.id).has(key)) {
+      setError(
+        fieldCount(game, side) >= game.bench!.limit
+          ? 'Поле заполнено: сначала верните кого-нибудь в резерв'
+          : tileOf(game, key).owner === side
+            ? `${unitDef(game, unit).title}: на ${key} не встать`
+            : 'Ставить можно только на жёлтые клетки',
+      );
+      return;
+    }
+    const next = act({ type: 'place', unitId: unit.id, to: key });
     if (!next) return;
     play('move');
     setTileKey(null);
-    const more = next.bench!.units.some((u) => benchKeyOf(u) === benchKey) && fieldCount(next, side) < next.bench!.limit;
+    const more = next.bench!.units.some((u) => benchKeyOf(u) === benchKeyOf(unit)) && fieldCount(next, side) < next.bench!.limit;
     if (!more) setBenchKey(null);
   }
 
@@ -869,27 +964,19 @@ export function Battle({
         return;
       }
       if (benchUnit) {
-        placeUnit(key);
+        // Клетка занята своими — значит, хотят не поставить ещё одну, а посмотреть на этих.
+        if (!targets.has(key) && groundAt(game, key).some((u) => u.side === side)) pickTile(key);
+        else placeUnit(benchUnit, key);
         return;
       }
       if (targets.has(key)) {
-        let next: GameState = game;
-        try {
-          for (const id of picked) next = applyAction(next, { type: 'relocate', unitId: id, to: key });
-          remember('relocate', next);
-          setGame(next);
-          setError(null);
-        } catch (e) {
-          setError((e as Error).message);
-        }
-        resetSelection();
-        setTileKey(key);
+        relocate(picked, key);
         return;
       }
-      // Пока роты ждут внизу, пустая клетка ни о чём не говорит: панель закрыла бы лавку.
+      // Пока роты ждут в резерве, пустая клетка ни о чём не говорит: панель закрыла бы резерв.
       if (bench && !game.units.some((u) => u.at === key && u.side === side)) {
         clearAll();
-        if (tile.owner === side && bench.units.length > 0) setError('Сначала выберите роту внизу экрана');
+        if (tile.owner === side && bench.units.length > 0) setError('Сначала выберите роту из резерва');
         return;
       }
       pickTile(key);
@@ -903,10 +990,17 @@ export function Battle({
     }
     if (busy) cancelOrder();
 
-    const kind = orderKind(key);
-    if (kind) {
-      giveOrder(key, kind);
-      return;
+    if (card) {
+      if (targets.has(key) && !cardBlock(card)) {
+        playCardAt(card, key);
+        return;
+      }
+    } else {
+      const kind = orderKind(key, picked);
+      if (kind) {
+        giveOrder(key, kind, picked);
+        return;
+      }
     }
     if (key === tileKey && !card && !busy) {
       clearAll();
@@ -949,30 +1043,37 @@ export function Battle({
       );
   }
 
-  /** Приказ на клетку: движение и карта — сразу, удар — сначала прогноз. */
-  function giveOrder(key: string, kind: DragTone) {
+  /** Карта на клетку: рота встаёт сразу, тактика сначала показывает, что именно даст здесь. */
+  function playCardAt(c: CardInst, key: string) {
+    if (CARDS[c.cardId].type === 'unit') {
+      if (act({ type: 'deploy', uid: c.uid, at: key })) clearAll();
+      return;
+    }
     setDrawer(null);
+    aimedAt.current = performance.now();
+    setCardTarget(key);
+    lookAt(key, 0.6);
+  }
+
+  /** Приказ на клетку: движение — сразу, удар — сначала прогноз. */
+  function giveOrder(key: string, kind: DragTone, ids: string[]) {
+    setDrawer(null);
+    if (kind === 'move') {
+      // Приказ отдан — экран снова свободен.
+      if (act({ type: 'move', unitIds: ids, to: key })) clearAll();
+      return;
+    }
     aimedAt.current = performance.now();
     if (kind === 'air') setSortieTarget(key);
     else if (kind === 'fire') setFireTarget(key);
-    else if (kind === 'attack') {
+    else {
       setAttackTarget(key);
       setAttackIds(
-        picked.filter((id) => {
+        ids.filter((id) => {
           const u = game.units.find((x) => x.id === id);
           return u && canAttack(game, u) && neighbors(keyToCoord(key)).some((n) => coordToKey(n) === u.at);
         }),
       );
-    } else {
-      if (card && CARDS[card.cardId].type !== 'unit') {
-        // Тактика сначала показывает, что именно даст на этой клетке.
-        setCardTarget(key);
-      } else {
-        const ok = card ? act({ type: 'deploy', uid: card.uid, at: key }) : act({ type: 'move', unitIds: picked, to: key });
-        // Приказ отдан — карта снова свободна.
-        if (ok) clearAll();
-        return;
-      }
     }
     lookAt(key, 0.6);
   }
@@ -1072,28 +1173,70 @@ export function Battle({
     pickTile(readyTiles[(readyTiles.indexOf(tileKey ?? '') + 1) % readyTiles.length]);
   }
 
-  /** Карту из руки отпустили над полем. */
-  function onDropCard(x: number, y: number) {
-    const key = document.elementFromPoint(x, y)?.closest<HTMLElement>('.tile')?.dataset.key;
-    if (benchUnit) {
-      if (key) placeUnit(key);
-      return;
-    }
-    if (!card) return;
-    // Тактику без цели достаточно вытащить на поле.
-    if (CARDS[card.cardId].type === 'tactic' && !TARGETED_TACTICS.includes(card.cardId)) {
-      if (key) finish({ type: 'play', uid: card.uid }, null);
-      return;
-    }
-    // Карту сами донесли до клетки — это и есть подтверждение.
-    if (key && targets.has(key)) CARDS[card.cardId].type === 'tactic' ? playOn(card, key) : giveOrder(key, 'move');
-    else {
-      resetSelection();
-      if (key) setError(`Сюда эту карту положить нельзя: ${key}`);
-    }
+  /* — Карту взяли из руки (или роту из резерва) и несут на поле — */
+
+  const benchUnitOf = (key: string) => bench?.units.find((u) => benchKeyOf(u) === key) ?? null;
+  const cardOf = (uid: string) => game.cards[side].hand.find((c) => c.uid === uid) ?? null;
+  const tileAtPoint = (x: number, y: number) => document.elementFromPoint(x, y)?.closest<HTMLElement>('.tile')?.dataset.key ?? null;
+
+  const { drag, ghost } = useCardDrag({
+    onLift: (id, source) => {
+      if (film && !showing) closeFilm();
+      setError(null);
+      setCarrying(source);
+      if (bench) selectBench(id);
+      else if (!botTurn && !(card?.uid === id)) selectCard(id);
+      // Клетки, куда её можно положить, должны быть на экране; потом камера вернётся сама.
+      const c = bench ? null : cardOf(id);
+      const unit = bench ? benchUnitOf(id) : null;
+      const keys = unit ? [...relocateTargets(game, unit.id)] : c && !botTurn && !cardBlock(c) ? [...cardTiles(c)] : [];
+      if (keys.length > 0) setFocus((f) => ({ keys, hiddenOnly: true, n: (f?.n ?? 0) + 1 }));
+    },
+    onMove: (_, x, y) => setDropKey(tileAtPoint(x, y)),
+    onDrop: (id, point, source) => {
+      setCarrying(null);
+      setDropKey(null);
+      setFocus((f) => (f?.keys ? null : f));
+      const key = point && tileAtPoint(point.x, point.y);
+      if (bench) {
+        const unit = benchUnitOf(id);
+        if (key && unit) placeUnit(unit, key);
+        return;
+      }
+      const c = hotseat || !botTurn ? cardOf(id) : null;
+      // Не вышло — карта возвращается туда, откуда её взяли.
+      const back = (why: string | null) => {
+        if (source === 'hand') selectCard(null);
+        setError(why);
+      };
+      if (!c) return back(key && botTurn ? 'Сейчас ход противника' : null);
+      if (!key) return back(null);
+      const block = cardBlock(c);
+      if (block) return back(`${cardInfo(pv, side, c).title}: ${block[0].toLowerCase()}${block.slice(1)}`);
+      // Карту сами донесли до клетки — это и есть подтверждение.
+      if (CARDS[c.cardId].type === 'tactic' && !TARGETED_TACTICS.includes(c.cardId)) finish({ type: 'play', uid: c.uid }, null);
+      else if (!cardTiles(c).has(key)) back(`${cardInfo(pv, side, c).title}: на ${key} нельзя, только на подсвеченные клетки`);
+      else if (CARDS[c.cardId].type === 'tactic') playOn(c, key);
+      else playCardAt(c, key);
+    },
+  });
+
+  function selectCard(uid: string | null) {
+    resetSelection();
+    setFortTool(null);
+    setTileKey(null);
+    setError(null);
+    setCardUid(uid);
   }
 
-  // Выбрана карта — показать ближайший к своему краю ряд, куда её можно положить: он бывает под панелью.
+  function selectBench(key: string | null) {
+    clearAll();
+    setFortTool(null);
+    setFortsOpen(false);
+    setBenchKey(key);
+  }
+
+  // Выбрана карта, а карта местности приближена — показать ближайший к своему краю ряд, куда её можно положить.
   useEffect(() => {
     if (!(cardUid || benchKey) || carrying || targets.size === 0) return;
     const rows = [...targets].sort((a, b) => Number(a[1]) - Number(b[1]));
@@ -1101,11 +1244,23 @@ export function Battle({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cardUid, benchKey, carrying]);
 
+  function openLog() {
+    closeFilm();
+    clearAll();
+    setDrawer(drawer === 'log' ? null : 'log');
+  }
+
   const setupHere = game.phase === 'setup' && !botTurn;
-  // При ручной расстановке низ экрана занят ротами: панель открывается только по делу.
+  // При ручной расстановке нужнее роты: панель открывается только по делу.
   const setupPanel = setupHere && (!bench || fortsOpen);
-  const ordersOpen = !carrying && !!(drawer || setupPanel || busy || card || (tileKey && !benchUnit));
+  // Пока роту тянут по карте, под картой остаётся резерв: в него её можно вернуть.
+  const ordersOpen = carrying !== 'hand' && !!(drawer || setupPanel || busy || card || (tileKey && !benchUnit && !(bench && pulling)));
   const panelOpen = !!scene || ordersOpen;
+  // В тесном блоке рука и панель занимают одно место; прогнозу и показу удара место нужно и в просторном.
+  const plainTile = !layout.stack && !layout.low && !scene && !drawer && !busy && !card && !!tileKey && playing && !airfieldAt(game, tileKey);
+  const handOpen = !showing && (!panelOpen || plainTile || !(layout.compact || (!layout.stack && (busy || scene))));
+  // Пока идёт показ удара, кнопки хода не нужны; прогнозу боя на невысоком блоке важнее место.
+  const barOpen = !showing && !scene && !(busy && (layout.stack || layout.low));
   const placed = bench ? fieldCount(game, side) : 0;
   const confirmText =
     playing && readyTiles.length > 0
@@ -1120,7 +1275,9 @@ export function Battle({
       : game.phase === 'setup'
         ? botTurn
           ? 'Бот расставляет роты. Как закончит — ваша очередь.'
-          : null
+          : bench
+            ? benchNote(game)
+            : null
         : game.phase === 'prep' && !botTurn
           ? 'Артподготовка: нажмите на батарею, потом на цель. Каждая стреляет один раз, приказы не тратятся.'
           : (advice?.main ?? null);
@@ -1188,108 +1345,115 @@ export function Battle({
     <Flipped value={flip}>
       <div
         style={colors}
-        className={`shell${botTurn ? ' is-bot-turn' : ''}${hints ? '' : ' hints-off'}${panelOpen ? ' has-panel' : ''}${setupHere ? ' is-setup' : ''}${scene ? ' has-film' : ''}${scene && !filmPlaying ? ' is-still' : ''}`}
+        className={`shell ${layout.className}${botTurn ? ' is-bot-turn' : ''}${hints ? '' : ' hints-off'}${carrying ? ' is-carrying' : ''}${scene ? ' has-film' : ''}${scene && !filmPlaying ? ' is-still' : ''}`}
       >
-        <MapView
-          focus={focus}
-          anchor={pv.viewer === 'attacker' || flip ? 'end' : 'center'}
-          orderFrom={!botTurn && !scene && !card && !busy && picked.length > 0 && game.phase !== 'setup' ? tileKey : null}
-          orderTone={orderKind}
-          onOrder={(key) => {
-            const kind = orderKind(key);
-            if (kind) giveOrder(key, kind);
-          }}
-          panel={scene ? (showing ? 'film' : 'strike') : panelOpen}
-          fitRequest={fitRequest}
-        >
-          <MapBoard
-            map={spv.map}
-            selected={scene ? null : (cardTarget ?? sortieTarget ?? fireTarget ?? attackTarget ?? tileKey)}
-            area={area}
-            onSelect={onSelect}
-            targets={scene ? undefined : targets}
-            attackTargets={scene ? undefined : game.pending ? pendingTarget : attacks}
-            fireTargets={scene ? undefined : fireTarget ? new Set([fireTarget]) : fires}
-            airTargets={scene ? undefined : sorties}
-            hatched={showSupply ? unsupplied : undefined}
-            fogged={fogged}
-            patrols={patrolLines}
-            verdicts={scene ? undefined : verdicts}
-            effects={scene ? undefined : fx}
-            scars={scars}
-            smolder={smolder}
-            outside={extras?.outside}
-            shots={extras ? shots : undefined}
-            renderContent={(key) => {
-              const here = mapUnits.filter((u) => u.at === key);
-              const isPlaneV = (u: ViewUnit) => !!u.role && isAircraft(stage, { side: u.side, role: u.role });
-              const units = here.filter((u) => !isPlaneV(u));
-              const planes = here.filter(isPlaneV);
-              const t = spv.map.tiles[keyToCoord(key).row * 8 + keyToCoord(key).col];
-              const smoke = !!spv.smoke[key] && (spv.smoke[key].side === spv.viewer || spv.visible.has(key));
-              return (
-                <>
-                  {smoke && <span className="tile__smoke" aria-hidden="true" />}
-                  {(t.forts.length > 0 || t.damaged || smoke || t.build || t.terrain === 'pontoon') && (
-                    <span className="tile__badges">
-                      {t.damaged && (
-                        <span className="badge badge--damaged" title="Разрушен">
-                          ✕
-                        </span>
-                      )}
-                      {t.terrain === 'pontoon' && (
-                        <span className="badge badge--pontoon" title="Понтонная переправа">
-                          Понтон
-                        </span>
-                      )}
-                      {t.build && (
-                        <span className="badge badge--build" title={t.build.what === 'pontoon' ? 'Сапёры наводят понтон' : 'Сапёры строят полевой аэродром'}>
-                          {t.build.what === 'pontoon' ? 'Понтон' : 'Аэр.'} {t.build.done}/
-                          {t.build.what === 'pontoon' ? RULES.engineer.pontoonSteps : RULES.engineer.fieldAirfieldSteps}
-                        </span>
-                      )}
-                      {smoke && (
-                        <span className="badge badge--smoke" title="Дымовая завеса">
-                          Дым
-                        </span>
-                      )}
-                      {t.forts.map((f) => (
-                        <span key={f} className={`badge badge--${f}`}>
-                          {FORT_BADGES[f]}
-                        </span>
-                      ))}
-                    </span>
-                  )}
-                  {planes.length > 0 && (
-                    <span className="tile__air">
-                      {planes.map((u) => (
-                        <UnitToken key={u.id} sides={spv.sides} unit={u} picked={picked.includes(u.id)} air move={moves[u.id]} />
-                      ))}
-                    </span>
-                  )}
-                  {units.length > 0 && (
-                    <span className="tile__units">
-                      {units.map((u) => (
-                        <UnitToken key={u.id} sides={spv.sides} unit={u} picked={picked.includes(u.id) || attackIds.includes(u.id)} move={moves[u.id]} />
-                      ))}
-                    </span>
-                  )}
-                </>
-              );
-            }}
-          />
-          {scene && <FilmOverlay key={sceneId} scene={scene} hit={hit} solo={solo} />}
-          {scene && scene.type !== 'summary' && (
-            <canvas key={`c${sceneId}`} ref={canvas} className="cinema" width={CINEMA_SIZE} height={CINEMA_SIZE} aria-hidden="true" />
-          )}
-        </MapView>
-
-        <div className="overlay">
+        <div className="shell__top">
           {showing ? (
             <FilmBar scenes={scenes} index={film!.index} viewer={viewer} done={film!.done} onSeek={seek} />
           ) : (
             <Hud game={stage} view={spv} who={who} actor={actor} onMenu={() => setMenuOpen(true)} />
           )}
+        </div>
+
+        <div className="shell__map">
+          <MapView
+            focus={focus}
+            anchor={pv.viewer === 'attacker' || flip ? 'end' : 'center'}
+            onOrderStart={(key, x, y) => {
+              const ok = onPull(key, x, y);
+              setPulling(ok);
+              return ok;
+            }}
+            orderTone={(key) => orderKind(key, pulled.current)}
+            onOrderMove={(x, y) => bench && setOverDock(inDock(x, y))}
+            onOrder={(key, point) => {
+              setPulling(false);
+              onPullEnd(key, point);
+            }}
+          >
+            <MapBoard
+              map={spv.map}
+              selected={scene ? null : (cardTarget ?? sortieTarget ?? fireTarget ?? attackTarget ?? tileKey)}
+              area={area}
+              onSelect={onSelect}
+              targets={scene ? undefined : targets}
+              attackTargets={scene ? undefined : game.pending ? pendingTarget : attacks}
+              fireTargets={scene ? undefined : fireTarget ? new Set([fireTarget]) : fires}
+              airTargets={scene ? undefined : sorties}
+              drop={dropKey}
+              hatched={showSupply ? unsupplied : undefined}
+              fogged={fogged}
+              patrols={patrolLines}
+              verdicts={scene ? undefined : verdicts}
+              effects={scene ? undefined : fx}
+              scars={scars}
+              smolder={smolder}
+              outside={extras?.outside}
+              shots={extras ? shots : undefined}
+              renderContent={(key) => {
+                const here = mapUnits.filter((u) => u.at === key);
+                const isPlaneV = (u: ViewUnit) => !!u.role && isAircraft(stage, { side: u.side, role: u.role });
+                const units = here.filter((u) => !isPlaneV(u));
+                const planes = here.filter(isPlaneV);
+                const t = spv.map.tiles[keyToCoord(key).row * 8 + keyToCoord(key).col];
+                const smoke = !!spv.smoke[key] && (spv.smoke[key].side === spv.viewer || spv.visible.has(key));
+                return (
+                  <>
+                    {smoke && <span className="tile__smoke" aria-hidden="true" />}
+                    {(t.forts.length > 0 || t.damaged || smoke || t.build || t.terrain === 'pontoon') && (
+                      <span className="tile__badges">
+                        {t.damaged && (
+                          <span className="badge badge--damaged" title="Разрушен">
+                            ✕
+                          </span>
+                        )}
+                        {t.terrain === 'pontoon' && (
+                          <span className="badge badge--pontoon" title="Понтонная переправа">
+                            Понтон
+                          </span>
+                        )}
+                        {t.build && (
+                          <span className="badge badge--build" title={t.build.what === 'pontoon' ? 'Сапёры наводят понтон' : 'Сапёры строят полевой аэродром'}>
+                            {t.build.what === 'pontoon' ? 'Понтон' : 'Аэр.'} {t.build.done}/
+                            {t.build.what === 'pontoon' ? RULES.engineer.pontoonSteps : RULES.engineer.fieldAirfieldSteps}
+                          </span>
+                        )}
+                        {smoke && (
+                          <span className="badge badge--smoke" title="Дымовая завеса">
+                            Дым
+                          </span>
+                        )}
+                        {t.forts.map((f) => (
+                          <span key={f} className={`badge badge--${f}`}>
+                            {FORT_BADGES[f]}
+                          </span>
+                        ))}
+                      </span>
+                    )}
+                    {planes.length > 0 && (
+                      <span className="tile__air">
+                        {planes.map((u) => (
+                          <UnitToken key={u.id} sides={spv.sides} unit={u} picked={picked.includes(u.id)} air move={moves[u.id]} />
+                        ))}
+                      </span>
+                    )}
+                    {units.length > 0 && (
+                      <span className="tile__units">
+                        {units.map((u) => (
+                          <UnitToken key={u.id} sides={spv.sides} unit={u} picked={picked.includes(u.id) || attackIds.includes(u.id)} move={moves[u.id]} />
+                        ))}
+                      </span>
+                    )}
+                  </>
+                );
+              }}
+            />
+            {scene && <FilmOverlay key={sceneId} scene={scene} hit={hit} solo={solo} />}
+            {scene && scene.type !== 'summary' && (
+              <canvas key={`c${sceneId}`} ref={canvas} className="cinema" width={CINEMA_SIZE} height={CINEMA_SIZE} aria-hidden="true" />
+            )}
+          </MapView>
+
           {flash && (
             <div key={flash.id} className={`cardflash${flash.own ? ' cardflash--own' : ''}`} role="status">
               <b>{flash.label}</b>
@@ -1307,17 +1471,9 @@ export function Battle({
               {error}
             </p>
           )}
-          {!showing && (
-            <Ticker
-              log={spv.log}
-              hint={hint}
-              onOpen={() => {
-                closeFilm();
-                clearAll();
-                setDrawer(drawer === 'log' ? null : 'log');
-              }}
-            />
-          )}
+        </div>
+
+        <section className={`shell__dock${overDock ? ' is-drop' : ''}`} ref={dock} aria-label="Приказы и рука">
           {game.winner && winnerSeen && (
             <p className="final-banner">
               Победа: {SIDE_NAMES[game.winner.side]} — {game.winner.reason}.{' '}
@@ -1326,164 +1482,167 @@ export function Battle({
               </button>
             </p>
           )}
-          {scene && (
-            <FilmPanel
-              scenes={scenes}
-              index={film!.index}
-              viewer={viewer}
-              first={film!.steps[0].prev}
-              hit={hit}
-              short={!showing}
-              playing={filmPlaying}
-              speed={rateLabel}
-              solo={solo}
-              onSolo={setSolo}
-              onSeek={seek}
-              onPlay={() => {
-                setSolo(null);
-                setPaused(solo ? false : !paused);
-              }}
-              onSpeed={() => setSpeed(SPEEDS[(SPEEDS.findIndex((x) => x.id === speed) + 1) % SPEEDS.length].id)}
-              onClose={closeFilm}
-            />
-          )}
-          {!scene && ordersOpen && (
-            <GamePanel
-              game={game}
-              drawer={drawer}
-              view={pv}
-              tileKey={tileKey}
-              unsupplied={unsupplied}
-              picked={picked}
-              moveCount={card ? 0 : targets.size}
-              attackCount={attacks.size}
-              cardUid={card?.uid ?? null}
-              cardTarget={cardTarget}
-              cardTargets={targets.size}
-              cardBlock={card ? cardBlock(card) : null}
-              onPlayCard={() => card && (cardTarget ? playOn(card, cardTarget) : finish({ type: 'play', uid: card.uid }, tileKey))}
-              onDiscardCard={() => card && finish({ type: 'discard', uid: card.uid }, tileKey)}
-              fortTool={fortTool}
-              onFortTool={(f) => {
-                resetSelection();
-                setFortTool(f);
-              }}
-              onAutoSetup={autoSetup}
-              onRecall={bench ? () => recall(picked) : null}
-              onBoost={(action) => {
-                const next = act(action);
-                // Усиление само выбило всех: атаковать некого, роты остаются выбранными и могут просто войти.
-                if (next && attackTarget && !attackTargets(next, attackIds).has(attackTarget)) cancelOrder();
-              }}
-              attackTarget={attackTarget}
-              attackIds={attackIds}
-              fireTarget={fireTarget}
-              fireIds={batteries}
-              sortieTarget={sortieTarget}
-              onSortie={confirmOrder}
-              onPatrol={(unitId, p) => {
-                setPatrolHover(null);
-                if (act({ type: 'patrol', unitId, ...p })) setPicked([]);
-              }}
-              onPatrolHover={setPatrolHover}
-              onRebase={(to) => finish({ type: 'rebase', unitIds: planesPicked, to }, to)}
-              onEngineer={(unitId, o) => finish({ type: 'engineer', unitId, task: o.task, at: o.at }, tileKey)}
-              canFireAtAttack={!!attackTarget && batteries.length > 0 && fireTargets(game, batteries, pv.visible).has(attackTarget)}
-              onClear={() => {
-                clearAll();
-                setFortsOpen(false);
-                setFortTool(null);
-              }}
-              showSupply={showSupply}
-              onToggleUnit={onToggleUnit}
-              onToggleAttacker={(u) => setAttackIds((ids) => (ids.includes(u.id) ? ids.filter((id) => id !== u.id) : [...ids, u.id]))}
-              onAttack={confirmOrder}
-              onCancelAttack={cancelOrder}
-              onFire={confirmOrder}
-              onSwitchToFire={() => {
-                setFireTarget(attackTarget);
-                setAttackTarget(null);
-                setAttackIds([]);
-              }}
-              onToggleSupply={() => setShowSupply((v) => !v)}
-              locked={botTurn}
-            />
-          )}
-          {!showing && (
-            <div className="tray" data-inset="bottom">
-              {bench ? (
+          {!layout.brief && !panelOpen && <Ticker log={spv.log} hint={hint} onOpen={openLog} />}
+          <div className="dock__main">
+            {!panelOpen && layout.brief && <Brief log={spv.log} hint={hint} tips={hints && advice ? advice.tips : []} onOpen={openLog} />}
+            {scene && (
+              <FilmPanel
+                scenes={scenes}
+                index={film!.index}
+                viewer={viewer}
+                first={film!.steps[0].prev}
+                hit={hit}
+                short={!showing}
+                playing={filmPlaying}
+                speed={rateLabel}
+                solo={solo}
+                onSolo={setSolo}
+                onSeek={seek}
+                onPlay={() => {
+                  setSolo(null);
+                  setPaused(solo ? false : !paused);
+                }}
+                onSpeed={() => setSpeed(SPEEDS[(SPEEDS.findIndex((x) => x.id === speed) + 1) % SPEEDS.length].id)}
+                onClose={closeFilm}
+              />
+            )}
+            {!scene && ordersOpen && (
+              <GamePanel
+                game={game}
+                drawer={drawer}
+                view={pv}
+                tileKey={tileKey}
+                unsupplied={unsupplied}
+                picked={picked}
+                moveCount={card ? 0 : targets.size}
+                attackCount={attacks.size}
+                cardUid={card?.uid ?? null}
+                cardTarget={cardTarget}
+                cardTargets={targets.size}
+                cardBlock={card ? cardBlock(card) : null}
+                drag={drag}
+                onPlayCard={() => card && (cardTarget ? playOn(card, cardTarget) : finish({ type: 'play', uid: card.uid }, tileKey))}
+                onDiscardCard={() => card && finish({ type: 'discard', uid: card.uid }, tileKey)}
+                fortTool={fortTool}
+                onFortTool={(f) => {
+                  resetSelection();
+                  setFortTool(f);
+                }}
+                onAutoSetup={autoSetup}
+                onRecall={bench ? () => recall(picked) : null}
+                onBoost={(action) => {
+                  const next = act(action);
+                  // Усиление само выбило всех: атаковать некого, роты остаются выбранными и могут просто войти.
+                  if (next && attackTarget && !attackTargets(next, attackIds).has(attackTarget)) cancelOrder();
+                }}
+                attackTarget={attackTarget}
+                attackIds={attackIds}
+                fireTarget={fireTarget}
+                fireIds={batteries}
+                sortieTarget={sortieTarget}
+                onSortie={confirmOrder}
+                onPatrol={(unitId, p) => {
+                  setPatrolHover(null);
+                  if (act({ type: 'patrol', unitId, ...p })) setPicked([]);
+                }}
+                onPatrolHover={setPatrolHover}
+                onRebase={(to) => finish({ type: 'rebase', unitIds: planesPicked, to }, to)}
+                onEngineer={(unitId, o) => finish({ type: 'engineer', unitId, task: o.task, at: o.at }, tileKey)}
+                canFireAtAttack={!!attackTarget && batteries.length > 0 && fireTargets(game, batteries, pv.visible).has(attackTarget)}
+                onClear={() => {
+                  clearAll();
+                  setFortsOpen(false);
+                  setFortTool(null);
+                }}
+                showSupply={showSupply}
+                onToggleUnit={onToggleUnit}
+                onToggleAttacker={(u) => setAttackIds((ids) => (ids.includes(u.id) ? ids.filter((id) => id !== u.id) : [...ids, u.id]))}
+                onAttack={confirmOrder}
+                onCancelAttack={cancelOrder}
+                onFire={confirmOrder}
+                onSwitchToFire={() => {
+                  setFireTarget(attackTarget);
+                  setAttackTarget(null);
+                  setAttackIds([]);
+                }}
+                onToggleSupply={() => setShowSupply((v) => !v)}
+                locked={botTurn}
+              />
+            )}
+            {handOpen &&
+              (bench ? (
                 <BenchHand
                   game={game}
                   selected={benchUnit ? benchKey : null}
-                  onSelect={(key) => {
-                    clearAll();
-                    setFortTool(null);
-                    setFortsOpen(false);
-                    setBenchKey(key);
-                  }}
-                  onCarry={setCarrying}
-                  onDrop={onDropCard}
+                  onSelect={selectBench}
+                  drag={drag}
                   onAuto={autoSetup}
                   onRecallAll={() => recall(game.units.filter((u) => u.side === side && !isAircraft(game, u)).map((u) => u.id))}
-                  onForts={
-                    side === 'defender'
-                      ? () => {
-                          clearAll();
-                          setFortTool(null);
-                          setFortsOpen(!fortsOpen);
-                        }
-                      : null
-                  }
-                  fortsOpen={fortsOpen}
                 />
               ) : (
-                <Hand
-                  view={pv}
-                  selected={card?.uid ?? null}
-                  blockOf={cardBlock}
-                  onSelect={(uid) => {
-                    resetSelection();
-                    setFortTool(null);
-                    setTileKey(null);
-                    setError(null);
-                    setCardUid(uid);
-                  }}
-                  onCarry={setCarrying}
-                  onDrop={onDropCard}
-                />
-              )}
-              <TurnBar
-                view={pv}
-                locked={botTurn || !!game.winner}
-                over={!!game.winner}
-                ready={readyTiles.length}
-                confirm={confirmText}
-                tips={hints && advice ? advice.tips.length : 0}
-                onNext={nextReady}
-                onFit={() => setFitRequest((n) => n + 1)}
-                onAdvice={() => {
-                  clearAll();
-                  setDrawer(drawer === 'advice' ? null : 'advice');
-                }}
-                onEndTurn={onEndTurn}
-                onUndo={extras ? (past.length > 0 && !botTurn && !game.pending ? undo : null) : undefined}
-                onReplay={
-                  cinema && game.phase === 'play'
-                    ? lastTurn && !botTurn
-                      ? () => {
-                          clearAll();
-                          setPaused(false);
-                          const list = scenesOf(lastTurn, viewer, true);
-                          const enemy = list.findIndex((s) => s.type !== 'summary' && s.side !== viewer);
-                          setFilm({ mode: 'replay', steps: lastTurn, done: true, index: Math.max(0, enemy), n: ++filmNo.current });
-                        }
-                      : null
-                    : undefined
-                }
-              />
-            </div>
+                <Hand view={pv} selected={card?.uid ?? null} blockOf={cardBlock} onSelect={selectCard} drag={drag} />
+              ))}
+          </div>
+          {barOpen && (
+            <TurnBar
+              view={pv}
+              locked={botTurn || !!game.winner}
+              over={!!game.winner}
+              ready={readyTiles.length}
+              confirm={confirmText}
+              tips={hints && advice ? advice.tips.length : 0}
+              onNext={nextReady}
+              onAdvice={
+                layout.brief || !playing
+                  ? undefined
+                  : () => {
+                      clearAll();
+                      setDrawer(drawer === 'advice' ? null : 'advice');
+                    }
+              }
+              cards={bench ? bench.units.length : pv.hand.length}
+              onCards={
+                panelOpen && !handOpen
+                  ? () => {
+                      closeFilm();
+                      clearAll();
+                      setFortsOpen(false);
+                      setFortTool(null);
+                    }
+                  : undefined
+              }
+              forts={
+                bench && side === 'defender'
+                  ? {
+                      points: fortPointsOf(game) - fortPointsUsed(game),
+                      open: fortsOpen,
+                      onToggle: () => {
+                        clearAll();
+                        setFortTool(null);
+                        setFortsOpen(!fortsOpen);
+                      },
+                    }
+                  : undefined
+              }
+              onEndTurn={onEndTurn}
+              onUndo={extras ? (past.length > 0 && !botTurn && !game.pending ? undo : null) : undefined}
+              onReplay={
+                cinema && game.phase === 'play'
+                  ? lastTurn && !botTurn
+                    ? () => {
+                        clearAll();
+                        setPaused(false);
+                        const list = scenesOf(lastTurn, viewer, true);
+                        const enemy = list.findIndex((s) => s.type !== 'summary' && s.side !== viewer);
+                        setFilm({ mode: 'replay', steps: lastTurn, done: true, index: Math.max(0, enemy), n: ++filmNo.current });
+                      }
+                    : null
+                  : undefined
+              }
+            />
           )}
-        </div>
+        </section>
+        {ghost}
         {menuOpen && (
           <BattleMenu
             game={game}

@@ -53,6 +53,7 @@ describe('показ хода', () => {
   it('чужие клетки и роты показаны, только если игрок их видел', () => {
     const viewer: Side = 'attacker';
     const kinds = new Set<Scene['type']>();
+    const notes = new Set<string>();
     for (const steps of all)
       for (const s of scenesOf(steps, viewer, true)) {
         kinds.add(s.type);
@@ -63,6 +64,12 @@ describe('показ хода', () => {
         const cells = s.type === 'strike' ? s.shooters.map((x) => x.from) : s.type === 'march' ? s.items.flatMap((x) => [x.from, x.to]) : s.cells;
         for (const c of cells) if (c) expect(seen.has(c), `${s.type} ${c}`).toBe(true);
         for (const l of s.losses) if (l.side !== viewer) expect(seen.has(l.at)).toBe(true);
+        if (s.type === 'strike' && s.fogNote) {
+          // Наводчик назван по клетке — значит, игрок его видел.
+          notes.add(s.fogNote.split(' ')[0]);
+          const spotter = s.fogNote.match(/^Навела .* с (\w\d)\. /)?.[1];
+          if (spotter) expect(views[0].units.some((u) => u.at === spotter && u.side === s.side && u.role)).toBe(true);
+        }
         if (s.type !== 'march') continue;
         for (const i of s.items) {
           if (i.title === 'Скрытая рота' || i.id.startsWith('work')) continue;
@@ -70,6 +77,7 @@ describe('показ хода', () => {
         }
       }
     expect(kinds).toEqual(new Set(['strike', 'march', 'card', 'summary']));
+    expect(notes.has('Навела')).toBe(true);
   });
 
   it('атака с ответом — один эпизод; до ответа он ждёт игрока', () => {

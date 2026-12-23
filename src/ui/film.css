@@ -5,11 +5,6 @@
   grid-template-columns: 1fr auto 1fr;
   gap: 0.35rem 0.6rem;
   align-items: center;
-  padding: 0.45rem 0.7rem 0.3rem;
-  background: var(--glass);
-  border: var(--edge);
-  border-radius: 0.7rem;
-  pointer-events: auto;
 }
 
 .filmbar__time {
@@ -94,15 +89,6 @@
 }
 
 /* — Панель эпизода — */
-
-.film {
-  height: min(37rem, 100%);
-}
-
-.film--short {
-  height: auto;
-  max-height: min(30rem, 100%);
-}
 
 .film__body {
   flex: 1;
@@ -614,30 +600,7 @@ button.filmunit {
   transition-duration: 0.45s;
 }
 
-@media (max-height: 560px) {
-  .film {
-    height: 100%;
-  }
-
-  .film__play span {
-    display: none;
-  }
-
-  .film__transport .film__leave {
-    flex: 2 0 auto;
-  }
-}
-
-@media (max-width: 599px), (max-aspect-ratio: 1 / 1) {
-  .film {
-    height: 20rem;
-  }
-
-  .film--short {
-    height: auto;
-    max-height: 17rem;
-  }
-
+@container dock (max-height: 27rem) {
   /* Стрелявшие — рядом, который листается пальцем. */
   .film__from + .film__guns {
     display: flex;
@@ -688,10 +651,9 @@ button.filmunit {
   }
 }
 
-@media (max-width: 599px) {
+@container top (max-width: 30rem) {
   .filmbar {
     grid-template-columns: auto minmax(0, 1fr) auto;
-    padding-inline: 0.5rem;
   }
 
   .filmbar__title {
@@ -706,10 +668,69 @@ button.filmunit {
     font-size: 0.8rem;
     white-space: normal;
   }
+}
 
-  .film__play span {
+.is-stack .filmbar {
+  gap: 0.15rem 0.6rem;
+}
+
+.is-stack .filmbar__skip {
+  min-height: 2.2rem;
+}
+
+/* Невысокий телефон: полоса эпизодов в одну строку с названием. */
+@media (max-height: 740px) {
+  .is-stack .filmbar__time {
     display: none;
   }
+
+  .is-stack .filmbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 0;
+  }
+
+  .is-stack .filmbar__title {
+    font-size: 1rem;
+    text-align: left;
+  }
+
+  .is-stack .filmbar__skip {
+    min-height: 1.6rem;
+    padding-block: 0;
+  }
+
+  .is-stack .tick {
+    height: 0.95rem;
+  }
+}
+
+/* Телефон боком: время суток уступает место названию эпизода. */
+.is-low .filmbar {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.is-low .filmbar__time {
+  display: none;
+}
+
+.is-low .filmbar__title {
+  text-align: left;
+}
+
+/* Почему прилетело из тумана. */
+.film__fog {
+  padding: 0.5rem 0.65rem;
+  font-size: 0.88rem;
+  line-height: 1.4;
+  color: var(--text);
+  background: rgb(0 0 0 / 0.25);
+  border-left: 3px solid var(--muted);
+  border-radius: 0.35rem;
+}
+
+.is-low .film__play span,
+.is-compact.is-stack .film__play span {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -820,11 +841,7 @@ button.filmunit {
 }
 
 /* Телефон: двое стрелявших — рядом, трое и больше — плитками в три колонки с картинкой на фоне. */
-@media (max-width: 599px), (max-aspect-ratio: 1 / 1) {
-  .film--short {
-    max-height: min(18.5rem, 100%);
-  }
-
+@container dock (max-height: 27rem) {
   .film__from {
     margin-top: 0.3rem;
   }
