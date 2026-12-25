@@ -148,13 +148,13 @@ describe('снабжение', () => {
 });
 
 describe('выкладка', () => {
-  it('в тыл и на тихие клетки, но не на передний край; списывает снабжение и приказ, карта уходит из игры', () => {
+  it('резерв входит со своего края карты; списывает снабжение и приказ, карта уходит из игры', () => {
     const s = empty();
     const t = deployTargets(s, 'attacker', 'rifle');
     expect(t.has('A1')).toBe(true); // тыловой ряд
     expect(t.has('C2')).toBe(true); // КП
-    expect(t.has('E3')).toBe(false); // рядом противник
-    expect(t.has('A2')).toBe(false); // рядом A3 противника
+    expect(t.has('E3')).toBe(false); // третий ряд — уже не тыл
+    expect([...deployTargets(s, 'defender', 'rifle')].every((k) => Number(k[1]) >= 7 || tileAt(s.map, keyToCoord(k)).terrain === 'station')).toBe(true);
     expect(deployTargets(s, 'attacker', 'mediumtank').has('B1')).toBe(true);
     s.cards.attacker.hand.push({ uid: 'tank', cardId: 'mediumtank' });
     const next = applyAction(s, { type: 'deploy', uid: 'tank', at: 'B1' });

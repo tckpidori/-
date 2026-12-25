@@ -28,6 +28,7 @@ import {
   unitDef,
   relocateTargets,
   tacticArea,
+  tacticBlock,
   fieldCount,
   SIDE_NAMES,
   sortieTargets,
@@ -622,7 +623,7 @@ export function Battle({
     if (def.type === 'unit' && !c.free && game.sides[side].orders < 1) return 'Нужен приказ: выложить роту стоит 1 приказ';
     if (c.cardId === 'nightAttack' && pv.nightAttack) return 'Уже действует до конца хода';
     if (TARGETED_TACTICS.includes(c.cardId) && cardTiles(c).size === 0) return NO_TARGET[c.cardId];
-    return null;
+    return tacticBlock(game, c.cardId);
   }
 
   /** Куда можно положить карту. */

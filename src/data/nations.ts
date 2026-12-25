@@ -39,7 +39,7 @@ const su: NationUnit[] = [
   { role: 'mortar', title: 'БМ-37', subtitle: 'Миномётная батарея, 82 мм' },
   { role: 'divgun', title: 'ЗиС-3', subtitle: 'Артиллерийская батарея, 76 мм' },
   { role: 'howitzer', title: 'МЛ-20', subtitle: 'Гаубичная батарея, 152 мм' },
-  { role: 'rocket', title: 'БМ-13 «Катюша»', subtitle: 'Батарея реактивной артиллерии', overrides: { fire: 2 } },
+  { role: 'rocket', title: 'БМ-13 «Катюша»', subtitle: 'Батарея реактивной артиллерии' },
   { role: 'fighter', title: 'Як-9', subtitle: 'Истребительная эскадрилья' },
   { role: 'attackplane', title: 'Ил-2', subtitle: 'Штурмовая эскадрилья', overrides: { hp: 3 } },
   { role: 'bomber', title: 'Пе-2', subtitle: 'Бомбардировочная эскадрилья' },

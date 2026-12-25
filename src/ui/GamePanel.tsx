@@ -39,7 +39,7 @@ import {
 } from '../engine/game';
 import { coordToKey, keyToCoord, neighbors } from '../engine/map';
 import type { FortId } from '../engine/types';
-import { hiddenRoles, previewCombat, type CombatPreview, type PlayerView, type ViewUnit } from '../engine/vision';
+import { hiddenRoles, previewCombat, type CombatPart, type CombatPreview, type PlayerView, type ViewUnit } from '../engine/vision';
 import { WEATHER_NAMES, WEATHER_NOTES } from '../engine/random';
 import type { CardDrag } from './cardDrag';
 import { cardInfo } from './Hand';
@@ -569,7 +569,6 @@ function AttackBlock({
           p={p}
           best={best!}
           worst={worst!}
-          support={support.map((b) => unitDef(game, b).title)}
           picked={candidates.filter((u) => attackIds.includes(u.id))}
           spare={candidates.filter((u) => !attackIds.includes(u.id))}
         />
@@ -651,7 +650,6 @@ function AttackForecast({
   p,
   best,
   worst,
-  support,
   picked,
   spare,
 }: {
@@ -661,7 +659,6 @@ function AttackForecast({
   p: CombatPreview;
   best: ReturnType<typeof outcomeOf>;
   worst: ReturnType<typeof outcomeOf>;
-  support: string[];
   picked: ViewUnit[];
   spare: ViewUnit[];
 }) {
@@ -730,14 +727,10 @@ function AttackForecast({
       className={`forecast forecast--${sure ? worst : best === 'routedAttack' || best === 'repelled' || (canRout && dieRouted.length > 0) ? 'repelled' : 'broken'}`}
     >
       <p className="forecast__result">{verdict}</p>
-      <div className="forecast__nums">
-        <span>
-          атака <b>{p.attack}</b>
-        </span>
-        <span className="forecast__vs">против</span>
-        <span>
-          оборона <b>{p.defenseMin === p.defenseMax ? p.defenseMax : `${p.defenseMin}–${p.defenseMax}`}</b>
-        </span>
+      <OutcomeScale from={p.attack - p.defenseMax} to={p.attack - p.defenseMin} />
+      <div className="fparts">
+        <Parts title="Атака" total={`${p.attack}`} parts={p.attackParts} />
+        <Parts title="Оборона" total={p.defenseMin === p.defenseMax ? `${p.defenseMax}` : `${p.defenseMin}–${p.defenseMax}`} parts={p.defenseParts} />
       </div>
       {hits.length > 0 && (
         <p className="forecast__note">
@@ -745,7 +738,7 @@ function AttackForecast({
           {foeHp !== null && hits[0] >= foeHp
             ? ' — погибнут все'
             : `${foeHp !== null ? ` из ${foeHp}` : ''}${trapped ? '; отойти им некуда — погибнут все' : ', уцелевшие отойдут'}`}
-          . Больше рот — больше урон.
+          .
         </p>
       )}
       {!sure && need > 0 && (
@@ -770,44 +763,73 @@ function AttackForecast({
           </ul>
         </details>
       )}
-      <details className="forecast__more">
-        <summary>Как посчитано</summary>
-        {support.length > 0 && (
-          <p className="forecast__note">
-            В атаке поддержка батарей: +{p.attackSupport} ({support.join(', ')}).
-          </p>
-        )}
-        {p.angle.attack > 0 && (
-          <p className="forecast__note">
-            Направление удара:{' '}
-            {[p.angle.flank ? `с фланга +${p.angle.flank * RULES.combat.flank}` : '', p.angle.rear ? `с тыла +${p.angle.rear * RULES.combat.rear}` : '']
-              .filter(Boolean)
-              .join(', ')}{' '}
-            к атаке
-            {p.angle.rear > 0 && `; при успехе — ещё ${p.angle.rear * RULES.combat.rearDamage} урона`}.
-          </p>
-        )}
-        {p.angle.defense > 0 && (
-          <p className="forecast__note">
-            Удар только в лоб: оборона +{p.angle.defense}. Зайдите сбоку (+{RULES.combat.flank} за роту) или с тыла (+{RULES.combat.rear} за роту).
-          </p>
-        )}
-        {p.cards.surprise > 0 && <p className="forecast__note">«Внезапная атака»: +{p.cards.surprise} к атаке, картой противник не ответит.</p>}
-        {p.cards.flank > 0 && <p className="forecast__note">«Обходной манёвр»: +{p.cards.flank} к атаке за удары с фланга и с тыла.</p>}
-        {p.overrun > 0 && <p className="forecast__note">Танки давят пехоту: +{p.overrun} к атаке — на клетке нет ни ПТ-пушек, ни техники.</p>}
-        {p.overrunPossible > 0 && (
-          <p className="forecast__note">Если под рубашками нет ПТ-пушек и техники, танки задавят пехоту: ещё +{p.overrunPossible} к атаке.</p>
-        )}
-        {p.enemySupportMax + p.hiddenSupportMax > 0 && (
-          <p className="forecast__note">
-            Батареи противника могут добавить обороне до +{p.enemySupportMax + p.hiddenSupportMax}
-            {p.hiddenSupportMax > 0 ? `, из них скрытые — до +${p.hiddenSupportMax}` : ''} (учтено в верхней границе).
-          </p>
-        )}
-        {p.unknown > 0 && (
-          <p className="forecast__note">Скрытых рот: {p.unknown}. Верхняя граница — если под рубашками самые сильные из невскрытых рот противника.</p>
-        )}
-      </details>
+      {(p.overrunPossible > 0 || p.unknown > 0 || p.angle.defense > 0) && (
+        <details className="forecast__more">
+          <summary>Подробнее</summary>
+          {p.angle.defense > 0 && (
+            <p className="forecast__note">
+              Все бьют в лоб: обороне +{p.angle.defense}. Зайдите сбоку (+{RULES.combat.flank} за роту) или с тыла (+{RULES.combat.rear} за роту).
+            </p>
+          )}
+          {p.overrunPossible > 0 && (
+            <p className="forecast__note">Если под рубашками нет ПТ-пушек и техники, танки задавят пехоту: ещё +{p.overrunPossible} к атаке.</p>
+          )}
+          {p.unknown > 0 && (
+            <p className="forecast__note">Скрытых рот: {p.unknown}. Верхняя граница обороны — если там самые сильные из невскрытых рот противника.</p>
+          )}
+        </details>
+      )}
+    </div>
+  );
+}
+
+/** Столбик прогноза: роты и бонусы, из которых сложилось число. */
+function Parts({ title, total, parts }: { title: string; total: string; parts: CombatPart[] }) {
+  return (
+    <div>
+      <p className="fparts__sum">
+        {title} <b>{total}</b>
+      </p>
+      <ul>
+        {parts.map((x, i) => (
+          <li key={i} className={x.unit ? '' : 'is-bonus'}>
+            <span>
+              {x.label}
+              {x.note && <small>{x.note}</small>}
+            </span>
+            <b>{x.value === null ? '?' : x.unit || x.value < 0 ? x.value : `+${x.value}`}</b>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Шкала исходов: что будет при какой разнице атаки и обороны. Подсвечено то, что возможно сейчас. */
+function OutcomeScale({ from, to }: { from: number; to: number }) {
+  const c = RULES.combat;
+  const zones: [ReturnType<typeof outcomeOf>, string, string, string][] = [
+    ['routedAttack', `${c.routedAttackAt} и ниже`, 'Разбиты', 'каждый наш −1'],
+    ['repelled', `от ${c.routedAttackAt + 1} до 0`, 'Отбиты', '−1 на двоих'],
+    ['broken', `+1…+${c.rout - 1}`, 'Взяли', `каждый бьёт на ${c.brokenDamage}`],
+    ['rout', `+${c.rout} и выше`, 'Разгром', `каждый бьёт на ${c.routDamage}`],
+  ];
+  const at = (d: number) => zones.findIndex(([id]) => id === outcomeOf(d));
+  const sign = (d: number) => (d > 0 ? `+${d}` : `${d}`.replace('-', '−'));
+  return (
+    <div className="fscale">
+      <p>
+        Атака минус оборона: <b>{from === to ? sign(from) : `от ${sign(from)} до ${sign(to)}`}</b>
+      </p>
+      <ol>
+        {zones.map(([id, range, name, effect], i) => (
+          <li key={id} className={`fscale--${id}${i >= at(from) && i <= at(to) ? ' is-on' : ''}`}>
+            <small>{range.replace('-', '−')}</small>
+            <b>{name}</b>
+            <span>{effect}</span>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }
@@ -844,7 +866,7 @@ function FireBlock({ game, view, target, fireIds, onFire, onCancelAttack }: Game
     const fort = (['bunker', 'trench', 'obstacle'] as FortId[]).find((f) => tile.forts.includes(f));
     if (fort) effects.push(`снимет укрепление: ${FORT_NAMES[fort]}`);
   }
-  if (rocket) effects.push('+1 урона соседним клеткам противника; батарея пропустит следующий ход');
+  if (rocket) effects.push(`+1 урона ещё ${RULES.rocketSplash} соседним клеткам противника; батарея пропустит следующий ход`);
   effects.push('батарея будет вскрыта до конца следующего хода противника');
 
   return (
@@ -904,6 +926,10 @@ const CARD_AIM: Record<string, string> = {
   breakthrough: 'Выберите клетку с ротами, которые уже действовали.',
   fireRaid: 'Выберите клетку противника.',
   scouts: 'Выберите середину квадрата 3×3.',
+  double: 'Выберите клетку с ротой, которую повторить.',
+  hospital: 'Выберите клетку: вылечит пехоту и расчёты на ней и рядом.',
+  repair: 'Выберите клетку: починит танки на ней и рядом.',
+  minefield: 'Выберите свою клетку: мины встанут на ней и рядом.',
 };
 
 function CardBlock({ game, view, uid, cardTarget, cardTargets, cardBlock, onPlayCard, onDiscardCard, onClear, drag }: GamePanelProps & { uid: string }) {
@@ -923,7 +949,7 @@ function CardBlock({ game, view, uid, cardTarget, cardTargets, cardBlock, onPlay
         ? 'Макет — только на закрытую местность: лес, деревню, город. Противник видит рубашку.'
         : info.category === 'aircraft'
           ? 'Самолёт — на свой работающий аэродром со свободным местом. В этот ход он не летает.'
-          : 'Выберите подсвеченную клетку: тыл, КП, станция или клетка без соседства с противником.';
+          : `Выберите подсвеченную клетку: резерв входит в ${RULES.arrivalRows} крайних рядах со своей стороны карты.`;
   } else if (aimed && !cardTarget) hint = `${CARD_AIM[card.cardId]} Подходящих: ${cardTargets}.`;
   const now = def.type === 'tactic' && !cardBlock ? cardNow(game, view, card.cardId, cardTarget) : [];
 

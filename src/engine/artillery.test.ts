@@ -20,21 +20,19 @@ function place(state: GameState, side: Side, role: string, at: string, hp = 2) {
 const unit = (s: GameState, id: string) => s.units.find((u) => u.id === id);
 
 describe('артиллерия: огонь', () => {
-  it('урон = огонь − укрытие, минимум 1; распределение с самого дорогого', () => {
+  it('любая батарея снимает 1 за залп — и в укрытии, и в поле; достаётся самой дорогой роте', () => {
     const s = empty();
-    const gun = place(s, 'attacker', 'howitzer', 'D2'); // огонь 2
+    const gun = place(s, 'attacker', 'howitzer', 'D2');
     place(s, 'attacker', 'rifle', 'E3'); // глаза
     const tank = place(s, 'defender', 'mediumtank', 'F3', 3); // Pz.IV: дороже
     const rifle = place(s, 'defender', 'rifle', 'F3');
     const next = applyAction(s, { type: 'fire', target: 'F3', unitIds: [gun] });
-    // Лес: укрытие 1 → урон 1, и достаётся он танку.
     expect(unit(next, tank)!.hp).toBe(2);
     expect(unit(next, rifle)!.hp).toBe(2);
-    // В открытом поле гаубица снимает все 2.
     tileOf(s, 'F3').terrain = 'field';
     const open = applyAction(s, { type: 'fire', target: 'F3', unitIds: [gun] });
     expect(unit(open, tank)!.hp).toBe(2);
-    expect(unit(open, rifle)!.hp).toBe(1);
+    expect(unit(open, rifle)!.hp).toBe(2);
     expect(isRevealed(next, unit(next, gun)!)).toBe(true);
     expect(next.sides.attacker.orders).toBe(5);
   });

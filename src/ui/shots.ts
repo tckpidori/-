@@ -65,13 +65,14 @@ function cardShot(
     for (const f of fresh) f.delay = HIT_DELAY.fire;
     return { ...base, kind: 'fire', from: [-1.6, 0.4, 2.2].map((dx): Point => [to[0] + dx, y]), to };
   }
-  const kind = ({ smoke: 'smoke', digIn: 'dig', scouts: 'scan' } as Record<string, Shot['kind']>)[cardId] ?? 'rally';
+  const kind = ({ smoke: 'smoke', digIn: 'dig', minefield: 'dig', scouts: 'scan' } as Record<string, Shot['kind']>)[cardId] ?? 'rally';
+  if (side !== viewer && cardId === 'minefield') return null;
   // Чужие карты не выдают то, чего игрок не видит.
   const tiles =
     kind !== 'rally'
       ? tacticArea(prev, cardId, a.target!)
       : a.target
-        ? [a.target]
+        ? tacticArea(prev, cardId, a.target)
         : [...new Set(next.units.filter((u) => u.side === side && !u.acted && !isAircraft(next, u) && attackTargets(next, [u.id]).size > 0).map((u) => u.at))];
   const area = tiles.filter((k) => side === viewer || visible.has(k)).map(center);
   return area.length ? { ...base, kind, from: [], to: area[0], area } : null;

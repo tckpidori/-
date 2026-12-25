@@ -4,6 +4,7 @@ import { applyAction, fieldCount, relocateTargets, sortieTargets, type GameState
 import { coordToKey } from '../engine/map';
 import type { NationId } from '../data/nations';
 import {
+  addGuns,
   armyOf,
   divisionsAt,
   endDay,
@@ -156,8 +157,8 @@ describe('сутки операции', () => {
     const begun = applyAction(s, { type: 'ready' });
     expect(begun.bench).toBeUndefined();
     expect(begun.reserved!.attacker).toHaveLength(waiting - 1);
-    // Первая рота — не батарея: артподготовки нет, сразу первый ход и ещё 2 карты.
-    expect(begun.cards.attacker.hand).toHaveLength(begun.phase === 'prep' ? 5 : 7);
+    // Первая рота — не батарея: артподготовки нет, сразу первый ход и ещё 3 карты.
+    expect(begun.cards.attacker.hand).toHaveLength(begun.phase === 'prep' ? 5 : 8);
     // Авто-расстановка не трогает то, что игрок поставил сам, и не выходит за предел поля.
     const limit = s.bench!.limit;
     s = applyAction(s, { type: 'autoSetup' });
@@ -168,6 +169,36 @@ describe('сутки операции', () => {
     op = finishBattle({ ...op, battle: { ...op.battle!, state: begun } }, autoplay(begun));
     const kept = new Set(op.divisions.flatMap((d) => d.companies).map((c) => c.id));
     expect(before - kept.size).toBe(op.report!.lost.su + op.report!.lost.de);
+  });
+
+  it('батарей в бою поровну — по три, даже у двух танковых дивизий', () => {
+    const op = newOperation('de', 3, 'counterstroke');
+    const tanks = strikers(op, 'de', 'zareche')
+      .filter((d) => d.kind === 'tank')
+      .slice(0, 2);
+    expect(tanks).toHaveLength(2);
+    const s = strike(
+      op,
+      tanks.map((d) => d.id),
+      'zareche',
+    ).battle!.state;
+    const roles = (side: 'attacker' | 'defender') => [
+      ...[...s.units, ...(s.bench?.units ?? [])].filter((u) => u.side === side).map((u) => u.role),
+      ...[...s.cards[side].deck, ...s.cards[side].hand.map((c) => c.cardId)],
+    ];
+    const guns = (side: 'attacker' | 'defender') => roles(side).filter((r) => ['mortar', 'divgun', 'howitzer', 'rocket'].includes(r)).length;
+    expect([guns('attacker'), guns('defender')]).toEqual([3, 3]);
+  });
+
+  it('старое сохранение получает батареи один раз', () => {
+    const op = newOperation('de', 3, 'counterstroke');
+    delete op.guns;
+    for (const d of op.divisions) if (d.kind === 'tank') d.companies = d.companies.filter((c) => c.role !== 'divgun');
+    addGuns(op);
+    addGuns(op);
+    const ids = op.divisions.flatMap((d) => d.companies.map((c) => c.id));
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const d of op.divisions) if (d.kind === 'tank') expect(d.companies.filter((c) => c.role === 'divgun')).toHaveLength(1);
   });
 
   it('победитель собирает больше остатков, чем проигравший, и опыт копится', () => {

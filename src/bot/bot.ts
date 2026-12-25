@@ -3,6 +3,8 @@ import { TERRAIN } from '../data/terrain';
 import {
   airBattle,
   airDamage,
+  doubleOf,
+  REPAIR_HP,
   airPenalty,
   applyAction,
   canAttack,
@@ -486,6 +488,29 @@ function scoreTactic(ctx: Ctx, cardId: string, target: string | undefined, legal
       const dmg = Math.min(FIRE_RAID_DAMAGE, fireCapacity(ctx, target));
       return dmg * BOT_WEIGHTS.fireDamage * Math.max(1, v.value / v.count / 1.5) + softenValue(ctx, target, dmg);
     }
+    case 'double': {
+      const twin = target && isFront(ctx.view, target, ctx.side) ? doubleOf(ctx.state, target, ctx.side) : null;
+      return twin ? 2 + (unitDef(ctx.state, twin.unit).cost * twin.unit.hp) / unitDef(ctx.state, twin.unit).hp / 2 : 0;
+    }
+    case 'hospital':
+    case 'repair': {
+      const missing = area
+        .flatMap((k) => groundOf(ctx.view, k, ctx.side))
+        .filter((u) => (defOf(ctx, u).kind === 'vehicle') === (cardId === 'repair'))
+        .reduce((sum, u) => sum + Math.min(cardId === 'repair' ? REPAIR_HP : 9, defOf(ctx, u).hp - (u.hp ?? 0)), 0);
+      return missing >= 2 ? missing * 1.5 : 0;
+    }
+    case 'march':
+      return ctx.side === 'attacker' && orders >= 2 ? 1.5 : 0;
+    case 'secondSortie': {
+      const planes = ctx.state.units.filter((u) => u.side === ctx.side && u.acted && ['attack', 'bomber'].includes(unitDef(ctx.state, u).airRole ?? ''));
+      const targets = ctx.view.units.filter((u) => u.side === ctx.enemy && !u.bombed && ctx.view.visible.has(u.at)).length;
+      return planes.length > 0 && targets >= 2 ? 2.5 : 0;
+    }
+    case 'sabotage':
+      return 2.5;
+    case 'minefield':
+      return area.filter((k) => isFront(ctx.view, k, ctx.side)).length * 0.8;
     case 'scouts': {
       const hidden = ctx.view.units.filter((u) => u.side === ctx.enemy && !u.role && area.includes(u.at)).length;
       return orders > 1 ? hidden * 0.8 : 0;

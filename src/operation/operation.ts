@@ -4,7 +4,7 @@ import { applyAction, type GameState, type Scar } from '../engine/game';
 import { coordToKey } from '../engine/map';
 import { nextRandom } from '../engine/random';
 import type { Side } from '../engine/types';
-import { divisionPower, maxHp, replacementCost, TEMPLATES, type Company, type Division } from './army';
+import { companyPower, divisionPower, fighters, maxHp, replacementCost, TEMPLATES, type Company, type Division } from './army';
 import { buildBattle, companyResults, scarLand, toLocal, type BuiltBattle } from './battle';
 import { scenarioOf, type ScenarioId } from './scenarios';
 import { at, SECTOR, SECTOR_BY_ID, sectorNeighbors, SECTORS, startTerrain, type Land } from './world';
@@ -48,6 +48,8 @@ export interface Operation {
   v: 1;
   /** Нет — первый сценарий: старые сохранения его не помнят. */
   scenario?: ScenarioId;
+  /** Нынешний штат артиллерии: батарея у каждой танковой дивизии. Нет — старое сохранение, батареи добавит addGuns. */
+  guns?: boolean;
   seed: number;
   rng: number;
   player: NationId;
@@ -92,6 +94,7 @@ export function newOperation(player: NationId, seed: number, scenario: ScenarioI
     });
   return {
     v: 1,
+    guns: true,
     scenario,
     seed,
     rng: seed,
@@ -184,9 +187,10 @@ export function odds(op: Operation, divisions: string[], target: string): Odds {
   const nation = att[0]?.nation ?? op.player;
   const def = divisionsAt(op, target);
   const both = (list: Division[], n: NationId) => [...list, armyOf(op, n)].filter(Boolean);
-  const attack = both(att, nation).reduce((sum, d) => sum + divisionPower(d), 0);
-  const defense = both(def, other(nation)).reduce((sum, d) => sum + divisionPower(d), 0) * (1 + 0.08 * op.sectors[target].dug);
-  const count = (list: Division[]) => list.reduce((sum, d) => sum + d.companies.length, 0);
+  const power = (list: Division[], n: NationId) => fighters(list).reduce((sum, c) => sum + companyPower(n, c), 0);
+  const attack = power(both(att, nation), nation);
+  const defense = power(both(def, other(nation)), other(nation)) * (1 + 0.08 * op.sectors[target].dug);
+  const count = (list: Division[]) => fighters(list).length;
   return {
     attack,
     defense,
@@ -220,6 +224,17 @@ export function canUndo(prev: Operation, next: Operation): boolean {
   const seen = (op: Operation) =>
     SECTORS.filter((s) => op.sectors[s.id].owner !== op.player && isScouted(op, op.player, s.id) && divisionsAt(op, s.id).length > 0).length;
   return next.phase === 'orders' && next.day === prev.day && !next.report && seen(next) <= seen(prev);
+}
+
+/** Старое сохранение: танковым дивизиям и армиям — батареи и зенитки по нынешнему штату. */
+export function addGuns(op: Operation) {
+  if (op.guns) return;
+  let n = Math.max(0, ...op.divisions.flatMap((d) => d.companies.map((c) => Number(c.id.slice(1)) || 0)));
+  for (const d of op.divisions) {
+    const roles = d.kind === 'tank' ? ['divgun'] : d.kind === 'army' ? (d.nation === 'su' ? ['aagun'] : ['rocket']) : [];
+    for (const role of roles) d.companies.push({ id: `k${++n}`, role, hp: maxHp(d.nation, role), battles: 0 });
+  }
+  op.guns = true;
 }
 
 /* — Приказы. Каждая функция возвращает новое состояние. — */

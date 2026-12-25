@@ -6,7 +6,7 @@ import { newGame, type GameState, type NewGameOptions, type Unit } from '../engi
 import { coordToKey } from '../engine/map';
 import type { Side, TerrainId } from '../engine/types';
 import type { Company, Division } from './army';
-import { isVeteran } from './army';
+import { fighters, isVeteran } from './army';
 import { at, SECTOR, type Land, type SectorDef } from './world';
 
 /*
@@ -28,9 +28,18 @@ SYMBOL.airfield = 'А';
 
 /** Тактики и реакции, которые получает каждая сторона в бою операции. */
 const TACTICS: Record<Side, Record<string, number>> = {
-  attacker: { nightAttack: 2, breakthrough: 2, flank: 1, fireRaid: 2, scouts: 1, shootAndScoot: 1, smoke: 1, digIn: 1, reserves: 1, counterattack: 1 },
-  defender: { fireRaid: 1, breakthrough: 1, scouts: 1, smoke: 1, digIn: 1, reserves: 1, noStepBack: 2, counterattack: 2, barrage: 2, fallBack: 1 },
+  attacker: {
+    ...{ nightAttack: 1, breakthrough: 2, flank: 1, fireRaid: 1, scouts: 1, shootAndScoot: 1, smoke: 1, digIn: 1, reserves: 1, counterattack: 1 },
+    ...{ double: 1, hospital: 1, repair: 1, march: 1, secondSortie: 1, sabotage: 1 },
+  },
+  defender: {
+    ...{ breakthrough: 1, fireRaid: 1, scouts: 1, smoke: 1, digIn: 1, reserves: 1, noStepBack: 1, counterattack: 2, barrage: 1, fallBack: 1 },
+    ...{ double: 1, hospital: 1, repair: 1, march: 1, secondSortie: 1, sabotage: 1, minefield: 1 },
+  },
 };
+
+/** Карт в ход: колода операции толще обычной, поэтому и берут больше. */
+const DRAW = 3;
 
 export interface BattleSetup {
   sector: SectorDef;
@@ -108,7 +117,7 @@ export function buildBattle(b: BattleSetup): BuiltBattle {
       for (let col = 0; col < SECTOR; col++)
         if (owner(row) === side && TERRAIN[land[row][col]].capacity > 0) cells.set(coordToKey({ col, row }), { col, row, units: [] });
 
-    const all = b.forces[side].flatMap((d) => d.companies.filter((c) => c.hp > 0));
+    const all = fighters(b.forces[side]);
     total[side] = all.length;
     const ground = all.filter((c) => UNITS[c.role].kind !== 'aircraft');
     const { field, rest } = pickField(ground, FIELD_LIMIT[side]);
@@ -161,6 +170,7 @@ export function buildBattle(b: BattleSetup): BuiltBattle {
     morale: { attacker: 6 + Math.round(total.attacker * 0.7), defender: 6 + Math.round(total.defender * 0.7) },
     unitsPerMoralePoint: 1,
     fortPoints: 4 + b.dug * 3 + (b.sector.key ? 2 : 0),
+    draw: DRAW,
     decks,
   };
   const nations = { attacker: b.attacker, defender: b.attacker === 'su' ? 'de' : 'su' } as Record<Side, NationId>;
@@ -234,7 +244,7 @@ export function companyResults(state: GameState, reserve: Record<Side, string[]>
     const left: Record<string, number> = {};
     for (const id of [...c.hand.map((x) => x.cardId), ...c.deck, ...c.discard, ...c.reserve]) left[id] = (left[id] ?? 0) + 1;
     const fresh: Record<string, Unit[]> = {};
-    for (const u of state.units) if (u.side === side && !u.company) (fresh[u.role] ??= []).push(u);
+    for (const u of state.units) if (u.side === side && !u.company && !u.temp) (fresh[u.role] ??= []).push(u);
     for (const id of reserve[side]) {
       const comp = companies.get(id);
       if (!comp) continue;

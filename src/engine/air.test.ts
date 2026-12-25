@@ -113,7 +113,7 @@ describe('аэродромы', () => {
 });
 
 describe('вылеты', () => {
-  it('штурмовик: с роты только 1, при технике достаёт две, начиная с неё; один вылет за ход', () => {
+  it('штурмовик: с роты только 1, при технике достаёт три, начиная с неё; один вылет за ход', () => {
     let s = empty();
     const il2 = place(s, 'attacker', 'attackplane', 'E1');
     place(s, 'attacker', 'rifle', 'H2'); // обзор
@@ -122,7 +122,7 @@ describe('вылеты', () => {
     const other = place(s, 'defender', 'rifle', 'H3');
     s = applyAction(s, { type: 'sortie', unitIds: [il2], target: 'H3' });
     expect(unit(s, tank)!.hp).toBe(2);
-    expect(unit(s, rifle)!.hp + unit(s, other)!.hp).toBe(3);
+    expect(unit(s, rifle)!.hp + unit(s, other)!.hp).toBe(2);
     // В этот ход второй раз не летит, к следующему своему ходу снова готов.
     expect(sortieTargets(s, [il2]).size).toBe(0);
     s = applyAction(applyAction(s, { type: 'endTurn' }), { type: 'endTurn' });
@@ -269,9 +269,10 @@ describe('вылеты', () => {
     place(s, 'attacker', 'rifle', 'E3');
     const a = place(s, 'defender', 'rifle', 'E4', 3); // поле, без укрытия
     const b = place(s, 'defender', 'rifle', 'E4', 3);
+    const c = place(s, 'defender', 'rifle', 'E4', 3);
     expect(sortieTargets(s, [pe2]).has('E4')).toBe(true);
     s = applyAction(s, { type: 'sortie', unitIds: [pe2], target: 'E4' });
-    expect(unit(s, a)!.hp + unit(s, b)!.hp).toBe(6 - 1); // бомбардировщик: удар 2, ночью 1
+    expect(unit(s, a)!.hp + unit(s, b)!.hp + unit(s, c)!.hp).toBe(9 - 2); // бомбардировщик: удар 3, ночью 2
   });
 
   it('разведчик вскрывает квадрат 2×2 до конца следующего хода противника', () => {

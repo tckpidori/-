@@ -26,6 +26,8 @@ export interface ScenarioDef {
   unitsPerMoralePoint?: number;
   /** Очки укреплений Обороны (по умолчанию — RULES.fortificationPoints). */
   fortPoints?: number;
+  /** Сколько карт в ход (по умолчанию — RULES.drawPerTurn). */
+  draw?: number;
   /** Свои колоды сторон: тактики и роты резерва. */
   decks?: Record<Side, Record<string, number>>;
 }

@@ -207,7 +207,20 @@ export function getPlayerView(state: GameState, viewer: Side): PlayerView {
 
 /* — Прогноз боя по известной информации — */
 
+/** Слагаемое прогноза; value нет — рота под рубашкой, её вклад неизвестен. */
+export interface CombatPart {
+  label: string;
+  value: number | null;
+  /** Это рота (а не бонус). */
+  unit?: boolean;
+  /** Почему у роты столько: местность, ночь, потери. */
+  note?: string;
+}
+
 export interface CombatPreview {
+  /** Из чего сложились атака и оборона: роты и бонусы. */
+  attackParts: CombatPart[];
+  defenseParts: CombatPart[];
   attack: number;
   /** Поддержка своей артиллерии (уже в attack). */
   attackSupport: number;
@@ -271,17 +284,31 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
   const vehicles = attackers.some((u) => unitDef(view, { side, role: u.role! }).kind === 'vehicle');
 
   let attack = 0;
+  const attackParts: CombatPart[] = [];
+  const defenseParts: CombatPart[] = [];
   for (const u of attackers) {
     const def = unitDef(view, { side, role: u.role! });
-    let v = def.attack ?? 0;
+    // Поправки называем по именам: игрок должен видеть, почему у роты именно столько.
+    const mods: [string, number][] = [];
+    const mod = (name: string, value: number) => value && mods.push([name, value]);
     if (def.kind === 'vehicle')
-      v += view.weather === 'rain' && targetTile.terrain === 'field' ? Math.min(0, terrain.vehicleAttackMod) : terrain.vehicleAttackMod;
-    if (def.traits?.includes('assault') && ['city', 'ruins', 'village'].includes(targetTile.terrain)) v += 2;
-    if (u.veteran) v += 1;
-    if (u.battered) v -= 1;
-    if (!ownSupply.has(u.at)) v -= 1;
-    if (isNight(view) && !view.nightAttack) v -= 1;
+      mod(
+        terrain.name.toLowerCase(),
+        view.weather === 'rain' && targetTile.terrain === 'field' ? Math.min(0, terrain.vehicleAttackMod) : terrain.vehicleAttackMod,
+      );
+    if (def.traits?.includes('assault') && ['city', 'ruins', 'village'].includes(targetTile.terrain)) mod(terrain.name.toLowerCase(), 2);
+    if (u.veteran) mod('ветераны', 1);
+    if (u.battered) mod('потрёпана', -1);
+    if (!ownSupply.has(u.at)) mod('нет снабжения', -1);
+    if (isNight(view) && !view.nightAttack) mod('ночь', -1);
+    const v = mods.reduce((sum, [, value]) => sum + value, def.attack ?? 0);
     attack += Math.max(0, v);
+    attackParts.push({
+      label: def.title,
+      value: Math.max(0, v),
+      unit: true,
+      note: mods.map(([name, value]) => `${name} ${value > 0 ? '+' : '−'}${Math.abs(value)}`).join(', '),
+    });
   }
 
   const defenders = view.units.filter(
@@ -296,7 +323,11 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
       continue;
     }
     const def = unitDef(view, { side: enemy, role: d.role });
-    known += unitDefense(view, { side: enemy, role: d.role, hp: d.hp }) + (vehicles && def.traits?.includes('antitank') ? RULES.combat.antitank : 0);
+    const gun = vehicles && def.traits?.includes('antitank') ? RULES.combat.antitank : 0;
+    const own = unitDefense(view, { side: enemy, role: d.role, hp: d.hp });
+    known += own + gun;
+    defenseParts.push({ label: def.title, value: own, unit: true, note: own < def.defense ? `потери −${def.defense - own}` : '' });
+    if (gun) defenseParts.push({ label: 'пушка против танков', value: gun });
     if (def.kind === 'infantry' || def.kind === 'gun') holds = true;
   }
   const roster = Object.keys(ROSTERS[view.sides[enemy].nation])
@@ -366,8 +397,23 @@ export function previewCombat(view: PlayerView, unitIds: string[], target: strin
     malus +
     angle.defense +
     Math.min(RULES.combat.supportCap, enemySupportMax + hiddenSupportMax);
+  const add = (list: CombatPart[], label: string, value: number) => value && list.push({ label, value });
+  add(attackParts, 'батареи', Math.min(RULES.combat.supportCap, ownSupport));
+  add(attackParts, 'танки давят пехоту', overrun);
+  add(attackParts, 'с фланга', angle.flank * RULES.combat.flank);
+  add(attackParts, 'с тыла', angle.rear * RULES.combat.rear);
+  add(attackParts, '«Внезапная атака»', cards.surprise);
+  add(attackParts, '«Обходной манёвр»', cards.flank);
+  for (let i = 0; i < unknown; i++) defenseParts.push({ label: 'скрытая рота', value: null, unit: true });
+  if (holds || unknown > 0) add(defenseParts, terrain.name.toLowerCase(), terrain.defenseBonus);
+  add(defenseParts, 'окоп', targetTile.forts.includes('trench') ? 1 : 0);
+  add(defenseParts, 'ДОТ', targetTile.forts.includes('bunker') ? 2 : 0);
+  add(defenseParts, 'удар в лоб', angle.defense);
+  add(defenseParts, 'нет снабжения', -malus);
   const antitankRisk = vehicles && unknown > 0 && (pool ? hidden.some((d) => d.traits?.includes('antitank')) : true);
   return {
+    attackParts,
+    defenseParts,
     attack,
     attackSupport: Math.min(RULES.combat.supportCap, ownSupport),
     enemySupportMax,

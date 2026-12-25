@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { PHASE_NAMES } from '../data/rules';
+import { PHASE_NAMES, RULES } from '../data/rules';
+import { UNITS } from '../data/units';
+import { BATTERY_LIMIT } from '../operation/army';
 import { fortPointsOf, fortPointsUsed, objectiveStatus, scenarioOf, timeOf, type GameState } from '../engine/game';
 import { WEATHER_NAMES, WEATHER_NOTES } from '../engine/random';
 import type { Side } from '../engine/types';
@@ -17,11 +19,67 @@ export interface HudProps {
 }
 
 /** Рот на поле и в резерве (карты рот в руке и колодах). */
-export function forcesOf(game: GameState, side: Side): { field: number; reserve: number } {
+export function forcesOf(game: GameState, side: Side) {
   const c = game.cards[side];
-  const cards = [...c.hand.filter((x) => !x.free).map((x) => x.cardId), ...c.deck, ...c.discard, ...c.reserve];
-  const waiting = game.bench?.side === side ? game.bench.units.length : 0;
-  return { field: game.units.filter((u) => u.side === side).length, reserve: waiting + cards.filter((id) => CARDS[id].type === 'unit').length };
+  const cards = [...c.hand.filter((x) => !x.free).map((x) => x.cardId), ...c.deck, ...c.discard, ...c.reserve].filter((id) => CARDS[id].type === 'unit');
+  const field = game.units.filter((u) => u.side === side).map((u) => u.role);
+  const reserve = [...(game.bench?.side === side ? game.bench.units.map((u) => u.role) : []), ...cards.map((id) => CARDS[id].unitId!)];
+  const all = [...field, ...reserve];
+  const count = (kind: string) => all.filter((role) => UNITS[role].kind === kind).length;
+  return {
+    field: field.length,
+    reserve: reserve.length,
+    infantry: count('infantry') + count('gun'),
+    tanks: count('vehicle'),
+    guns: count('artillery'),
+    planes: count('aircraft'),
+  };
+}
+
+/** Силы сторон: видно, что у противника нет ничего, чего нет в этой таблице. */
+function ForcesTable({ game, side }: { game: GameState; side: Side }) {
+  const enemy: Side = side === 'attacker' ? 'defender' : 'attacker';
+  const own = forcesOf(game, side);
+  const foe = forcesOf(game, enemy);
+  const plan = scenarioOf(game);
+  const deploys = (s: Side) => (s === 'defender' ? `${RULES.deployPerTurn}–${RULES.deployPerTurnDefenderEven}` : `${RULES.deployPerTurn}`);
+  const rows: [string, number | string, number | string][] = [
+    ['Рот на поле', own.field, foe.field],
+    ['Рот в резерве', own.reserve, foe.reserve],
+    ['Пехота и орудия', own.infantry, foe.infantry],
+    ['Танки', own.tanks, foe.tanks],
+    ['Батареи', own.guns, foe.guns],
+    ['Самолёты', own.planes, foe.planes],
+    ['Снабжение за ход', `+${plan.income[side]}`, `+${plan.income[enemy]}`],
+    ['Карт за ход', plan.draw ?? RULES.drawPerTurn, plan.draw ?? RULES.drawPerTurn],
+    ['Из резерва за ход', deploys(side), deploys(enemy)],
+  ];
+  return (
+    <>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Силы сторон</th>
+            <th scope="col">Мы</th>
+            <th scope="col">Враг</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([name, a, b]) => (
+            <tr key={name}>
+              <th scope="row">{name}</th>
+              <td>{a}</td>
+              <td>{b}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p>
+        Новые роты приходят только из резерва и со своего края карты. Кончится резерв — подкреплений больше не будет. Оборона по чётным суткам вводит до двух
+        рот за ход. Батарей у каждой стороны в бою не больше {BATTERY_LIMIT}.
+      </p>
+    </>
+  );
 }
 
 /** Подпись показателя: на узком экране — короче. */
@@ -46,21 +104,38 @@ export function Hud({ game, view, who, actor, onMenu }: HudProps) {
   const active = [
     ...(view.nightAttack ? ['Внезапная атака: +1 роте'] : []),
     ...(view.flankAttack ? ['Обход: +1 с фланга и тыла'] : []),
+    ...(side === view.active && game.effects.march?.turn === game.turn ? ['Марш: ход +1'] : []),
+    ...(game.effects.sabotage?.side === side && game.effects.sabotage.turn === game.turn ? [`Диверсия: −${RULES.sabotage} приказа и ⛽`] : []),
     ...(side === view.active && game.effects.extraDeploys ? [`Резервы: +${game.effects.extraDeploys} выкладка`] : []),
   ];
   const custom = !!game.custom;
+  const [sheet, setSheet] = useState(false);
   const own = custom ? forcesOf(game, side) : null;
   const foe = custom ? forcesOf(game, side === 'attacker' ? 'defender' : 'attacker') : null;
 
   return (
     <header className="hud">
+      {sheet && custom && (
+        <div className="forces" role="dialog" aria-label="Силы сторон">
+          <button type="button" className="forces__close" onClick={() => setSheet(false)} aria-label="Закрыть">
+            ×
+          </button>
+          <ForcesTable game={game} side={side} />
+        </div>
+      )}
       <div className="hud__lead">
         <span className={`hud__who hud__who--${actor}`}>{who}</span>
         <span className={`hud__weather hud__weather--${view.weather}`} title={WEATHER_NOTES[view.weather]}>
           {WEATHER_NAMES[view.weather]}
         </span>
         {own && foe && (
-          <span className="hud__weather hud__forces" title="Рот на поле и в резерве: ваши — и противника. Других сил у сторон в этом бою нет.">
+          <button
+            type="button"
+            className="hud__weather hud__forces"
+            aria-expanded={sheet}
+            onClick={() => setSheet(!sheet)}
+            title="Рот на поле и в резерве: ваши — и противника. Нажмите, чтобы сравнить силы."
+          >
             <small>роты</small>
             <b className={side === 'attacker' ? 'stat__att' : 'stat__def'}>
               {own.field}+{own.reserve}
@@ -68,7 +143,7 @@ export function Hud({ game, view, who, actor, onMenu }: HudProps) {
             <b className={side === 'attacker' ? 'stat__def' : 'stat__att'}>
               {foe.field}+{foe.reserve}
             </b>
-          </span>
+          </button>
         )}
         {active.map((t) => (
           <span key={t} className="hud__effect">
@@ -360,6 +435,12 @@ export function BattleMenu(p: BattleMenuProps) {
             К бою
           </button>
         </header>
+
+        {p.game.custom && (
+          <div className="sheet__forces">
+            <ForcesTable game={p.game} side={p.viewer} />
+          </div>
+        )}
 
         {p.withBot && (
           <div className="sheet__row">

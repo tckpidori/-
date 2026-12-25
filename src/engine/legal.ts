@@ -18,6 +18,7 @@ import {
   rebaseTargets,
   patrolTargets,
   sortieTargets,
+  tacticBlock,
   tacticTargets,
   TARGETED_TACTICS,
   unitDef,
@@ -145,7 +146,7 @@ export function getLegalActions(state: GameState, side: Side): Action[] {
         if (card.free || (ordersAvailable(state, [at]) && !deploysSpent(state, side))) out.push({ type: 'deploy', uid: card.uid, at });
     } else if (TARGETED_TACTICS.includes(card.cardId)) {
       for (const target of tacticTargets(state, card.cardId, visible)) out.push({ type: 'play', uid: card.uid, target });
-    } else {
+    } else if (!tacticBlock(state, card.cardId)) {
       out.push({ type: 'play', uid: card.uid });
     }
   }

@@ -4,6 +4,7 @@ import {
   applyAction,
   attackTargets,
   cardCost,
+  doubleOf,
   enemyOf,
   FIRE_RAID_DAMAGE,
   groundAt,
@@ -12,6 +13,7 @@ import {
   isAircraft,
   isNight,
   outcomeOf,
+  REPAIR_HP,
   sortieTargets,
   STRAFE_DAMAGE,
   tacticArea,
@@ -36,6 +38,10 @@ export const NO_TARGET: Record<string, string> = {
   breakthrough: 'Сначала сходите: карта возвращает ход ротам, которые уже действовали',
   fireRaid: 'Не видно ни одной клетки противника',
   scouts: 'Разведывать нечего',
+  double: 'Нет роты, рядом с которой есть место',
+  hospital: 'Вся пехота и все расчёты целы',
+  repair: 'Все танки целы',
+  minefield: 'Мины уже стоят на всех своих клетках',
 };
 
 /** Свои роты, которым карта вернёт ход, по клеткам. */
@@ -100,6 +106,35 @@ export function cardNow(game: GameState, view: PlayerView, cardId: string, targe
       return [`Дым накроет ${area.join(', ')}: в нём ${companies(area.reduce((n, k) => n + groundAt(game, k).length, 0))}.`];
     case 'digIn':
       return target ? [`Окопы появятся на ${area.join(', ')}: оборона +1, урон от огня −1.`] : [];
+    case 'double': {
+      const twin = target ? doubleOf(game, target, side) : null;
+      if (!twin) return [];
+      const def = unitDef(game, twin.unit);
+      return [`${def.title} (прочность ${twin.unit.hp} из ${def.hp}) появится на ${twin.at} и сможет действовать со следующего хода.`];
+    }
+    case 'hospital':
+    case 'repair': {
+      if (!target) return [];
+      const hurt = area
+        .flatMap((k) => groundAt(game, k))
+        .filter((u) => u.side === side && (unitDef(game, u).kind === 'vehicle') === (cardId === 'repair'))
+        .map((u) => {
+          const def = unitDef(game, u);
+          return { title: def.title, from: u.hp, to: cardId === 'hospital' ? def.hp : Math.min(def.hp, u.hp + REPAIR_HP), battered: u.battered };
+        })
+        .filter((u) => u.to > u.from || u.battered);
+      return hurt.map((u) => (u.to > u.from ? `${u.title}: прочность ${u.from} → ${u.to}.` : `${u.title}: снова в порядке, штраф −1 снят.`));
+    }
+    case 'march':
+      return [`Приказов станет ${own.orders + 1} вместо ${own.orders}, каждая рота пройдёт на клетку дальше.`];
+    case 'secondSortie': {
+      const planes = game.units.filter((u) => u.side === side && u.acted && isAircraft(game, u)).map((u) => unitDef(game, u).title);
+      return [`Снова полетят: ${planes.join(', ')}.`];
+    }
+    case 'sabotage':
+      return ['В свой следующий ход противник сделает на 2 приказа меньше и получит на 2 ⛽ меньше.'];
+    case 'minefield':
+      return target ? [`Мины появятся на ${area.join(', ')}. Противник их не увидит.`] : [];
     case 'reserves': {
       const deck = game.cards[side].deck.filter((id) => CARDS[id].type === 'unit').length;
       return [`Рот в колоде: ${deck}. Снабжения станет ${Math.min(RULES.supplyCap, own.supply + 3)} вместо ${own.supply}.`];

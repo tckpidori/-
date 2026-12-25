@@ -228,8 +228,16 @@ function startTurn(state: GameState) {
   const income = incomeFor(state, side, scenarioOf(state));
   s.supply = Math.min(RULES.supplyCap, s.supply + income);
   s.orders = ordersFor(state, side);
-  draw(state, side, RULES.drawPerTurn, part === 2 ? 'reserve' : 'main');
-  log(state, `Сутки ${day}, ${parts[part]}. Ходит ${SIDE_NAMES[side]}: +${income} ⛽, приказов ${s.orders}, +${RULES.drawPerTurn} карты.`, side);
+  const cards = scenarioOf(state).draw ?? RULES.drawPerTurn;
+  draw(state, side, cards, part === 2 ? 'reserve' : 'main');
+  log(state, `Сутки ${day}, ${parts[part]}. Ходит ${SIDE_NAMES[side]}: +${income} ⛽, приказов ${s.orders}, +${cards} карты.`, side);
+  const plot = state.effects.sabotage;
+  if (plot?.side === side && plot.turn === 0) {
+    plot.turn = state.turn;
+    s.orders = Math.max(1, s.orders - RULES.sabotage);
+    s.supply = Math.max(0, s.supply - RULES.sabotage);
+    log(state, `Диверсия в тылу: ${SIDE_NAMES[side]} теряет ${RULES.sabotage} приказа и ${RULES.sabotage} снабжения.`);
+  }
 }
 
 /* — Карты: колоды и рука (4.4) — */
@@ -485,10 +493,51 @@ function groupFor(state: GameState, unitIds: string[]): Unit[] {
 
 /* — Движение — */
 
+/** На сколько клеток группа ходит в этот ход: по самой медленной роте, с «Форсированным маршем» — на одну дальше. */
+export function stepsOf(state: Pick<GameState, 'sides' | 'effects' | 'turn'>, group: Pick<Unit, 'side' | 'role'>[]): number {
+  const base = Math.min(...group.map((u) => unitDef(state, u).move));
+  const march = state.effects.march;
+  return base > 0 && march?.turn === state.turn && march.side === group[0].side ? base + 1 : base;
+}
+
 /**
-  Клетки, куда группа может дойти за один приказ.
-  Свои клетки проходит насквозь; вражескую или ничью пустую клетку захватывает и останавливается.
+  Пути группы за один приказ: клетка → занятые по дороге клетки противника (без последней).
+  Свои клетки группа проходит насквозь; на пустой клетке противника останавливается, а одни танки проходят и её.
 */
+function movePaths(state: GameState, group: Unit[]): Map<string, string[]> {
+  const side = group[0].side;
+  const steps = stepsOf(state, group);
+  const push = group.every((u) => unitDef(state, u).kind === 'vehicle') ? RULES.tankPush : 1;
+  const reached = new Map<string, string[]>();
+  const seen = new Set([`${group[0].at}|0`]);
+  let edge: { key: string; taken: string[] }[] = [{ key: group[0].at, taken: [] }];
+  for (let used = 0; used < steps; used++) {
+    const next: typeof edge = [];
+    for (const { key, taken } of edge) {
+      for (const n of neighbors(keyToCoord(key))) {
+        const nk = coordToKey(n);
+        const tile = tileAt(state.map, n);
+        if (!canEnterTerrain(state, group, tile)) continue;
+        const own = tile.owner === side;
+        if (!own && (taken.length >= push || groundAt(state, nk).some((u) => u.side !== side))) continue;
+        const path = own ? taken : [...taken, nk];
+        const mark = `${nk}|${path.length}`;
+        if (seen.has(mark)) continue;
+        seen.add(mark);
+        if (nk !== group[0].at && !reached.has(nk) && freeCapacity(state, nk) >= group.length)
+          reached.set(
+            nk,
+            path.filter((k) => k !== nk),
+          );
+        if ((own || path.length < push) && !stopsGroup(state, group, tile)) next.push({ key: nk, taken: path });
+      }
+    }
+    edge = next;
+  }
+  return reached;
+}
+
+/** Клетки, куда группа может дойти за один приказ. */
 export function moveTargets(state: GameState, unitIds: string[]): Set<string> {
   let group: Unit[];
   try {
@@ -496,30 +545,8 @@ export function moveTargets(state: GameState, unitIds: string[]): Set<string> {
   } catch {
     return new Set();
   }
-  const side = group[0].side;
   if (!ordersAvailable(state, [group[0].at])) return new Set();
-  const steps = Math.min(...group.map((u) => unitDef(state, u).move));
-  const start = group[0].at;
-  const reached = new Set<string>();
-  const seen = new Map<string, number>([[start, 0]]);
-  const queue: string[] = [start];
-  while (queue.length > 0) {
-    const key = queue.shift()!;
-    const used = seen.get(key)!;
-    if (used >= steps) continue;
-    for (const n of neighbors(keyToCoord(key))) {
-      const nk = coordToKey(n);
-      if (seen.has(nk)) continue;
-      const tile = tileAt(state.map, n);
-      if (!canEnterTerrain(state, group, tile)) continue;
-      const own = tile.owner === side;
-      if (!own && groundAt(state, nk).some((u) => u.side !== side)) continue;
-      seen.set(nk, used + 1);
-      if (freeCapacity(state, nk) >= group.length) reached.add(nk);
-      if (own && !stopsGroup(state, group, tile)) queue.push(nk);
-    }
-  }
-  return reached;
+  return new Set(movePaths(state, group).keys());
 }
 
 /** Захват клетки: мины срабатывают (сапёры снимают их без потерь), заграждение убирается. */
@@ -568,9 +595,8 @@ export function deployTargets(state: GameState, side: Side, role: string): Set<s
     if (!canEnterTerrain(state, probe, t)) continue;
     // Макет — только на закрытую местность, рубашкой вверх.
     if (def.kind === 'decoy' && !TERRAIN[t.terrain].closed) continue;
-    const rear = t.coord.row === rearRow(side) || t.terrain === 'hq' || t.terrain === 'station' || t.terrain === 'command';
-    const quiet = neighbors(t.coord).every((n) => tileAt(state.map, n).owner !== enemyOf(side));
-    if (rear || quiet) out.add(key);
+    // Резерв приходит со своего края карты или по железной дороге — а не сразу к линии боя.
+    if (Math.abs(t.coord.row - rearRow(side)) < RULES.arrivalRows || t.terrain === 'station') out.add(key);
   }
   return out;
 }
@@ -1183,12 +1209,12 @@ function resolveFire(state: GameState, action: FireAction) {
 
   if (batteries.some((b) => unitDef(state, b).heavy)) heavyHit(state, action.target);
   if (batteries.some((b) => unitDef(state, b).rocket)) {
-    for (const n of neighbors(keyToCoord(action.target))) {
-      const nk = coordToKey(n);
-      if (tileOf(state, nk).owner !== enemyOf(side)) continue;
-      const near = groundAt(state, nk).filter((u) => u.side !== side);
-      if (near.length > 0) distribute(state, near, 1);
-    }
+    const near = neighbors(keyToCoord(action.target))
+      .map((n) => groundAt(state, coordToKey(n)).filter((u) => u.side !== side))
+      .filter((list) => list.length > 0)
+      .sort((a, b) => b.length - a.length)
+      .slice(0, RULES.rocketSplash);
+    for (const list of near) distribute(state, list, 1);
   }
   removeDead(state, 'артогонь');
 }
@@ -1539,7 +1565,41 @@ function purgeDecoys(state: GameState, seenBy: (unit: Unit) => boolean) {
 /* — Тактики (4.2) — */
 
 /** Тактики, которым нужна клетка-цель. */
-export const TARGETED_TACTICS = ['smoke', 'digIn', 'shootAndScoot', 'breakthrough', 'fireRaid', 'scouts'];
+export const TARGETED_TACTICS = ['smoke', 'digIn', 'shootAndScoot', 'breakthrough', 'fireRaid', 'scouts', 'double', 'hospital', 'repair', 'minefield'];
+
+/** Сколько прочности возвращает танкам «Ремонтная бригада». */
+export const REPAIR_HP = 2;
+
+/** Почему карту без цели сейчас играть незачем (null — можно). */
+export function tacticBlock(state: GameState, cardId: string): string | null {
+  if (cardId === 'secondSortie' && !state.units.some((u) => u.side === state.active && u.acted && isAircraft(state, u)))
+    return 'Сначала отправьте самолёты: карта возвращает тех, кто уже летал';
+  return null;
+}
+
+/** Самая сильная рота клетки, которую повторит «Сводная рота» (кроме батарей), и место для неё. */
+export function doubleOf(state: GameState, key: string, side: Side): { unit: Unit; at: string } | null {
+  const unit = groundAt(state, key)
+    .filter((u) => u.side === side && ['infantry', 'vehicle', 'gun'].includes(unitDef(state, u).kind))
+    .sort((a, b) => unitDef(state, b).cost - unitDef(state, a).cost || b.hp - a.hp || a.id.localeCompare(b.id))[0];
+  if (!unit) return null;
+  const at = around(key).find((k) => tileOf(state, k).owner === side && freeCapacity(state, k) > 0 && canEnterTerrain(state, [unit], tileOf(state, k)));
+  return at ? { unit, at } : null;
+}
+
+/** Кому поможет лечение на клетке: госпиталь — пехоте и расчётам, ремонт — танкам. */
+function woundedAt(state: GameState, cardId: string, key: string, side: Side): Unit[] {
+  return groundAt(state, key).filter((u) => {
+    const def = unitDef(state, u);
+    if (u.side !== side || def.kind === 'decoy' || (def.kind === 'vehicle') !== (cardId === 'repair')) return false;
+    return u.hp < def.hp || u.battered;
+  });
+}
+
+const canMine = (state: GameState, key: string, side: Side) => {
+  const t = tileOf(state, key);
+  return t.owner === side && !t.forts.includes('mines') && TERRAIN[t.terrain].capacity > 0;
+};
 
 /** Сколько прочности снимает «Артналёт» — укрытия не спасают. */
 export const FIRE_RAID_DAMAGE = 2;
@@ -1578,6 +1638,9 @@ export function tacticTargets(state: GameState, cardId: string, visible?: Set<st
       continue;
     }
     if (t.owner !== side) continue;
+    if (cardId === 'double' && doubleOf(state, key, side)) out.add(key);
+    if ((cardId === 'hospital' || cardId === 'repair') && around(key).some((k) => woundedAt(state, cardId, k, side).length > 0)) out.add(key);
+    if (cardId === 'minefield' && canMine(state, key, side)) out.add(key);
     const own = groundAt(state, key).filter((u) => u.side === side);
     if (cardId === 'smoke' && own.length > 0) out.add(key);
     if (cardId === 'digIn' && canDigIn(state, key, side)) out.add(key);
@@ -1599,6 +1662,8 @@ export function tacticArea(state: GameState, cardId: string, target: string): st
   if (cardId === 'smoke') return around(target).filter((k) => tileOf(state, k).owner === side);
   if (cardId === 'digIn') return around(target).filter((k) => canDigIn(state, k, side));
   if (cardId === 'scouts') return square(target);
+  if (cardId === 'hospital' || cardId === 'repair') return around(target).filter((k) => woundedAt(state, cardId, k, side).length > 0);
+  if (cardId === 'minefield') return around(target).filter((k) => canMine(state, k, side));
   return [target];
 }
 
@@ -1613,10 +1678,14 @@ function playTactic(state: GameState, uid: string, target?: string) {
   if (TARGETED_TACTICS.includes(card.cardId)) {
     if (!target || !tacticTargets(state, card.cardId).has(target)) throw new Error(`«${def.name}»: выберите подходящую клетку`);
   }
+  const block = tacticBlock(state, card.cardId);
+  if (block) throw new Error(block);
   s.supply -= cost;
-  // «Подход резервов» уходит из игры: иначе бесплатная карта добирала бы саму себя по кругу.
-  spendCard(state, side, card, card.cardId === 'reserves');
-  log(state, `${SIDE_NAMES[side]} разыгрывает «${def.name}»${target ? ` на ${target}` : ''}.`);
+  // «Подход резервов» и «Сводная рота» уходят из игры: иначе роты прибывали бы по кругу.
+  spendCard(state, side, card, card.cardId === 'reserves' || card.cardId === 'double');
+  // Где мины и где встала сводная рота, противнику не говорим.
+  const secret = card.cardId === 'minefield' || card.cardId === 'double';
+  log(state, `${SIDE_NAMES[side]} разыгрывает «${def.name}»${target && !secret ? ` на ${target}` : ''}.`);
   const area = target ? tacticArea(state, card.cardId, target) : [];
   switch (card.cardId) {
     case 'nightAttack':
@@ -1649,6 +1718,43 @@ function playTactic(state: GameState, uid: string, target?: string) {
         u.moved = false;
         log(state, `${unitDef(state, u).title} на ${target} снова в деле.`, side);
       }
+      break;
+    case 'double': {
+      const { unit, at } = doubleOf(state, target!, side)!;
+      const twin = addUnit(state, side, unit.role, at, true);
+      twin.hp = unit.hp;
+      twin.temp = true;
+      if (unit.veteran) twin.veteran = true;
+      log(state, `Сводная рота: ${unitDef(state, twin).title} на ${at}.`, side);
+      break;
+    }
+    case 'hospital':
+    case 'repair': {
+      let healed = 0;
+      for (const u of area.flatMap((k) => woundedAt(state, card.cardId, k, side))) {
+        const full = unitDef(state, u).hp;
+        const hp = card.cardId === 'hospital' ? full : Math.min(full, u.hp + REPAIR_HP);
+        healed += Math.max(0, hp - u.hp);
+        u.hp = Math.max(u.hp, hp);
+        u.battered = false;
+      }
+      log(state, `${def.name}: возвращено прочности ${healed}.`, side);
+      break;
+    }
+    case 'march':
+      s.orders += 1;
+      state.effects.march = { turn: state.turn, side };
+      break;
+    case 'secondSortie':
+      s.orders += 1;
+      for (const u of state.units) if (u.side === side && isAircraft(state, u)) u.acted = false;
+      break;
+    case 'sabotage':
+      state.effects.sabotage = { side: enemyOf(side), turn: 0 };
+      break;
+    case 'minefield':
+      for (const k of area) tileOf(state, k).forts.push('mines');
+      log(state, `Мины поставлены: ${area.join(', ')}.`, side);
       break;
     case 'fireRaid': {
       const victims = groundAt(state, target!).filter((u) => u.side !== side);
@@ -2040,20 +2146,22 @@ export function applyAction(prev: GameState, action: Action): GameState {
       const from = group[0].at;
       if (!ordersAvailable(state, [from])) throw new Error('Нет приказов');
       if (!moveTargets(state, action.unitIds).has(action.to)) throw new Error(`Нельзя дойти до ${action.to}`);
-      const tile = tileOf(state, action.to);
+      const passed = movePaths(state, group).get(action.to) ?? [];
+      spendOrders(state, [from]);
       for (const u of group) {
-        u.at = action.to;
         u.acted = true;
         u.moved = true;
       }
-      spendOrders(state, [from]);
       const names = group.map((u) => unitDef(state, u).title).join(', ');
-      if (tile.owner !== side) {
-        log(state, `${SIDE_NAMES[side]} занимает ${action.to}.`);
-        log(state, `${names}: ${from} → ${action.to}.`, side);
-        enterEnemyTile(state, group, action.to);
-      } else {
-        log(state, `${names}: ${from} → ${action.to}.`, side);
+      log(state, `${names}: ${from} → ${action.to}.`, side);
+      // Танки занимают и те клетки противника, через которые прошли; на минах группа может до конца и не дойти.
+      for (const key of [...passed, action.to]) {
+        const alive = group.filter((u) => u.hp > 0);
+        if (alive.length === 0) break;
+        for (const u of alive) u.at = key;
+        if (tileOf(state, key).owner === side) continue;
+        log(state, `${SIDE_NAMES[side]} занимает ${key}.`);
+        enterEnemyTile(state, alive, key);
       }
       break;
     }
@@ -2078,6 +2186,7 @@ export function applyAction(prev: GameState, action: Action): GameState {
       spendCard(state, side, card, true);
       addUnit(state, side, cdef.unitId!, action.at, true);
       log(state, `Выложен ${def.title} на ${action.at}${cost ? ` (−${cost} ⛽)` : ' (эшелон)'}.`, side);
+      log(state, `${SIDE_NAMES[side]} вводит роту из резерва.`, enemyOf(side));
       break;
     }
 

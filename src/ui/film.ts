@@ -416,7 +416,8 @@ function cardOf(f: Frame, viewer: Side): CardScene | null {
   const cardId = f.prev.cards[side].hand.find((c) => c.uid === a.uid)?.cardId;
   if (!cardId || cardId === 'fireRaid') return null;
   const area = a.target ? tacticArea(f.prev, cardId, a.target) : [];
-  const cells = area.length ? area : a.target ? [a.target] : [];
+  // Чужое минное поле остаётся тайной: карту показываем, клетки — нет.
+  const cells = side !== viewer && cardId === 'minefield' ? [] : area.length ? area : a.target ? [a.target] : [];
   return {
     type: 'card',
     side,

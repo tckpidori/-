@@ -271,6 +271,79 @@
   background: #2b4256;
 }
 
+button.hud__forces {
+  font-family: inherit;
+  border: 0;
+  cursor: pointer;
+}
+
+.hud {
+  position: relative;
+}
+
+/* Силы сторон: выпадает под строкой состояния */
+.forces {
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  left: 0;
+  z-index: 40;
+  width: min(23rem, 100%);
+  max-height: 70vh;
+  padding: 0.8rem 0.9rem;
+  overflow: auto;
+  background: var(--raised);
+  border-radius: 0.6rem;
+  box-shadow: 0 1rem 2.5rem rgb(0 0 0 / 0.6);
+}
+
+:is(.forces, .sheet__forces) table {
+  width: 100%;
+  font-size: 0.9rem;
+  border-collapse: collapse;
+}
+
+:is(.forces, .sheet__forces) th {
+  padding: 0.22rem 0;
+  font-weight: 400;
+  text-align: left;
+}
+
+:is(.forces, .sheet__forces) thead th {
+  font-weight: 700;
+}
+
+:is(.forces, .sheet__forces) :is(td, thead th:not(:first-child)) {
+  padding: 0.22rem 0 0.22rem 0.6rem;
+  text-align: right;
+}
+
+:is(.forces, .sheet__forces) td {
+  font-weight: 700;
+}
+
+:is(.forces, .sheet__forces) tbody tr + tr {
+  border-top: 1px solid rgb(255 255 255 / 0.1);
+}
+
+:is(.forces, .sheet__forces) p {
+  margin-top: 0.6rem;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.forces__close {
+  float: right;
+  width: 2.25rem;
+  height: 2.25rem;
+  margin: -0.4rem -0.4rem 0 0.4rem;
+  font-size: 1.4rem;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
 /* Сыгранные карты действуют до конца хода. */
 .hud__effect {
   flex-shrink: 1;
@@ -1103,6 +1176,119 @@
 
 .forecast__vs {
   color: var(--muted);
+}
+
+/* Разбор боя: шкала исходов и слагаемые */
+.fscale p {
+  margin-top: 0.35rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.fscale p b {
+  font: 600 1.25rem / 1 var(--display);
+  color: #fff;
+}
+
+.fscale ol {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 2px;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fscale li {
+  --zone: #ff7a5c;
+  display: grid;
+  gap: 0.1rem;
+  align-content: start;
+  padding: 0.3rem 0.3rem 0.35rem;
+  font-size: 0.75rem;
+  line-height: 1.2;
+  text-align: center;
+  color: var(--muted);
+  background: rgb(0 0 0 / 0.28);
+  border-top: 3px solid var(--zone);
+}
+
+.fscale li:first-child {
+  border-radius: 0.35rem 0 0 0.35rem;
+}
+
+.fscale li:last-child {
+  border-radius: 0 0.35rem 0.35rem 0;
+}
+
+.fscale .fscale--repelled {
+  --zone: #e98a49;
+}
+.fscale .fscale--broken {
+  --zone: #e9b949;
+}
+.fscale .fscale--rout {
+  --zone: #7fce77;
+}
+
+.fscale li small {
+  font-size: 0.7rem;
+  white-space: nowrap;
+}
+
+.fscale li b {
+  font-size: 0.85rem;
+}
+
+.fscale li.is-on {
+  color: #14180f;
+  background: var(--zone);
+}
+
+.fparts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+}
+
+.fparts__sum {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-bottom: 0.15rem;
+  font-size: 0.85rem;
+  border-bottom: 1px solid rgb(255 255 255 / 0.18);
+}
+
+.fparts__sum b {
+  font: 600 1.35rem / 1 var(--display);
+  color: #fff;
+}
+
+.fparts ul {
+  margin: 0.2rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.fparts li {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: space-between;
+}
+
+.fparts li small {
+  display: block;
+  font-size: 0.72rem;
+  line-height: 1.2;
+  color: var(--muted);
+}
+
+.fparts li.is-bonus {
+  color: #ffe2a0;
 }
 
 .forecast__result {
