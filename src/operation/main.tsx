@@ -8,10 +8,13 @@ import '@fontsource/oswald/500.css';
 import '@fontsource/oswald/600.css';
 import '@fontsource/oswald/700.css';
 import '../ui/theme.css';
+import { Crash } from './ui/Crash';
 import { OperationApp } from './ui/OperationApp';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <OperationApp />
+    <Crash>
+      <OperationApp />
+    </Crash>
   </StrictMode>,
 );

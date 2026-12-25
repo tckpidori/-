@@ -186,6 +186,9 @@ export function OperationApp() {
 
 const NATION_FOR: Record<NationId, string> = { su: 'СССР', de: 'Германию' };
 
+/** Новый сценарий — первым. */
+const SCENARIO_ORDER = [...SCENARIOS].reverse();
+
 /** У кого сил больше и на сколько — считается по ротам, а не пишется от руки. */
 function edgeText(s: OperationScenario): string {
   const { su, de } = startForces(s);
@@ -220,10 +223,9 @@ function StartScreen({
   onRules: () => void;
 }) {
   const [demo, setDemo] = useState(false);
-  const [scenario, setScenario] = useState<OperationScenario>(SCENARIOS[1]);
   if (demo) return <BattleDemo onClose={() => setDemo(false)} />;
   return (
-    <main className="opstart">
+    <main className={`opstart${saved ? ' has-saved' : ''}`}>
       <header>
         <h1>Линия фронта</h1>
         <p>
@@ -244,32 +246,34 @@ function StartScreen({
           </button>
         </div>
       )}
-      <section className="opscens" aria-label="Сценарий">
-        {SCENARIOS.map((s) => (
-          <button key={s.id} type="button" className="opscen" aria-pressed={s.id === scenario.id} onClick={() => setScenario(s)}>
+      {SCENARIO_ORDER.map((s) => (
+        <section key={s.id} className="opscen" aria-label={s.name}>
+          <header>
             <MiniMap scenario={s} />
-            <span>
-              <b>{s.name}</b>
-              <small>{s.about}</small>
-              <em>{edgeText(s)}</em>
-            </span>
-          </button>
-        ))}
-      </section>
-      <div className="opsides">
-        <button className="opside opside--su" style={{ backgroundImage: `url(${art('cards/su_mediumtank.webp')})` }} onClick={() => onStart('su', scenario.id)}>
-          <span>
-            <b>СССР</b>
-            <small>{scenario.tasks.su}</small>
-          </span>
-        </button>
-        <button className="opside opside--de" style={{ backgroundImage: `url(${art('cards/de_mediumtank.webp')})` }} onClick={() => onStart('de', scenario.id)}>
-          <span>
-            <b>Германия</b>
-            <small>{scenario.tasks.de}</small>
-          </span>
-        </button>
-      </div>
+            <div>
+              <h2>{s.name}</h2>
+              <p>{s.about}</p>
+              <p className="opscen__edge">{edgeText(s)}</p>
+            </div>
+          </header>
+          <div className="opsides">
+            {(['su', 'de'] as NationId[]).map((n) => (
+              <button
+                key={n}
+                className={`opside opside--${n}`}
+                data-start={`${s.id}-${n}`}
+                style={{ backgroundImage: `url(${art(`cards/${n}_mediumtank.webp`)})` }}
+                onClick={() => onStart(n, s.id)}
+              >
+                <span>
+                  <b>Играть за {NATION_FOR[n]}</b>
+                  <small>{s.tasks[n]}</small>
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
       <div className="opstart__links">
         <button className="btn opstart__demo" onClick={() => setDemo(true)}>
           <svg viewBox="0 0 20 20" aria-hidden="true">

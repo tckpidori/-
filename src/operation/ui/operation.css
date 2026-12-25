@@ -703,6 +703,24 @@
   color: var(--muted);
 }
 
+/* — Ошибка — */
+
+.opcrash {
+  display: grid;
+  gap: 1rem;
+  align-content: center;
+  justify-items: start;
+  max-width: 34rem;
+  min-height: 100dvh;
+  padding: 1.2rem;
+  margin: 0 auto;
+}
+
+.opcrash code {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+
 /* — Начало операции — */
 
 .opstart {
@@ -721,7 +739,7 @@
   color: #fff;
 }
 
-.opstart header p {
+.opstart > header p {
   max-width: 60ch;
   margin-top: 0.7rem;
   color: #c6d2c8;
@@ -731,50 +749,36 @@
   margin: 0;
 }
 
-.opscens {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.8rem;
-}
-
 .opscen {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 0.8rem;
-  align-items: center;
-  padding: 0.7rem;
-  color: var(--text);
-  text-align: left;
+  gap: 0.7rem;
+  padding: 0.8rem;
   background: #1d2923;
-  border: 2px solid var(--line);
-  border-radius: 0.7rem;
-  cursor: pointer;
+  border: 1px solid var(--line);
+  border-radius: 0.8rem;
 }
 
-.opscen[aria-pressed='true'] {
-  background: #2b3529;
-  border-color: var(--gold);
+.opscen header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.9rem;
+  align-items: center;
 }
 
-.opscen b {
-  display: block;
-  font: 600 1.2rem / 1.15 var(--display);
+.opscen h2 {
+  font: 600 1.35rem / 1.15 var(--display);
   color: #fff;
 }
 
-.opscen small {
-  display: block;
-  margin-top: 0.25rem;
-  font-size: 0.88rem;
+.opscen header p {
+  max-width: none;
+  margin-top: 0.2rem;
+  font-size: 0.92rem;
   line-height: 1.35;
   color: #c6d2c8;
 }
 
-.opscen em {
-  display: block;
-  margin-top: 0.3rem;
-  font-size: 0.85rem;
-  font-style: normal;
+.opscen header .opscen__edge {
   font-weight: 600;
   color: var(--gold);
 }
@@ -818,12 +822,12 @@
 .opside {
   display: grid;
   align-items: end;
-  min-height: min(24rem, 44dvh);
+  min-height: 9.5rem;
   padding: 0;
   text-align: left;
   background: #1d2923 center 30% / cover;
   border: 0;
-  border-top: 5px solid var(--soviet);
+  border-top: 4px solid var(--soviet);
   border-radius: 0.8rem;
   overflow: hidden;
   box-shadow: 0 1rem 2rem -0.8rem #000;
@@ -835,13 +839,17 @@
 }
 
 .opside span {
-  padding: 4rem 1.1rem 1.1rem;
+  padding: 2.6rem 0.9rem 0.9rem;
   background: linear-gradient(transparent, rgb(10 13 11 / 0.92) 45%);
+}
+
+.opside:active {
+  filter: brightness(1.35);
 }
 
 .opside b {
   display: block;
-  font: 700 clamp(1.5rem, 5vw, 2.1rem) / 1.1 var(--display);
+  font: 700 clamp(1.15rem, 4.6vw, 1.6rem) / 1.1 var(--display);
   color: #fff;
 }
 
@@ -944,45 +952,61 @@
     font-size: 0.68rem;
   }
 
-  .opside {
-    min-height: 36dvh;
-  }
-
-  .opscens {
-    gap: 0.6rem;
-  }
-
   .opscen {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0.5rem;
-    align-content: start;
-    align-items: start;
-    padding: 0.6rem;
+    gap: 0.6rem;
+    padding: 0.65rem;
   }
 
-  .opscen b {
-    font-size: 1.05rem;
+  .opscen header {
+    gap: 0.7rem;
   }
 
-  .opscen small {
-    font-size: 0.8rem;
+  .opscen h2 {
+    font-size: 1.2rem;
   }
 
-  .opscen em {
-    font-size: 0.78rem;
+  .opscen header p {
+    font-size: 0.82rem;
   }
 
   .opmini {
-    width: 3.4rem;
-    height: 3.4rem;
+    width: 3.6rem;
+    height: 3.6rem;
+  }
+
+  .opsides {
+    gap: 0.5rem;
+  }
+
+  .opside {
+    min-height: 7.6rem;
   }
 
   .opside span {
-    padding: 3rem 0.7rem 0.8rem;
+    padding: 1.6rem 0.6rem 0.6rem;
   }
 
   .opside small {
     font-size: 0.82rem;
+  }
+}
+
+/* Есть начатая операция: на телефоне место нужнее кнопкам. */
+@media (max-width: 520px) {
+  .opstart.has-saved > header p {
+    display: none;
+  }
+}
+
+/* Широкий экран: сценарии рядом. */
+@media (min-width: 900px) {
+  .opstart {
+    grid-template-columns: 1fr 1fr;
+    width: min(68rem, 100%);
+  }
+
+  .opstart > :not(.opscen) {
+    grid-column: 1 / -1;
   }
 }
 
@@ -997,13 +1021,12 @@
     font-size: 1.7rem;
   }
 
-  .opstart header p,
-  .opscen small {
+  .opstart > header p {
     display: none;
   }
 
   .opscen {
-    padding: 0.45rem 0.6rem;
+    padding: 0.5rem 0.6rem;
   }
 
   .opmini {
@@ -1196,8 +1219,8 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .opstart header,
-  .opside,
+  .opstart > header,
+  .opscen,
   .opstart__links {
     animation: op-rise 0.38s ease-out both;
   }
@@ -1299,15 +1322,7 @@
     gap: 0.75rem;
   }
 
-  .opside {
-    min-height: 32dvh;
-  }
-
-  .opside span {
-    padding-top: 1.6rem;
-  }
-
-  .opstart header p {
+  .opstart > header p {
     font-size: 0.91rem;
   }
 }
