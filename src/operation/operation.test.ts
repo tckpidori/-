@@ -8,6 +8,7 @@ import {
   divisionsAt,
   endDay,
   finishBattle,
+  keysHeld,
   marchTargets,
   march,
   newOperation,
@@ -19,6 +20,7 @@ import {
   type Operation,
 } from './operation';
 import { buildBattle } from './battle';
+import { SCENARIOS, startForces } from './scenarios';
 import { SECTORS, startTerrain, WORLD } from './world';
 
 function autoplay(state: GameState): GameState {
@@ -45,6 +47,45 @@ describe('карта операции', () => {
         for (const k of b.state.custom!.objectives.city)
           expect(b.state.map.tiles.find((t) => t.keyPoint && t.owner === 'defender' && `${'ABCDEFGH'[t.coord.col]}${t.coord.row + 1}` === k)).toBeTruthy();
       }
+  });
+});
+
+describe('сценарии', () => {
+  it('«Контрудар Германии»: у неё сил чуть больше, а два города из трёх — у СССР', () => {
+    const s = SCENARIOS.find((x) => x.id === 'counterstroke')!;
+    const { su, de } = startForces(s);
+    expect(de / su).toBeGreaterThan(1.05);
+    expect(de / su).toBeLessThan(1.15);
+    const op = newOperation('de', 1, s.id);
+    expect([keysHeld(op, 'su'), keysHeld(op, 'de')]).toEqual([2, 1]);
+    // Все дивизии стоят на своих участках, не больше двух, и снабжаются.
+    for (const n of ['su', 'de'] as NationId[]) {
+      const supplied = suppliedSectors(op, n);
+      for (const d of op.divisions.filter((x) => x.nation === n && x.sector)) {
+        expect(op.sectors[d.sector!].owner).toBe(n);
+        expect(supplied.has(d.sector!)).toBe(true);
+        expect(divisionsAt(op, d.sector!).length).toBeLessThanOrEqual(2);
+      }
+    }
+    // По выступу можно ударить с трёх сторон.
+    expect(new Set(strikers(op, 'de', 'zareche').map((d) => d.sector))).toEqual(new Set(['brody', 'ozerki', 'vysokoe']));
+  });
+
+  it('соседний участок занят своими — разбитая дивизия отходит дальше в тыл, а не гибнет', () => {
+    let op = newOperation('de', 3, 'counterstroke');
+    const [first] = divisionsAt(op, 'melnitsa');
+    first.sector = 'yar'; // на Красном Яре теперь две дивизии: места нет
+    op = strike(op, [strikers(op, 'de', 'zareche')[0].id], 'zareche');
+    const beaten = divisionsAt(op, 'zareche').map((d) => d.id);
+    const s = structuredClone(op.battle!.state);
+    s.winner = { side: 'attacker', reason: 'проверка' };
+    op = finishBattle(op, s);
+    expect(op.sectors.zareche.owner).toBe('de');
+    for (const id of beaten) {
+      const d = op.divisions.find((x) => x.id === id)!;
+      expect(op.sectors[d.sector!].owner).toBe('su');
+      expect(d.sector).not.toBe('yar');
+    }
   });
 });
 
@@ -83,9 +124,9 @@ describe('сутки операции', () => {
     expect(strikers(op, 'su', 'brody').some((d) => ids.includes(d.id))).toBe(false);
   });
 
-  it('операция доходит до конца, даже если игрок только держит оборону', () => {
+  it.each(SCENARIOS.map((s) => [s.name, s.id] as const))('«%s» доходит до конца, даже если игрок только держит оборону', (_, id) => {
     for (const player of ['su', 'de'] as NationId[]) {
-      let op = newOperation(player, 11);
+      let op = newOperation(player, 11, id);
       for (let i = 0; i < 20 && op.phase !== 'over'; i++) {
         op = op.battle ? finishBattle(op, autoplay(op.battle.state)) : endDay(op);
       }

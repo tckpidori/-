@@ -57,6 +57,9 @@ export const replacementCost = (role: string) => REPLACEMENT_COST[role] ?? 1;
 export const maxHp = (nation: NationId, role: string) => nationalUnit(nation, role).hp;
 export const isVeteran = (c: Company) => c.battles >= 2;
 
+/** Сила целой роты в очках. */
+export const unitPower = (nation: NationId, role: string) => nationalUnit(nation, role).cost;
+
 /** Сила дивизии: очки рот с учётом потерь — ими меряем перевес до боя. */
 export function companyPower(nation: NationId, c: Pick<Company, 'role' | 'hp'>): number {
   const u = nationalUnit(nation, c.role);

@@ -731,6 +731,84 @@
   margin: 0;
 }
 
+.opscens {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.8rem;
+}
+
+.opscen {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.8rem;
+  align-items: center;
+  padding: 0.7rem;
+  color: var(--text);
+  text-align: left;
+  background: #1d2923;
+  border: 2px solid var(--line);
+  border-radius: 0.7rem;
+  cursor: pointer;
+}
+
+.opscen[aria-pressed='true'] {
+  background: #2b3529;
+  border-color: var(--gold);
+}
+
+.opscen b {
+  display: block;
+  font: 600 1.2rem / 1.15 var(--display);
+  color: #fff;
+}
+
+.opscen small {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.88rem;
+  line-height: 1.35;
+  color: #c6d2c8;
+}
+
+.opscen em {
+  display: block;
+  margin-top: 0.3rem;
+  font-size: 0.85rem;
+  font-style: normal;
+  font-weight: 600;
+  color: var(--gold);
+}
+
+.opmini {
+  display: grid;
+  grid-template: repeat(4, 1fr) / repeat(4, 1fr);
+  gap: 1px;
+  width: 4.4rem;
+  height: 4.4rem;
+}
+
+.opmini i {
+  display: grid;
+  place-items: center;
+}
+
+.opmini .is-su {
+  background: var(--soviet);
+}
+
+.opmini .is-de {
+  background: var(--germany);
+}
+
+.opmini .is-key::after {
+  width: 0.45rem;
+  height: 0.45rem;
+  content: '';
+  background: #ffe08a;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px #151b17;
+}
+
 .opsides {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -740,7 +818,7 @@
 .opside {
   display: grid;
   align-items: end;
-  min-height: min(26rem, 52dvh);
+  min-height: min(24rem, 44dvh);
   padding: 0;
   text-align: left;
   background: #1d2923 center 30% / cover;
@@ -867,7 +945,36 @@
   }
 
   .opside {
-    min-height: 46dvh;
+    min-height: 36dvh;
+  }
+
+  .opscens {
+    gap: 0.6rem;
+  }
+
+  .opscen {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+    align-content: start;
+    align-items: start;
+    padding: 0.6rem;
+  }
+
+  .opscen b {
+    font-size: 1.05rem;
+  }
+
+  .opscen small {
+    font-size: 0.8rem;
+  }
+
+  .opscen em {
+    font-size: 0.78rem;
+  }
+
+  .opmini {
+    width: 3.4rem;
+    height: 3.4rem;
   }
 
   .opside span {
@@ -881,6 +988,29 @@
 
 /* Телефон боком: панель справа, но уже. */
 @media (max-height: 520px) and (min-aspect-ratio: 1 / 1) {
+  .opstart {
+    gap: 0.6rem;
+    padding-block: 0.5rem;
+  }
+
+  .opstart h1 {
+    font-size: 1.7rem;
+  }
+
+  .opstart header p,
+  .opscen small {
+    display: none;
+  }
+
+  .opscen {
+    padding: 0.45rem 0.6rem;
+  }
+
+  .opmini {
+    width: 2.8rem;
+    height: 2.8rem;
+  }
+
   .opscreen {
     grid-template-columns: minmax(0, 1fr) min(20rem, 44vw);
     grid-template-rows: auto minmax(0, 1fr);
@@ -1170,7 +1300,11 @@
   }
 
   .opside {
-    min-height: 39dvh;
+    min-height: 32dvh;
+  }
+
+  .opside span {
+    padding-top: 1.6rem;
   }
 
   .opstart header p {

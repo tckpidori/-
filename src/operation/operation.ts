@@ -4,8 +4,9 @@ import { applyAction, type GameState, type Scar } from '../engine/game';
 import { coordToKey } from '../engine/map';
 import { nextRandom } from '../engine/random';
 import type { Side } from '../engine/types';
-import { divisionPower, LINEUP, maxHp, replacementCost, TEMPLATES, type Company, type Division } from './army';
+import { divisionPower, maxHp, replacementCost, TEMPLATES, type Company, type Division } from './army';
 import { buildBattle, companyResults, scarLand, toLocal, type BuiltBattle } from './battle';
+import { scenarioOf, type ScenarioId } from './scenarios';
 import { at, SECTOR, SECTOR_BY_ID, sectorNeighbors, SECTORS, startTerrain, type Land } from './world';
 
 /* Операция: дивизии, участки, сутки. Состояние — обычный JSON: сохраняется и откатывается целиком. */
@@ -45,6 +46,8 @@ export interface Report {
 
 export interface Operation {
   v: 1;
+  /** Нет — первый сценарий: старые сохранения его не помнят. */
+  scenario?: ScenarioId;
   seed: number;
   rng: number;
   player: NationId;
@@ -68,13 +71,14 @@ export interface Operation {
 
 export const NATION_NAME: Record<NationId, string> = { su: 'СССР', de: 'Германия' };
 
-export function newOperation(player: NationId, seed: number): Operation {
+export function newOperation(player: NationId, seed: number, scenario: ScenarioId = 'offensive'): Operation {
+  const plan = scenarioOf({ scenario });
   let n = 0;
   const raise = (nation: NationId, kind: Division['kind']): Company[] =>
     Object.entries(TEMPLATES[nation][kind]).flatMap(([role, count]) =>
       Array.from({ length: count }, () => ({ id: `k${++n}`, role, hp: maxHp(nation, role), battles: 0 })),
     );
-  const divisions: Division[] = LINEUP.map((d, i) => ({ id: `d${i}`, ...d, companies: raise(d.nation, d.kind), acted: false }));
+  const divisions: Division[] = plan.lineup.map((d, i) => ({ id: `d${i}`, ...d, companies: raise(d.nation, d.kind), acted: false }));
   for (const nation of ['su', 'de'] as NationId[])
     divisions.push({
       id: `army-${nation}`,
@@ -88,20 +92,26 @@ export function newOperation(player: NationId, seed: number): Operation {
     });
   return {
     v: 1,
+    scenario,
     seed,
     rng: seed,
     player,
     day: 1,
     phase: 'orders',
-    sectors: Object.fromEntries(SECTORS.map((s) => [s.id, { owner: s.row <= 1 ? 'de' : 'su', dug: s.row <= 1 ? 2 : 1 }])),
+    sectors: Object.fromEntries(
+      SECTORS.map((s) => {
+        const owner: NationId = plan.soviet.includes(s.id) ? 'su' : 'de';
+        return [s.id, { owner, dug: plan.dug.at?.[s.id] ?? plan.dug[owner] }];
+      }),
+    ),
     divisions,
-    pool: { su: 12, de: 8 },
+    pool: { ...plan.pool },
     struck: { su: false, de: false },
     land: { terrain: startTerrain(), scars: {} },
     battle: null,
     endAfterBattle: false,
     report: null,
-    log: [{ day: 1, text: `Операция началась. За ${OP_DAYS} суток нужно удержать два города из трёх: Броды, Заречье, Красный Яр.` }],
+    log: [{ day: 1, text: `${plan.opening} За ${OP_DAYS} суток нужно удержать два города из трёх: Броды, Заречье, Красный Яр.` }],
     winner: null,
   };
 }
@@ -327,9 +337,7 @@ function settle(op: Operation, winner: NationId, reason: string, lost: Record<Na
     take(op, b.target, winner);
     for (const d of b.divisions.attacker.map((id) => divisionById(op, id))) d.sector = b.target;
     for (const d of beaten) {
-      const supplied = suppliedSectors(op, loser);
-      const room = sectorNeighbors(b.target).filter((n) => op.sectors[n].owner === loser && divisionsAt(op, n).length < STACK);
-      const back = room.sort((x, y) => Number(supplied.has(y)) - Number(supplied.has(x)) || rearness(y, loser) - rearness(x, loser))[0];
+      const back = refuge(op, b.target, loser);
       if (back) {
         d.sector = back;
         d.acted = true;
@@ -356,6 +364,21 @@ function settle(op: Operation, winner: NationId, reason: string, lost: Record<Na
     op.endAfterBattle = false;
     if (!op.winner) nightfall(op);
   }
+}
+
+/** Куда отойти разбитой дивизии: ближайший свой участок с местом; соседние заняты — дальше в тыл. Нет — окружена. */
+function refuge(op: Operation, from: string, nation: NationId): string | undefined {
+  const supplied = suppliedSectors(op, nation);
+  const seen = new Set([from]);
+  let edge = [from];
+  while (edge.length > 0) {
+    const next = [...new Set(edge.flatMap(sectorNeighbors))].filter((n) => !seen.has(n) && op.sectors[n].owner === nation);
+    for (const n of next) seen.add(n);
+    const room = next.filter((n) => divisionsAt(op, n).length < STACK);
+    if (room.length > 0) return room.sort((x, y) => Number(supplied.has(y)) - Number(supplied.has(x)) || rearness(y, nation) - rearness(x, nation))[0];
+    edge = next;
+  }
+  return undefined;
 }
 
 /** Насколько участок в тылу стороны. */
@@ -501,7 +524,9 @@ function regroup(op: Operation, nation: NationId, busy = new Set<string>()) {
   const need = (id: string) => {
     const own = divisionsAt(op, id).reduce((sum, d) => sum + divisionPower(d), 0);
     const t = threat(op, id, nation);
-    if (t === 0 && !SECTOR_BY_ID[id].hq) return -5;
+    // Тыл без противника рядом охранять незачем. Штаб — тоже, пока по соседству есть своя дивизия: она успеет подойти.
+    const helped = sectorNeighbors(id).some((n) => divisionsAt(op, n).some((d) => d.nation === nation));
+    if (t === 0 && (!SECTOR_BY_ID[id].hq || helped)) return -5;
     return t * 0.5 - own + sectorValue(id) * 3 + (divisionsAt(op, id).length === 0 ? 6 : 0);
   };
   for (const d of op.divisions.filter((x) => x.nation === nation && x.sector && !x.acted && !busy.has(x.id))) {
@@ -516,7 +541,7 @@ function regroup(op: Operation, nation: NationId, busy = new Set<string>()) {
         Math.max(
           need(n),
           ...sectorNeighbors(n)
-            .filter((m) => op.sectors[m].owner === nation && m !== here)
+            .filter((m) => op.sectors[m].owner === nation && m !== here && divisionsAt(op, m).length < STACK)
             .map((m) => need(m) - 4),
         ) - stay;
       if (gain > 2 && (!best || gain > best.gain)) best = { to: n, gain };

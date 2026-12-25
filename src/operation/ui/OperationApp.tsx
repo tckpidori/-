@@ -27,6 +27,7 @@ import {
   type Operation,
 } from '../operation';
 import { clearOperation, readOperation, writeOperation } from '../save';
+import { scenarioOf, SCENARIOS, startForces, type OperationScenario, type ScenarioId } from '../scenarios';
 import { at, SECTOR, SECTOR_BY_ID, SECTORS, WORLD } from '../world';
 import { BattleDemo } from './BattleDemo';
 import { OperationMap } from './OperationMap';
@@ -67,8 +68,8 @@ export function OperationApp() {
     else writeOperation(next);
   }
 
-  function begin(player: NationId) {
-    put(newOperation(player, 1 + Math.floor(Math.random() * 900000)));
+  function begin(player: NationId, scenario: ScenarioId) {
+    put(newOperation(player, 1 + Math.floor(Math.random() * 900000), scenario));
     setFighting(false);
   }
 
@@ -183,6 +184,30 @@ export function OperationApp() {
   );
 }
 
+const NATION_FOR: Record<NationId, string> = { su: 'СССР', de: 'Германию' };
+
+/** У кого сил больше и на сколько — считается по ротам, а не пишется от руки. */
+function edgeText(s: OperationScenario): string {
+  const { su, de } = startForces(s);
+  const more = Math.round((Math.max(su, de) / Math.min(su, de) - 1) * 100);
+  return `У ${su > de ? 'СССР' : 'Германии'} сил на ${more}% больше`;
+}
+
+/** Карта сценария в миниатюре: чей участок и где города. Север сверху. */
+function MiniMap({ scenario }: { scenario: OperationScenario }) {
+  return (
+    <span className="opmini" aria-hidden="true">
+      {SECTORS.map((s) => (
+        <i
+          key={s.id}
+          className={`${scenario.soviet.includes(s.id) ? 'is-su' : 'is-de'}${s.key ? ' is-key' : ''}`}
+          style={{ gridArea: `${s.row + 1} / ${s.col + 1}` }}
+        />
+      ))}
+    </span>
+  );
+}
+
 function StartScreen({
   saved,
   onResume,
@@ -191,10 +216,11 @@ function StartScreen({
 }: {
   saved: Operation | null;
   onResume: () => void;
-  onStart: (n: NationId) => void;
+  onStart: (n: NationId, scenario: ScenarioId) => void;
   onRules: () => void;
 }) {
   const [demo, setDemo] = useState(false);
+  const [scenario, setScenario] = useState<OperationScenario>(SCENARIOS[1]);
   if (demo) return <BattleDemo onClose={() => setDemo(false)} />;
   return (
     <main className="opstart">
@@ -209,7 +235,7 @@ function StartScreen({
           <div>
             <b>Операция продолжается</b>
             <small>
-              {NATION_NAME[saved.player]} · сутки {saved.day} из {OP_DAYS} · городов: {keysHeld(saved, saved.player)} из 3
+              {scenarioOf(saved).name} · играете за {NATION_FOR[saved.player]} · сутки {saved.day} из {OP_DAYS} · городов: {keysHeld(saved, saved.player)} из 3
               {saved.battle ? ` · идёт бой за участок ${SECTOR_BY_ID[saved.battle.target].name}` : ''}
             </small>
           </div>
@@ -218,17 +244,29 @@ function StartScreen({
           </button>
         </div>
       )}
+      <section className="opscens" aria-label="Сценарий">
+        {SCENARIOS.map((s) => (
+          <button key={s.id} type="button" className="opscen" aria-pressed={s.id === scenario.id} onClick={() => setScenario(s)}>
+            <MiniMap scenario={s} />
+            <span>
+              <b>{s.name}</b>
+              <small>{s.about}</small>
+              <em>{edgeText(s)}</em>
+            </span>
+          </button>
+        ))}
+      </section>
       <div className="opsides">
-        <button className="opside opside--su" style={{ backgroundImage: `url(${art('cards/su_mediumtank.webp')})` }} onClick={() => onStart('su')}>
+        <button className="opside opside--su" style={{ backgroundImage: `url(${art('cards/su_mediumtank.webp')})` }} onClick={() => onStart('su', scenario.id)}>
           <span>
             <b>СССР</b>
-            <small>Наступать с юга. Держите Красный Яр, нужно взять Броды или Заречье. Дивизий и пополнений больше.</small>
+            <small>{scenario.tasks.su}</small>
           </span>
         </button>
-        <button className="opside opside--de" style={{ backgroundImage: `url(${art('cards/de_mediumtank.webp')})` }} onClick={() => onStart('de')}>
+        <button className="opside opside--de" style={{ backgroundImage: `url(${art('cards/de_mediumtank.webp')})` }} onClick={() => onStart('de', scenario.id)}>
           <span>
             <b>Германия</b>
-            <small>Удержать Броды и Заречье. Окопы глубже, но сил меньше: берегите роты и бейте первыми.</small>
+            <small>{scenario.tasks.de}</small>
           </span>
         </button>
       </div>
@@ -499,7 +537,7 @@ function OperationScreen({
               <div>
                 <h2>Меню операции</h2>
                 <p>
-                  {NATION_NAME[op.player]} · сутки {op.day} из {OP_DAYS}
+                  {scenarioOf(op).name} · {NATION_NAME[op.player]} · сутки {op.day} из {OP_DAYS}
                 </p>
               </div>
               <button className="btn btn--primary" onClick={() => setMenu(false)} autoFocus>
