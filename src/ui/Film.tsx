@@ -6,7 +6,7 @@ import { enemyOf, timeOf, type GameState } from '../engine/game';
 import { coordToKey, keyToCoord } from '../engine/map';
 import type { Side } from '../engine/types';
 import { art } from './art';
-import { sceneTitle, type Loss, type MarchScene, type Scene, type StrikeScene, type SummaryScene } from './film';
+import { sceneTitle, type DuelScene, type Loss, type MarchScene, type Scene, type StrikeScene, type SummaryScene } from './film';
 import { Flipped, screenX, screenY } from './orient';
 import { PlayCard } from './PlayCard';
 import './film.css';
@@ -150,6 +150,42 @@ function StrikeInfo({ scene, hit, solo, onSolo }: { scene: StrikeScene; hit: boo
   );
 }
 
+function DuelInfo({ scene, viewer, hit }: { scene: DuelScene; viewer: Side; hit: boolean }) {
+  const list = [scene.own, scene.foe].sort((a, b) => Number(b.side === viewer) - Number(a.side === viewer));
+  const flying = list.filter((l) => l.after > 0 && !scene.landed.includes(l.id));
+  const verdict =
+    flying.length === 1
+      ? `${flying[0].title} остаётся в воздухе один.`
+      : flying.length
+        ? 'Оба остаются в воздухе и в следующий раунд сойдутся снова.'
+        : 'В воздухе здесь никого не осталось.';
+  return (
+    <>
+      <div className="film__head">
+        <h2 className="panel__title">Воздушный бой над {scene.at}</h2>
+      </div>
+      <ul className="film__hits">
+        {list.map((l) => (
+          <li key={l.id} className={`filmunit filmunit--${l.side}${hit && l.after === 0 ? ' is-dead' : ''}`}>
+            <img src={l.art} alt="" />
+            <span>
+              <b>{l.title}</b>
+              <Hp loss={l} hit={hit} max={Math.max(l.before, 1)} />
+              {hit && l.after > 0 && scene.landed.includes(l.id) && <small>садится на ремонт</small>}
+            </span>
+            <em>{hit ? (l.after === 0 ? 'сбит' : `${l.before} → ${l.after}`) : l.before}</em>
+          </li>
+        ))}
+      </ul>
+      <p className="film__why">
+        {hit
+          ? `${verdict} Кто дрался, в этот ход налёты уже не перехватывает.`
+          : 'Патрули оказались в зонах друг друга. Каждый снимет с противника 1 прочность.'}
+      </p>
+    </>
+  );
+}
+
 function MarchInfo({ scene, viewer }: { scene: MarchScene; viewer: Side }) {
   return (
     <>
@@ -276,6 +312,7 @@ export function FilmPanel({
   let body: ReactNode;
   if (scene.type === 'strike') body = <StrikeInfo scene={scene} hit={hit} solo={solo} onSolo={onSolo} />;
   else if (scene.type === 'march') body = <MarchInfo scene={scene} viewer={viewer} />;
+  else if (scene.type === 'duel') body = <DuelInfo scene={scene} viewer={viewer} hit={hit} />;
   else if (scene.type === 'summary') body = <SummaryInfo scene={scene} first={first} viewer={viewer} />;
   else
     body = (
@@ -476,6 +513,15 @@ export function FilmOverlay({ scene, hit, solo }: { scene: Scene; hit: boolean; 
         })}
         {hit && losses(scene.at)}
         {(hit || scene.awaiting) && above(scene.at, scene.tag, scene.awaiting ? 'bad' : scene.tone, scene.tag.length > 4 ? 26 : 38, under)}
+      </>
+    );
+  } else if (scene.type === 'duel') {
+    const tag = (l: Loss, low: boolean) => above(scene.at, l.after ? `−${l.before - l.after}` : 'сбит', l.side, 30, low);
+    marks = (
+      <>
+        {box(scene.at, 'target')}
+        {hit && tag(scene.own, true)}
+        {hit && tag(scene.foe, false)}
       </>
     );
   } else if (scene.type === 'march') {

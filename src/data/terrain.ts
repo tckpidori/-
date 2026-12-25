@@ -23,7 +23,7 @@ const list: TerrainDef[] = [
     vehicleAttackMod: -1,
     vehicleAccess: 'stop',
     income: 0,
-    note: 'Скрывает юнитов. Техника входит с остановкой и атакует сюда с −2.',
+    note: 'Скрывает юнитов. Для техники — два шага, атакует сюда с −1.',
   },
   {
     id: 'village',

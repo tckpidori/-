@@ -61,7 +61,7 @@ const de: NationUnit[] = [
   { role: 'divgun', title: 'leFH 18', subtitle: 'Артиллерийская батарея, 105 мм' },
   { role: 'howitzer', title: 'sFH 18', subtitle: 'Гаубичная батарея, 150 мм' },
   { role: 'rocket', title: 'Nebelwerfer 41', subtitle: 'Батарея реактивных миномётов' },
-  { role: 'fighter', title: 'Bf 109 G', subtitle: 'Истребительная эскадрилья', overrides: { hp: 3 } },
+  { role: 'fighter', title: 'Bf 109 G', subtitle: 'Истребительная эскадрилья' },
   { role: 'attackplane', title: 'Ju 87 «Штука»', subtitle: 'Эскадрилья пикировщиков' },
   { role: 'bomber', title: 'He 111', subtitle: 'Бомбардировочная эскадрилья' },
   { role: 'reconplane', title: 'Fw 189 «Рама»', subtitle: 'Разведывательное звено' },

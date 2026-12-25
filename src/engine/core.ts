@@ -37,6 +37,8 @@ export interface Unit {
   awayUntil?: number;
   /** Ход, в который истребитель уже провёл воздушный бой: больше одного за ход он не ведёт. */
   airFight?: number;
+  /** Раунд, в который истребитель уже сходился с чужим патрулём: такой бой — один за раунд. */
+  duelRound?: number;
   /** Ход, в который по роте (или по самолёту на земле) уже попали с воздуха: больше в этот ход авиация с неё ничего не снимет. */
   airHit?: number;
 }
@@ -64,6 +66,14 @@ export interface Patrol {
 }
 
 export const PATROL_RADIUS = 3;
+
+/** Бой двух патрулей: самолёт одного оказался в зоне другого. */
+export interface Dogfight {
+  /** Истребитель стороны, чей ход, и его противник. */
+  own: string;
+  foe: string;
+  at: string;
+}
 
 export function inPatrolZone(p: Patrol, key: string): boolean {
   return distance(keyToCoord(p.at), keyToCoord(key)) <= PATROL_RADIUS;
@@ -140,6 +150,8 @@ export interface Winner {
 
 export interface GameState {
   scenario: string;
+  /** Воздушные бои патрулей за последний приказ — для показа. */
+  dogfights?: Dogfight[];
   /** Бой операции: сценарий собран на лету и хранится прямо в партии. */
   custom?: ScenarioDef;
   /** Следы боя по клеткам; ведутся, только если поле задано при создании боя. */

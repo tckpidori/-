@@ -26,23 +26,22 @@ let ready: Clip[] | null = null;
 /** Партия по зерну всегда одна и та же, поэтому считается один раз. */
 export function demoClips(): Clip[] {
   if (ready) return ready;
-  let battle = strike(newOperation('su', 51), ['d1', 'd2'], 'brody').battle!.state;
+  let battle = strike(newOperation('su', 10), ['d1', 'd2'], 'brody').battle!.state;
   const steps: Step[] = [];
-  for (let i = 0; i < 42 && !battle.winner; i++) {
+  for (let i = 0; i < 46 && !battle.winner; i++) {
     const action = botAction(battle);
     const next = applyAction(battle, action);
     if (battle.phase !== 'setup') steps.push({ action, prev: battle, next });
     battle = next;
   }
   const scenes = scenesOf(steps, 'attacker', false);
-  const fought = (s: StrikeScene) => /Воздушный бой|перехватывает/.test(s.caption);
   const wanted: [string, (s: Scene) => boolean][] = [
     ['Артиллерия', (s) => isStrike(s, 'fire') && s.hits.length > 0],
     ['Авианалёт', (s) => isStrike(s, 'air') && s.side === 'attacker' && s.hits.length > 0],
     ['Марш', (s) => s.type === 'march' && s.items.some((x) => x.from && x.to)],
     ['Артналёт', (s) => isStrike(s, 'raid')],
     ['Штурм', (s) => isStrike(s, 'attack') && !s.awaiting],
-    ['Воздушный бой', (s) => isStrike(s, 'air') && s.side === 'defender' && fought(s)],
+    ['Воздушный бой', (s) => s.type === 'duel'],
   ];
   ready = wanted.flatMap(([title, fits]) => {
     const scene = scenes.find(fits);

@@ -35,7 +35,7 @@ import {
   type GameState,
   type Unit,
 } from './core';
-import { seesFully, visibleTiles as visibleTilesOf } from './vision';
+import { seesFully, visibleTiles as visibleTilesOf, type ViewUnit } from './vision';
 
 export * from './core';
 
@@ -455,12 +455,15 @@ function canEnterTerrain(state: GameState, group: Pick<Unit, 'side' | 'role'>[],
   return true;
 }
 
-/** Техника, войдя в лес/деревню/город/руины, останавливается. */
+/** Техника, войдя в город или руины, останавливается. */
 function stopsGroup(state: GameState, group: Unit[], tile: Tile): boolean {
-  const access = TERRAIN[tile.terrain].vehicleAccess;
-  // Дождь: поле раскисает, техника в нём вязнет.
+  return TERRAIN[tile.terrain].vehicleAccess === 'withInfantry' && hasKind(state, group, 'vehicle');
+}
+
+/** Во сколько шагов обходится клетка: лес, деревня и раскисшее в дождь поле — технике дороже. */
+function stepCost(state: GameState, group: Unit[], tile: Tile): number {
   const mud = state.weather === 'rain' && tile.terrain === 'field';
-  return (access === 'stop' || access === 'withInfantry' || mud) && hasKind(state, group, 'vehicle');
+  return (TERRAIN[tile.terrain].vehicleAccess === 'stop' || mud) && hasKind(state, group, 'vehicle') ? RULES.roughSteps : 1;
 }
 
 function freeCapacity(state: GameState, key: string): number {
@@ -501,40 +504,67 @@ export function stepsOf(state: Pick<GameState, 'sides' | 'effects' | 'turn'>, gr
 }
 
 /**
-  Пути группы за один приказ: клетка → занятые по дороге клетки противника (без последней).
-  Свои клетки группа проходит насквозь; на пустой клетке противника останавливается, а одни танки проходят и её.
+  Пути группы за один приказ: клетка → все клетки дороги, вместе с последней. Чего сторона не видит, то пути не мешает:
+  иначе по недоступным клеткам читались бы скрытые роты. Наткнувшись на такую, группа остановится перед ней (см. march).
+  Свои клетки группа проходит насквозь; на пустой клетке противника останавливается, а одни танки идут дальше — до RULES.tankPush клеток.
 */
 function movePaths(state: GameState, group: Unit[]): Map<string, string[]> {
   const side = group[0].side;
+  const start = group[0].at;
   const steps = stepsOf(state, group);
   const push = group.every((u) => unitDef(state, u).kind === 'vehicle') ? RULES.tankPush : 1;
   const reached = new Map<string, string[]>();
-  const seen = new Set([`${group[0].at}|0`]);
-  let edge: { key: string; taken: string[] }[] = [{ key: group[0].at, taken: [] }];
-  for (let used = 0; used < steps; used++) {
-    const next: typeof edge = [];
-    for (const { key, taken } of edge) {
+  if (steps < 1) return reached;
+  const seen = new Set<string>();
+  // По клеткам идём в порядке потраченных шагов: первый путь до клетки — самый короткий.
+  const queue: { key: string; path: string[]; taken: number }[][] = Array.from({ length: steps + 1 }, () => []);
+  queue[0].push({ key: start, path: [], taken: 0 });
+  let visible: Set<string> | null = null;
+  const foes = (key: string) => groundAt(state, key).some((u) => u.side !== side);
+  for (let used = 0; used <= steps; used++) {
+    for (const { key, path, taken } of queue[used]) {
+      const mark = `${key}|${taken}`;
+      if (seen.has(mark)) continue;
+      seen.add(mark);
+      const here = tileOf(state, key);
+      if (key !== start) {
+        const room = foes(key) ? TERRAIN[here.terrain].capacity : freeCapacity(state, key);
+        if (!reached.has(key) && room >= group.length) reached.set(key, path);
+        if (stopsGroup(state, group, here) || (here.owner !== side && taken >= push)) continue;
+      }
       for (const n of neighbors(keyToCoord(key))) {
         const nk = coordToKey(n);
         const tile = tileAt(state.map, n);
         if (!canEnterTerrain(state, group, tile)) continue;
+        if (path.includes(nk)) continue;
         const own = tile.owner === side;
-        if (!own && (taken.length >= push || groundAt(state, nk).some((u) => u.side !== side))) continue;
-        const path = own ? taken : [...taken, nk];
-        const mark = `${nk}|${path.length}`;
-        if (seen.has(mark)) continue;
-        seen.add(mark);
-        if (nk !== group[0].at && !reached.has(nk) && freeCapacity(state, nk) >= group.length)
-          reached.set(
-            nk,
-            path.filter((k) => k !== nk),
-          );
-        if ((own || path.length < push) && !stopsGroup(state, group, tile)) next.push({ key: nk, taken: path });
+        if (!own && taken >= push) continue;
+        // Штаб с ходу не берут: в него входят только с соседней клетки, чтобы у противника был ход на ответ.
+        if (!own && used > 0 && tile.terrain === 'hq') continue;
+        // Соседнюю клетку роты прощупывают сами, дальние — только если их видно.
+        if (!own && foes(nk) && (used === 0 || (visible ??= visibleTilesOf(state, side)).has(nk))) continue;
+        // Первый шаг возможен всегда, даже если на трудную клетку хода не хватает.
+        const cost = used === 0 ? Math.min(steps, stepCost(state, group, tile)) : stepCost(state, group, tile);
+        queue[used + cost]?.push({ key: nk, path: [...path, nk], taken: own ? taken : taken + 1 });
       }
     }
-    edge = next;
   }
   return reached;
+}
+
+/**
+  Куда может пойти выбранная клетка и кто именно пойдёт: рядом — все вместе, дальше — только те, кому хватает хода.
+  Иначе танки, стоящие с пехотой, ходили бы её шагом.
+*/
+export function moveOptions(state: GameState, unitIds: string[]): Map<string, string[]> {
+  const units = state.units.filter((u) => unitIds.includes(u.id));
+  const out = new Map<string, string[]>();
+  const pace = (u: Unit) => stepsOf(state, [u]);
+  for (const min of [...new Set(units.map(pace))].sort((a, b) => a - b)) {
+    const ids = units.filter((u) => pace(u) >= min).map((u) => u.id);
+    for (const key of moveTargets(state, ids)) if (!out.has(key)) out.set(key, ids);
+  }
+  return out;
 }
 
 /** Клетки, куда группа может дойти за один приказ. */
@@ -1381,6 +1411,58 @@ export function patrolsOf(state: GameState, side: Side): Unit[] {
   });
 }
 
+/** Зенитки стороны, которые достают до самолётов над этой клеткой. */
+export function flakOver<T extends Pick<ViewUnit, 'side' | 'role' | 'at'>>(state: Pick<GameState, 'sides'>, units: T[], side: Side, target: string): T[] {
+  return units.filter(
+    (u) =>
+      u.side === side &&
+      !!u.role &&
+      !!unitDef(state, { side, role: u.role }).traits?.includes('antiair') &&
+      distance(keyToCoord(u.at), keyToCoord(target)) <= RULES.flakRadius,
+  );
+}
+
+/** Чужие патрули, чей самолёт кружит внутри зоны с центром в этой точке: с ближайшим из них и будет бой. */
+export function patrolRivals(state: GameState, side: Side, at: string): Unit[] {
+  const far = (u: Unit) => distance(keyToCoord(u.patrol!.at), keyToCoord(at));
+  return patrolsOf(state, enemyOf(side))
+    .filter((u) => u.duelRound !== state.round && inPatrolZone({ at }, u.patrol!.at))
+    .sort((a, b) => far(a) - far(b) || b.hp - a.hp);
+}
+
+/** Воздушный бой патрулей: оба теряют прочность, а у кого осталась последняя — садится. Возвращает, был ли бой. */
+function dogfight(state: GameState, own: Unit): boolean {
+  if (!own.patrol || own.duelRound === state.round) return false;
+  const foe = patrolRivals(state, own.side, own.patrol.at)[0];
+  if (!foe) return false;
+  const at = foe.patrol!.at;
+  damage(state, own, unitDef(state, foe).strike ?? 1);
+  damage(state, foe, unitDef(state, own).strike ?? 1);
+  (state.dogfights ??= []).push({ own: own.id, foe: foe.id, at });
+  log(state, `Воздушный бой патрулей над ${at}: ${unitDef(state, own).title} против ${unitDef(state, foe).title}, по −1 прочности.`);
+  for (const u of [own, foe]) {
+    u.airFight = state.turn;
+    u.duelRound = state.round;
+    if (u.hp !== 1) continue;
+    u.patrol = null;
+    log(state, `${unitDef(state, u).title} выходит из боя и садится на ${u.at}: осталась последняя прочность.`);
+  }
+  return true;
+}
+
+/** Начало раунда: истребители на земле чинятся, а патрули, оставшиеся в зонах друг друга, сходятся снова. */
+function roundInTheAir(state: GameState) {
+  for (const u of state.units) {
+    const def = unitDef(state, u);
+    const af = airfieldAt(state, u.at);
+    if (def.airRole !== 'fighter' || u.patrol || u.hp >= def.hp || !af || !airfieldWorks(state, af, u.side)) continue;
+    u.hp += 1;
+    log(state, `${def.title} на ${u.at}: ремонт, прочность ${u.hp} из ${def.hp}.`, u.side);
+  }
+  for (const u of patrolsOf(state, 'attacker')) dogfight(state, u);
+  removeDead(state, 'воздушный бой');
+}
+
 /** Истребители стороны, чья зона накрывает клетку: чужие налёты перехватывают, свои — прикрывают. Кто уже дрался в этот ход, второй раз не дерётся. */
 export function interceptors(state: GameState, side: Side, target: string): Unit[] {
   return patrolsOf(state, side).filter((u) => u.airFight !== state.turn && inPatrolZone(u.patrol!, target));
@@ -1405,6 +1487,7 @@ function resolvePatrol(state: GameState, unitId: string, at: string) {
   if (!patrolTargets(state, unitId).has(at)) throw new Error(`До ${at} истребителю отсюда не долететь`);
   u.patrol = { at };
   log(state, `${unitDef(state, u).title} патрулирует: ${patrolName(u.patrol)}.`);
+  if (dogfight(state, u)) removeDead(state, 'воздушный бой');
 }
 
 export interface AirBattle {
@@ -1458,12 +1541,15 @@ function resolveSortie(state: GameState, action: SortieAction) {
     log(state, `${unitDef(state, foe).title} перехватывает ${unitDef(state, plane).title}: до цели не дошёл.`);
   }
 
-  // 2. ПВО у цели и рядом — по тем, кто дошёл.
+  // 2. ПВО, чей радиус накрывает цель, — по тем, кто дошёл.
   const strikers = group.filter((u) => !busy.has(u.id));
-  const near = new Set([action.target, ...neighbors(keyToCoord(action.target)).map(coordToKey)]);
-  const flak = state.units.filter((u) => u.side === enemy && near.has(u.at) && unitDef(state, u).traits?.includes('antiair'));
-  for (const _ of flak) for (const p of strikers) if (p.hp > 0) damage(state, p, 1);
-  if (flak.length && strikers.length) log(state, `Зенитки бьют по самолётам: ${flak.length} × 1 урона каждому.`);
+  const flak = strikers.length ? flakOver(state, state.units, enemy, action.target) : [];
+  for (const gun of flak) {
+    for (const p of strikers) if (p.hp > 0) damage(state, p, 1);
+    // Огонь зениток видно издалека: дальше их место известно.
+    reveal(state, gun);
+  }
+  if (flak.length) log(state, `Зенитки бьют по самолётам: ${flak.length} × 1 урона каждому.`);
 
   // 3. Удар выживших.
   const target = tileOf(state, action.target);
@@ -2139,6 +2225,7 @@ export function applyAction(prev: GameState, action: Action): GameState {
     return state;
   }
   if (state.pending && action.type !== 'react') throw new Error('Ждём ответа Обороны на атаку');
+  delete state.dogfights;
 
   switch (action.type) {
     case 'move': {
@@ -2146,7 +2233,7 @@ export function applyAction(prev: GameState, action: Action): GameState {
       const from = group[0].at;
       if (!ordersAvailable(state, [from])) throw new Error('Нет приказов');
       if (!moveTargets(state, action.unitIds).has(action.to)) throw new Error(`Нельзя дойти до ${action.to}`);
-      const passed = movePaths(state, group).get(action.to) ?? [];
+      const path = movePaths(state, group).get(action.to) ?? [action.to];
       spendOrders(state, [from]);
       for (const u of group) {
         u.acted = true;
@@ -2155,11 +2242,24 @@ export function applyAction(prev: GameState, action: Action): GameState {
       const names = group.map((u) => unitDef(state, u).title).join(', ');
       log(state, `${names}: ${from} → ${action.to}.`, side);
       // Танки занимают и те клетки противника, через которые прошли; на минах группа может до конца и не дойти.
-      for (const key of [...passed, action.to]) {
+      let halt = from;
+      for (const key of path) {
         const alive = group.filter((u) => u.hp > 0);
         if (alive.length === 0) break;
+        const ambush = groundAt(state, key).filter((u) => u.side !== side);
+        if (ambush.length > 0) {
+          for (const u of ambush) reveal(state, u);
+          for (const u of alive) u.at = halt;
+          log(state, `${names}: на ${key} противник, остановка на ${halt}.`, side);
+          break;
+        }
         for (const u of alive) u.at = key;
-        if (tileOf(state, key).owner === side) continue;
+        if (tileOf(state, key).owner === side) {
+          // Встать можно только там, где есть место: свои роты на этой же клетке уже посчитаны.
+          if (groundAt(state, key).length <= TERRAIN[tileOf(state, key).terrain].capacity) halt = key;
+          continue;
+        }
+        halt = key;
         log(state, `${SIDE_NAMES[side]} занимает ${key}.`);
         enterEnemyTile(state, alive, key);
       }
@@ -2264,6 +2364,7 @@ export function applyAction(prev: GameState, action: Action): GameState {
         nightPhase(state);
         for (const e of state.log.slice(from)) e.round = state.round - 1;
       }
+      if (side === 'defender' && !state.winner) roundInTheAir(state);
       checkInstantVictory(state);
       if (side === 'defender' && state.days !== null && state.round > state.days * RULES.roundsPerDay) {
         win(state, 'defender', 'Оборона продержалась до конца срока');

@@ -12,11 +12,13 @@ import {
   fortBlock,
   fireDamage,
   FIRE_RAID_DAMAGE,
+  flakOver,
   INFRASTRUCTURE,
   inPatrolZone,
   isNight,
   assaultDamage,
   outcomeOf,
+  patrolRivals,
   STRAFE_DAMAGE,
   supportUnits,
   tacticArea,
@@ -386,12 +388,10 @@ function scoreSortie(ctx: Ctx, ids: string[], target: string): number {
   hits = Math.min(hits, fresh);
   if (hits > 0) score += hits * BOT_WEIGHTS.fireDamage * Math.max(1, v.value / v.count / 1.5) + softenValue(ctx, target, hits);
   if (score === 0) return 0;
+  if (planes.some((p) => p.hp === 1 && p.role === 'fighter')) return 0;
   // Истребитель, улетев на штурмовку, до своего хода не прикрывает свою зону.
   for (const p of planes) if (p.patrol) score -= 1 + Math.min(3, patrolValue(ctx, p.patrol, p.id) * 0.1);
-  const near = new Set([target, ...neighbors(tc).map(coordToKey)]);
-  const flak = ctx.view.units.filter(
-    (u) => u.side === ctx.enemy && u.role && near.has(u.at) && unitDef(ctx.view, { side: ctx.enemy, role: u.role }).traits?.includes('antiair'),
-  ).length;
+  const flak = flakOver(ctx.view, ctx.view.units, ctx.enemy, target).length;
   score -= battle.turned.length * 2.5 + battle.duels.length + flak * strikers.length * 1.5;
   return score;
 }
@@ -413,6 +413,13 @@ function scorePatrol(ctx: Ctx, unitId: string, p: Patrol): number {
   const cur = ctx.state.units.find((u) => u.id === unitId)?.patrol;
   const now = cur ? patrolValue(ctx, cur, unitId) : 0;
   const gain = patrolValue(ctx, p, unitId) - now;
+  // В зоне чужой патруль — будет бой: на равных он выгоден (перехватчик занят, налёты пройдут), с последней прочностью — нет.
+  const u = ctx.state.units.find((o) => o.id === unitId)!;
+  // Подбитому лучше постоять на ремонте: следующий бой его собьёт.
+  if (u.hp < 2) return 0;
+  const rival = u.duelRound === ctx.state.round ? undefined : patrolRivals(ctx.state, ctx.side, p.at)[0];
+  if (rival && u.hp < rival.hp) return 0;
+  if (rival && gain > -now * 0.3) return 1.1 + Math.max(0, gain) * 0.1;
   // Переносить зону — только ради заметной прибавки, иначе истребитель мечется каждый ход.
   return gain > Math.max(2, now * 0.25) ? 0.7 + gain * 0.1 : 0;
 }

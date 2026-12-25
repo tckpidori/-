@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { calmGame } from './testing';
 import { STANDARD } from '../data/scenarios/standard';
-import { applyAction, deployTargets, isAircraft, incomeFor, moveTargets, ordersFor, unitsAt, type GameState } from './game';
+import { applyAction, deployTargets, isAircraft, incomeFor, moveTargets, ordersFor, tileOf, unitsAt, type GameState } from './game';
 import { keyToCoord, tileAt } from './map';
 import { suppliedTiles } from './supply';
 import type { Side } from './types';
@@ -73,12 +73,16 @@ describe('движение', () => {
     expect(moveTargets(s, [rifle]).has('G2')).toBe(true);
   });
 
-  it('техника останавливается в лесу и не входит в город без пехоты', () => {
+  it('лес стоит технике двух шагов, в город она не входит без пехоты', () => {
     const s = empty();
     const tank = place(s, 'attacker', 'mediumtank', 'D2');
     const t = moveTargets(s, [tank]);
-    expect(t.has('E2')).toBe(true); // лес: вход с остановкой
-    expect(t.has('F2')).toBe(false); // дальше леса за этот ход не пройти
+    expect(t.has('E2')).toBe(true); // лес
+    s.sides.attacker.nation = 'su';
+    const heavy = place(s, 'attacker', 'heavytank', 'D2'); // ход 3: лес съедает два шага
+    tileOf(s, 'F2').terrain = 'forest';
+    expect(moveTargets(s, [heavy]).has('F2')).toBe(false);
+    expect(moveTargets(s, [tank]).has('F2')).toBe(true);
     expect(t.has('E1')).toBe(true); // через штаб D1 на аэродром
 
     const panzer = place(s, 'defender', 'mediumtank', 'D7');

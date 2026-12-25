@@ -3,6 +3,7 @@ import { PATROL_RADIUS, type Patrol, type Scar } from '../engine/game';
 import type { GameMap } from '../engine/map';
 import { coordToKey, inBounds, keyToCoord, MAP_SIZE, neighbors, tileAt } from '../engine/map';
 import type { Side, TerrainId, Tile } from '../engine/types';
+import { RULES } from '../data/rules';
 import { TERRAIN } from '../data/terrain';
 import './map.css';
 import { TerrainCanvas } from './TerrainCanvas';
@@ -58,14 +59,16 @@ export interface PatrolZone extends Patrol {
   preview?: boolean;
   /** Картинка истребителя, который кружит над зоной. */
   plane?: string;
+  /** Клетка, над которой зона приведёт к бою с чужим патрулём. */
+  clash?: string;
 }
 
 /** Квадрат зоны, обрезанный краем поля. Соседние зоны чуть разведены, чтобы рамки не сливались. */
-function zoneBox(z: PatrolZone, flip: boolean, inset: number) {
+function zoneBox(z: { at: string }, flip: boolean, inset: number, radius: number = PATROL_RADIUS) {
   const c = keyToCoord(z.at);
   const span = (v: number) => {
-    const from = Math.max(0, v - PATROL_RADIUS) * STEP + inset;
-    return [from, (Math.min(MAP_SIZE - 1, v + PATROL_RADIUS) + 1) * STEP - inset - from];
+    const from = Math.max(0, v - radius) * STEP + inset;
+    return [from, (Math.min(MAP_SIZE - 1, v + radius) + 1) * STEP - inset - from];
   };
   const [x, width] = span(screenX(flip, c.col));
   const [y, height] = span(screenY(flip, c.row));
@@ -98,6 +101,8 @@ export interface MapBoardProps {
   fogged?: Set<string>;
   /** Зоны патруля истребителей. */
   patrols?: PatrolZone[];
+  /** Зенитки, чей радиус сейчас важен: выбрана сама батарея или собирается вылет. */
+  flak?: { id: string; side: Side; at: string }[];
   /** Зоны сейчас важны (выбран самолёт) — рисовать их ярче. */
   patrolsOn?: boolean;
   /** Мышь встала на клетку или ушла с поля. */
@@ -127,6 +132,7 @@ export function MapBoard({
   hatched,
   fogged,
   patrols,
+  flak,
   patrolsOn,
   onHover,
   verdicts,
@@ -211,13 +217,28 @@ export function MapBoard({
             const box = zoneBox(z, flip, 6 + (i % 4) * 7);
             const c = keyToCoord(z.at);
             return (
-              <g key={z.id} className={`patrol${z.preview ? ' patrol--preview' : ''}`} style={{ color: SIDE_COLOR[z.side] }}>
+              <g key={z.id} className={`patrol${z.preview ? ' patrol--preview' : ''}${z.clash ? ' patrol--clash' : ''}`} style={{ color: SIDE_COLOR[z.side] }}>
                 <rect className="patrol__area" {...box} />
                 <rect className="patrol__halo" {...box} />
                 <rect className="patrol__line" {...box} />
                 {(z.preview || !z.plane) && (
                   <path className="patrol__center" d={`M${(screenX(flip, c.col) + 0.5) * STEP - 18} ${(screenY(flip, c.row) + 0.5) * STEP} h36 m-18 -18 v36`} />
                 )}
+              </g>
+            );
+          })}
+        </svg>
+      )}
+
+      {flak && flak.length > 0 && (
+        <svg className="field__front field__patrols is-on" viewBox="0 0 800 800" aria-hidden="true">
+          {flak.map((z, i) => {
+            const box = zoneBox(z, flip, 12 + (i % 3) * 7, RULES.flakRadius);
+            return (
+              <g key={z.id} className="patrol patrol--flak" style={{ color: SIDE_COLOR[z.side] }}>
+                <rect className="patrol__area" {...box} />
+                <rect className="patrol__halo" {...box} />
+                <rect className="patrol__line" {...box} />
               </g>
             );
           })}

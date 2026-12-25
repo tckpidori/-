@@ -20,9 +20,11 @@ import {
   fortPointsUsed,
   groundAt,
   isAircraft,
+  moveOptions,
   moveTargets,
   newGame,
   patrolsOf,
+  patrolRivals,
   patrolTargets,
   supportUnits,
   unitDef,
@@ -459,7 +461,7 @@ export function Battle({
   /** Свой удар: та же сцена, но без перемотки и сама закрывается. */
   function openOwn(steps: Step[]) {
     const s = scenesOf(steps, viewer, false)[0];
-    if (s?.type !== 'strike') return;
+    if (s?.type !== 'strike' && s?.type !== 'duel') return;
     setSolo(null);
     setPaused(false);
     setFilm({ mode: 'own', steps, done: false, index: 0, n: ++filmNo.current });
@@ -474,7 +476,7 @@ export function Battle({
 
   function closeFilm() {
     // Камера возвращается, куда смотрел игрок; после своего удара — так, чтобы цель осталась в кадре.
-    if (film?.mode === 'own' && scene?.type === 'strike') lookAt(scene.at, 1);
+    if (film?.mode === 'own' && (scene?.type === 'strike' || scene?.type === 'duel')) lookAt(scene.at, 1);
     else if (film) setFocus(null);
     setFilm(null);
     setSolo(null);
@@ -653,12 +655,33 @@ export function Battle({
   const patrolZones = useMemo(() => {
     if (stage.phase !== 'play') return [];
     const zones: PatrolZone[] = (['attacker', 'defender'] as const).flatMap((s) =>
-      patrolsOf(stage, s).map((u) => ({ id: u.id, side: s, ...u.patrol!, plane: extras && art(`planes/${stage.sides[s].nation}_fighter.webp`) })),
+      patrolsOf(stage, s).map((u) => {
+        // Кто дерётся, того рисует кино.
+        const fights = scene?.type === 'duel' && (scene.own.id === u.id || scene.foe.id === u.id);
+        return { id: u.id, side: s, ...u.patrol!, plane: extras && !fights ? art(`planes/${stage.sides[s].nation}_fighter.webp`) : undefined };
+      }),
     );
-    if (patrolHover) zones.push({ id: 'preview', side, at: patrolHover, preview: true });
+    if (patrolHover) {
+      const own = game.units.find((u) => u.id === (pulled.current[0] ?? picked[0]));
+      zones.push({
+        id: 'preview',
+        side,
+        at: patrolHover,
+        preview: true,
+        clash: own?.duelRound === game.round ? undefined : patrolRivals(game, side, patrolHover)[0]?.patrol!.at,
+      });
+    }
     return zones;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stage, patrolHover, side]);
+  }, [stage, patrolHover, side, scene]);
+  // Радиус зениток: своих — когда выбрана их клетка, чужих разведанных — ещё и пока собирается вылет.
+  const flakZones = useMemo(() => {
+    const flying = planesPicked.length > 0 && !zoning(planesPicked);
+    return pv.units.filter(
+      (u) => !!u.role && !!unitDef(game, { side: u.side, role: u.role }).traits?.includes('antiair') && (u.at === tileKey || (flying && u.side !== side)),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pv, tileKey, planesPicked, side, strafing]);
   const busy = !!(attackTarget || fireTarget || sortieTarget || cardTarget);
 
   const sorties = useMemo(() => {
@@ -692,7 +715,7 @@ export function Battle({
     if (card) {
       return cardBlock(card) ? new Set<string>() : cardTiles(card);
     }
-    if (picked.length > 0) return moveTargets(game, picked);
+    if (picked.length > 0) return new Set(moveOptions(game, picked).keys());
     return new Set<string>();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [game, picked, card, busy, planesPicked, fortTool, benchUnit, playing]);
@@ -735,9 +758,10 @@ export function Battle({
           tape.current.cursor = tape.current.steps.length - 1;
           openTurn(next);
         } else {
-          if (action.type === 'endTurn') tape.current.cursor = tape.current.steps.length;
+          // Бой патрулей в начале раунда случается уже после нашего хода: он откроет показ хода противника.
+          if (action.type === 'endTurn') tape.current.cursor = tape.current.steps.length - Number(!!next.dogfights?.length);
           setFilm(null);
-          if (!next.pending) openOwn([step]);
+          if (!next.pending && action.type !== 'endTurn') openOwn([step]);
         }
       }
       return next;
@@ -804,7 +828,7 @@ export function Battle({
     if (playing && planes) return sortieTargets(game, ids, pv.visible).has(key) ? 'air' : null;
     if (playing && attackTargets(game, ids).has(key)) return 'attack';
     if (guns.length > 0 && fireTargets(game, guns, pv.visible).has(key)) return 'fire';
-    return playing && moveTargets(game, ids).has(key) ? 'move' : null;
+    return playing && moveOptions(game, ids).has(key) ? 'move' : null;
   }
 
   /** Расстановка: куда можно переставить все эти роты разом. */
@@ -1078,7 +1102,12 @@ export function Battle({
     setDrawer(null);
     if (kind === 'move') {
       // Приказ отдан — экран снова свободен.
-      if (act({ type: 'move', unitIds: ids, to: key })) clearAll();
+      const go = moveOptions(game, ids).get(key) ?? ids;
+      const next = act({ type: 'move', unitIds: go, to: key });
+      if (!next) return;
+      clearAll();
+      const stop = next.units.find((u) => go.includes(u.id))?.at;
+      if (stop && stop !== key) setError(`Наткнулись на противника: остановка на ${stop}`);
       return;
     }
     if (kind === 'patrol') {
@@ -1412,6 +1441,7 @@ export function Battle({
               fogged={fogged}
               patrols={patrolZones}
               patrolsOn={!scene && planesPicked.length > 0}
+              flak={scene ? undefined : flakZones}
               onHover={playing && !card && !busy && zoning(picked) ? (key) => previewZone(picked[0], key) : undefined}
               verdicts={scene ? undefined : verdicts}
               effects={scene ? undefined : fx}

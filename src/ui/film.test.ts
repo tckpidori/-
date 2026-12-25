@@ -59,7 +59,8 @@ describe('показ хода', () => {
     for (const steps of all)
       for (const s of scenesOf(steps, viewer, true)) {
         kinds.add(s.type);
-        if (s.type === 'summary' || s.side === viewer) continue;
+        // Зоны патрулей видны обеим сторонам, поэтому и их бой — тоже.
+        if (s.type === 'summary' || s.type === 'duel' || s.side === viewer) continue;
         const chain = steps.slice(s.step, steps.findIndex((x) => x.next === s.after) + 1);
         const views = chain.flatMap((x) => [getPlayerView(x.prev, viewer), getPlayerView(x.next, viewer)]);
         const seen = new Set(views.flatMap((v) => [...v.visible]));
@@ -78,7 +79,7 @@ describe('показ хода', () => {
           expect(views.some((v) => v.units.some((u) => u.id === i.id && u.role)) || i.text.startsWith('патруль'), i.title).toBe(true);
         }
       }
-    expect(kinds).toEqual(new Set(['strike', 'march', 'card', 'summary']));
+    expect(kinds).toEqual(new Set(['strike', 'march', 'card', 'duel', 'summary']));
     expect(notes.has('Навела')).toBe(true);
   });
 

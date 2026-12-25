@@ -595,6 +595,21 @@
   filter: none;
 }
 
+/* Поставить зону сюда — значит вступить в бой с чужим патрулём. */
+.patrol--clash {
+  color: #ff8a66 !important;
+}
+
+/* Радиус зениток: точки вместо тире, чтобы не путать с патрулём. */
+.patrol--flak .patrol__line {
+  stroke-width: 6;
+  stroke-dasharray: 1 13;
+}
+
+.patrol--flak .patrol__area {
+  opacity: 0.2;
+}
+
 /* — Бои операции: следы на земле, холст эффектов, дым и патрульные самолёты — */
 
 .land--scars {

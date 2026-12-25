@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyAction, moveTargets, newGame, nextTurnOf, tacticTargets, tileOf, unitDef, type GameState } from './game';
+import { applyAction, moveOptions, moveTargets, newGame, nextTurnOf, tacticTargets, tileOf, unitDef, type GameState } from './game';
+import { coordToKey } from './map';
 import type { Side } from './types';
 
 /** Чистое поле: свои ряды 1–3, у противника 4–8, без рот. */
@@ -35,16 +36,51 @@ function play(s: GameState, cardId: string, target?: string): GameState {
 }
 
 describe('танки в движении', () => {
-  it('занимают две пустые клетки противника за приказ, пехота — одну', () => {
+  it('занимают три пустые клетки противника за приказ, пехота — одну', () => {
     const s = empty();
     const tank = place(s, 'attacker', 'mediumtank', 'D3');
     const rifle = place(s, 'attacker', 'rifle', 'F3');
-    expect(moveTargets(s, [tank]).has('D5')).toBe(true);
-    expect(moveTargets(s, [tank]).has('D6')).toBe(false);
+    for (const k of ['D4', 'D5', 'D6', 'D7']) tileOf(s, k).terrain = 'field';
+    expect(moveTargets(s, [tank]).has('D6')).toBe(true);
+    expect(moveTargets(s, [tank]).has('D7')).toBe(false);
     expect(moveTargets(s, [rifle]).has('F5')).toBe(false);
-    const next = applyAction(s, { type: 'move', unitIds: [tank], to: 'D5' });
-    expect([tileOf(next, 'D4').owner, tileOf(next, 'D5').owner]).toEqual(['attacker', 'attacker']);
-    expect(unit(next, tank).at).toBe('D5');
+    const next = applyAction(s, { type: 'move', unitIds: [tank], to: 'D6' });
+    expect(['D4', 'D5', 'D6'].map((k) => tileOf(next, k).owner)).toEqual(['attacker', 'attacker', 'attacker']);
+    expect(unit(next, tank).at).toBe('D6');
+  });
+
+  it('с пехотой в одной клетке: рядом идут все, дальше — одни танки', () => {
+    const s = empty();
+    for (const k of ['D4', 'D5', 'D6']) tileOf(s, k).terrain = 'field';
+    const tank = place(s, 'attacker', 'mediumtank', 'D3');
+    const rifle = place(s, 'attacker', 'rifle', 'D3');
+    const go = moveOptions(s, [tank, rifle]);
+    expect(go.get('D4')).toEqual([tank, rifle]);
+    expect(go.get('D6')).toEqual([tank]);
+  });
+
+  it('в тумане путь не выдаёт скрытую роту: группа останавливается перед ней', () => {
+    const s = empty();
+    s.weather = 'fog'; // обзор — одна клетка
+    for (const k of ['D4', 'D5', 'D6']) tileOf(s, k).terrain = 'field';
+    const tank = place(s, 'attacker', 'mediumtank', 'D3');
+    const foe = place(s, 'defender', 'rifle', 'D5');
+    expect(moveTargets(s, [tank]).has('D6')).toBe(true);
+    const next = applyAction(s, { type: 'move', unitIds: [tank], to: 'D6' });
+    expect(unit(next, tank).at).toBe('D4');
+    expect(tileOf(next, 'D5').owner).toBe('defender');
+    expect(unit(next, foe).revealedUntil).toBeGreaterThan(0);
+  });
+
+  it('штаб с ходу не берут: только с соседней клетки', () => {
+    const s = empty();
+    const hq = s.map.tiles.find((t) => t.terrain === 'hq' && t.owner === 'defender')!;
+    const key = (row: number) => coordToKey({ col: hq.coord.col, row });
+    for (const row of [4, 5, 6]) Object.assign(tileOf(s, key(row)), { terrain: 'field', owner: 'attacker' });
+    const far = place(s, 'attacker', 'mediumtank', key(5));
+    const near = place(s, 'attacker', 'mediumtank', key(6));
+    expect(moveTargets(s, [far]).has(key(7))).toBe(false);
+    expect(moveTargets(s, [near]).has(key(7))).toBe(true);
   });
 
   it('через роту противника не проходят; мина на пути срабатывает', () => {

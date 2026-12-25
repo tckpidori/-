@@ -458,9 +458,9 @@ describe('погода', () => {
   it('дождь: техника вязнет в поле', () => {
     const s = empty();
     for (const k of ['A1', 'B1', 'C1']) tileOf(s, k).terrain = 'field';
-    const tank = place(s, 'attacker', 'mediumtank', 'C1');
+    const tank = place(s, 'attacker', 'heavytank', 'C1');
     expect(moveTargets(s, [tank]).has('A1')).toBe(true);
-    s.weather = 'rain';
+    s.weather = 'rain'; // каждая клетка поля — два шага из трёх
     expect(moveTargets(s, [tank]).has('B1')).toBe(true);
     expect(moveTargets(s, [tank]).has('A1')).toBe(false);
   });

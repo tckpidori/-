@@ -136,7 +136,19 @@ export interface SummaryScene extends Base {
   marks: { at: string; side: Side; text: string; scene: number }[];
 }
 
-export type Scene = StrikeScene | CardScene | MarchScene | SummaryScene;
+/** Два патруля сошлись: самолёт одного оказался в зоне другого. */
+export interface DuelScene extends Base {
+  type: 'duel';
+  /** Над какой клеткой дрались. */
+  at: string;
+  /** Истребитель стороны, чей ход, и его противник. */
+  own: Loss;
+  foe: Loss;
+  /** Кто после боя ушёл на аэродром. */
+  landed: string[];
+}
+
+export type Scene = StrikeScene | CardScene | MarchScene | DuelScene | SummaryScene;
 
 const ANGLES = { front: 'в лоб', flank: 'с фланга', rear: 'с тыла' } as const;
 
@@ -153,7 +165,10 @@ interface Frame extends Step {
 function lossesOf(f: Frame, viewer: Side): Loss[] {
   const out: Loss[] = [];
   const after = new Map(f.next.units.map((u) => [u.id, u]));
+  // Потери в бою патрулей — в своём эпизоде.
+  const duelists = new Set(f.next.dogfights?.flatMap((d) => [d.own, d.foe]));
   for (const u of f.prev.units) {
+    if (duelists.has(u.id)) continue;
     const hp = Math.max(0, after.get(u.id)?.hp ?? 0);
     if (hp >= u.hp) continue;
     if (u.side !== viewer && !f.was.visible.has(u.at) && !f.now.visible.has(u.at)) continue;
@@ -409,6 +424,31 @@ function strikeOf(f: Frame, viewer: Side): StrikeScene | null {
   };
 }
 
+/** Бои патрулей за этот шаг. Зоны видны обеим сторонам, поэтому и бой видят обе. */
+function duelsOf(f: Frame): DuelScene[] {
+  return (f.next.dogfights ?? []).map(({ own, foe, at }) => {
+    const loss = (id: string): Loss => {
+      const u = f.prev.units.find((x) => x.id === id)!;
+      const after = Math.max(0, f.next.units.find((x) => x.id === id)?.hp ?? 0);
+      return { id, side: u.side, title: unitDef(f.prev, u).title, art: unitArt(f.prev, u), at, before: u.hp, after };
+    };
+    const pair = [loss(own), loss(foe)];
+    return {
+      type: 'duel',
+      side: pair[0].side,
+      step: f.index,
+      before: f.prev,
+      after: f.next,
+      cells: [at],
+      losses: pair,
+      at,
+      own: pair[0],
+      foe: pair[1],
+      landed: pair.filter((l) => l.after > 0 && !f.next.units.find((u) => u.id === l.id)?.patrol).map((l) => l.id),
+    };
+  });
+}
+
 function cardOf(f: Frame, viewer: Side): CardScene | null {
   const a = f.action;
   if (a.type !== 'play') return null;
@@ -525,6 +565,12 @@ export function scenesOf(steps: Step[], viewer: Side, done: boolean): Scene[] {
     if (pendingAttack && index < steps.length - 1) return;
     if (s.action.type === 'discard' || s.action.type === 'ready') return;
     const f: Frame = { ...s, index, was: getPlayerView(s.prev, viewer), now: getPlayerView(s.next, viewer) };
+    const duels = duelsOf(f);
+    if (duels.length) {
+      flush();
+      out.push(...duels);
+      if (s.action.type === 'patrol') return;
+    }
     const card = s.action.type === 'play' ? s.prev.cards[s.prev.active].hand.find((c) => c.uid === (s.action as { uid: string }).uid)?.cardId : null;
     const strike = card && card !== 'fireRaid' ? null : strikeOf(f, viewer);
     const scene = strike ?? cardOf(f, viewer);
@@ -600,6 +646,7 @@ const TITLES = {
   air: ['Наш налёт', 'Налёт противника'],
   card: ['Наша карта', 'Карта противника'],
   march: ['Наши манёвры', 'Манёвры противника'],
+  duel: ['Воздушный бой', 'Воздушный бой'],
 } as const;
 
 export function sceneTitle(s: Scene, viewer: Side): string {
@@ -612,5 +659,6 @@ export function sceneTitle(s: Scene, viewer: Side): string {
 export function sceneTime(s: Scene): number {
   if (s.type === 'strike') return (s.hits.length ? 3000 : 3600) + Math.min(1800, (s.shooters.length - 1) * 450) + (s.reply ? 900 : 0);
   if (s.type === 'card') return 2800;
+  if (s.type === 'duel') return 3600;
   return 2300 + Math.min(1600, s.type === 'march' ? s.items.length * 300 : 0);
 }

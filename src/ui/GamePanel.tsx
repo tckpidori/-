@@ -25,6 +25,9 @@ import {
   rebaseTargets,
   fireDamage,
   fireTargets,
+  flakOver,
+  patrolsOf,
+  stepsOf,
   supportUnits,
   outcomeOf,
   OUTCOME_NAMES,
@@ -347,6 +350,15 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
   const rebase = pickedPlanes.length > 0 ? [...rebaseTargets(game, pickedPlanes)] : [];
   const fighter = view.phase === 'play' && pickedPlanes.length === 1 ? planes.find((u) => u.id === pickedPlanes[0] && isFighterV(view, u)) : undefined;
   const pickedStrikers = pickedPlanes.length > 0 && !fighter;
+  // Чужие патрули, с которыми этот истребитель ещё может сойтись в этом раунде.
+  const rivals =
+    fighter && game.units.find((u) => u.id === fighter.id)?.duelRound !== game.round
+      ? patrolsOf(game, enemyOf(fighter.side)).filter((u) => u.duelRound !== game.round)
+      : [];
+  // Танки, выбранные вместе с пехотой, дальше соседних клеток уходят без неё.
+  const walkers = game.units.filter((u) => picked.includes(u.id) && !isAircraft(game, u));
+  const slow = Math.min(...walkers.map((u) => stepsOf(game, [u])));
+  const fast = [...new Set(walkers.filter((u) => stepsOf(game, [u]) > slow).map((u) => unitDef(game, u).title))];
   const recall = view.phase === 'setup' && props.onRecall && picked.length > 0 ? props.onRecall : null;
   const isSupplied = !unsupplied.has(tileKey);
   const single = picked.length === 1 ? units.find((u) => u.id === picked[0]) : undefined;
@@ -430,6 +442,14 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
                   <>
                     <b>Нажмите на карту — туда встанет зона.</b> В {PATROL_RADIUS} клетках вокруг этой точки истребитель не пускает чужой самолёт к цели и
                     прикрывает ваши налёты. Один бой за ход.
+                    {rivals.length > 0 && (
+                      <>
+                        {' '}
+                        Если в зону попадёт чужой патруль ({rivals.map((u) => `${unitDef(game, u).title} над ${u.patrol!.at}`).join(', ')}), сразу будет{' '}
+                        <b>воздушный бой</b>: оба потеряют 1 прочность.
+                        {fighter.hp === 1 && ' У этого истребителя она последняя: его собьют. На земле он чинится, +1 за раунд.'}
+                      </>
+                    )}
                   </>
                 )}
               </p>
@@ -490,7 +510,9 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
           {view.sides[view.active].orders === 0
             ? 'Приказы закончились — завершите ход.'
             : moveCount + attackCount > 0
-              ? 'Жёлтые клетки — идти, красные — атаковать, оранжевые — обстрелять. Нажмите на клетку или тяните роту пальцем.'
+              ? `Жёлтые клетки — идти, красные — атаковать, оранжевые — обстрелять. Нажмите на клетку или тяните роту пальцем.${
+                  fast.length > 0 ? ` На дальние клетки уйдут только ${fast.join(', ')}, остальные останутся здесь.` : ''
+                }`
               : 'Выбранной группе некуда пойти: снимите часть рот (по клику) или освободите место рядом.'}
         </p>
       )}
@@ -1057,7 +1079,6 @@ function SortieBlock({ game, view, target, picked, onSortie, onCancelAttack }: G
   const terrain = TERRAIN[tile.terrain];
   const planes = view.units.filter((u) => picked.includes(u.id));
   const roles = planes.map((p) => unitDef(view, { side, role: p.role! }));
-  const tc = keyToCoord(target);
   // Зоны патруля видны обеим сторонам: заранее известно, кого перехватят и кто примет бой на себя.
   const battle = airBattle(
     game,
@@ -1069,10 +1090,7 @@ function SortieBlock({ game, view, target, picked, onSortie, onCancelAttack }: G
   const onlyFighters = roles.every((r) => r.airRole === 'fighter');
   const strikes = roles.some((r) => r.airRole !== 'recon');
   const penalty = airPenalty(view);
-  const near = new Set([target, ...neighbors(tc).map(coordToKey)]);
-  const flak = view.units.filter(
-    (u) => u.side === enemy && u.role && near.has(u.at) && unitDef(view, { side: enemy, role: u.role }).traits?.includes('antiair'),
-  );
+  const flak = flakOver(view, view.units, enemy, target);
   const enemies = view.units.filter((u) => u.at === target && u.side === enemy && !isPlane(view, u));
   const cover = terrain.cover + (tile.forts.includes('trench') ? 1 : 0) + (tile.forts.includes('bunker') ? 1 : 0);
   const object = ['airfield', 'bridge', 'command', 'station'].includes(tile.terrain);
@@ -1133,7 +1151,11 @@ function SortieBlock({ game, view, target, picked, onSortie, onCancelAttack }: G
         ) : (
           <p className="forecast__note">Перехвата не будет: цель вне зон истребителей противника, или они уже дрались в этот ход.</p>
         )}
-        {flak.length > 0 && <p className="forecast__note">Зенитки у цели: {flak.length} — каждая бьёт по 1 каждому самолёту.</p>}
+        {flak.length > 0 && (
+          <p className="forecast__note">
+            Цель под зенитками ({flak.map((u) => u.at).join(', ')}): каждый самолёт, который дойдёт, потеряет {flak.length} прочности.
+          </p>
+        )}
         {penalty > 0 && (
           <p className="forecast__note">
             {view.weather === 'rain' && part2(view) ? 'Ночь и дождь' : part2(view) ? 'Ночь' : 'Дождь'}: налёт достаёт на{' '}

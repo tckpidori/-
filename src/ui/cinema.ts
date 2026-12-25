@@ -4,7 +4,7 @@ import { enemyOf, isAircraft, tileOf, unitDef } from '../engine/game';
 import { keyToCoord, MAP_SIZE } from '../engine/map';
 import { art } from './art';
 import { shadowOf, sprite as image, type Point } from './BattleFx';
-import { sceneTime, type CardScene, type MarchScene, type Scene, type StrikeScene } from './film';
+import { sceneTime, type CardScene, type DuelScene, type MarchScene, type Scene, type StrikeScene } from './film';
 import { screenX, screenY } from './orient';
 import { random } from './scars';
 import { play, type Sound } from './sound';
@@ -588,6 +588,52 @@ export function planOf(s: Exclude<Scene, { type: 'summary' }>, flip: boolean, qu
       });
   }
 
+  /** Бой патрулей: сходятся с двух сторон, кружат друг за другом и бьют по очереди. */
+  function duel(s: DuelScene) {
+    const goal = at(s.at);
+    const life = 2700;
+    out.hit = start + 1500;
+    out.end = Math.max(out.end, start + life + 300);
+    title(0, 'Патрули сходятся');
+    title(start + 620, 'Воздушный бой');
+    sound(start - 80, 'plane');
+    const fighters = [s.own, s.foe].map((l, i) => {
+      const phase = (down ? Math.PI / 2 : -Math.PI / 2) + i * Math.PI;
+      // Заход издалека, круг друг против друга, затем в разные стороны.
+      const track = (q: number): Point => {
+        const r = 0.85 + 4.2 * (1 - smooth(q / 0.24)) + 5.5 * smooth((q - 0.76) / 0.3);
+        const a = phase + TAU * 1.15 * smooth(q / 1.05);
+        return plus(goal, Math.cos(a) * r, Math.sin(a) * r * 0.86);
+      };
+      return { l, track, picture: art(`planes/${s.before.sides[l.side].nation}_fighter.webp`) };
+    });
+    fighters.forEach(({ l, track, picture }, i) => {
+      const foe = fighters[1 - i];
+      const death = 0.72;
+      if (l.after === 0) {
+        const fall = (q: number): Point => plus(track(q * death), 0, 0.5 * smooth((q - 0.76) / 0.24));
+        plane(picture, start, life * death, fall, 1.12, 0.76);
+        for (let j = 0; j < 9; j++) puff(fall(0.76 + j * 0.026), start + life * death * (0.76 + j * 0.026), 0.24 + j * 0.012, 'dark', 760, 0.2);
+        blast(fall(1), start + life * death, 0.95, 'air');
+        sound(start + life * death, 'boom');
+      } else plane(picture, start, life, track, 1.12);
+      // Две очереди: пристрелка и попадание.
+      for (const [from, count] of [
+        [start + 780 + i * 170, 4],
+        [out.hit - 330 + i * 60, 6],
+      ])
+        for (let j = 0; j < count; j++) {
+          const t = from + j * 46;
+          trace(track((t - start) / life), plus(foe.track((t + 150 - start) / life), rnd(0.2), rnd(0.2)), t, 150, false, i === 1);
+        }
+      const wound = track((out.hit - start) / life);
+      spark(wound, out.hit, 0.26);
+      for (let j = 0; j < 5; j++) puff(track((out.hit + j * 70 - start) / life), out.hit + j * 70, 0.2, 'dark', 640, 0.16, 0.05);
+    });
+    sound(start + 780, 'rifles');
+    sound(out.hit - 330, 'rifles');
+  }
+
   function march(s: MarchScene) {
     const paths = s.items.filter((g) => g.to || g.from);
     title(0, paths.length ? 'Манёвр' : 'Смена позиций');
@@ -663,6 +709,7 @@ export function planOf(s: Exclude<Scene, { type: 'summary' }>, flip: boolean, qu
     out.end = 1200;
     title(0, 'Ожидает ответа');
   } else if (s.type === 'march') march(s);
+  else if (s.type === 'duel') duel(s);
   else if (s.type === 'card') card(s);
   else {
     if (s.kind === 'air') air(s);
