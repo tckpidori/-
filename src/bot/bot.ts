@@ -369,8 +369,8 @@ function scoreSortie(ctx: Ctx, ids: string[], target: string): number {
   );
   const busy = new Set([...battle.duels.map((x) => x.escort.id), ...battle.turned.map((x) => x.plane.id)]);
   const strikers = planes.filter((p) => !busy.has(p.id)).map((p) => defOf(ctx, p));
-  // С роты авиация снимает не больше 1 за ход, поэтому лишние самолёты над клеткой ничего не дают.
-  const fresh = groundOf(ctx.view, target, ctx.enemy).filter((u) => !u.bombed).length;
+  // Каждый самолёт снимает с роты не больше 1, но самолёты складываются — пока на клетке есть что снимать.
+  const there = groundOf(ctx.view, target, ctx.enemy).length;
   let score = 0;
   let hits = 0;
   for (const d of strikers) {
@@ -382,10 +382,10 @@ function scoreSortie(ctx: Ctx, ids: string[], target: string): number {
     } else if (d.airRole === 'bomber' && !t.damaged && (INFRASTRUCTURE.includes(t.terrain) || t.terrain === 'airfield')) {
       score += 5 + v.value * 0.5;
     } else {
-      hits += d.airRole === 'fighter' ? STRAFE_DAMAGE : airDamage(d, v.vehicles > 0, cover, airPenalty(ctx.state));
+      hits += Math.min(there, d.airRole === 'fighter' ? STRAFE_DAMAGE : airDamage(d, v.vehicles > 0, cover, airPenalty(ctx.state)));
     }
   }
-  hits = Math.min(hits, fresh);
+  hits = Math.min(hits, fireCapacity(ctx, target));
   if (hits > 0) score += hits * BOT_WEIGHTS.fireDamage * Math.max(1, v.value / v.count / 1.5) + softenValue(ctx, target, hits);
   if (score === 0) return 0;
   if (planes.some((p) => p.hp === 1 && p.role === 'fighter')) return 0;
@@ -511,7 +511,7 @@ function scoreTactic(ctx: Ctx, cardId: string, target: string | undefined, legal
       return ctx.side === 'attacker' && orders >= 2 ? 1.5 : 0;
     case 'secondSortie': {
       const planes = ctx.state.units.filter((u) => u.side === ctx.side && u.acted && ['attack', 'bomber'].includes(unitDef(ctx.state, u).airRole ?? ''));
-      const targets = ctx.view.units.filter((u) => u.side === ctx.enemy && !u.bombed && ctx.view.visible.has(u.at)).length;
+      const targets = ctx.view.units.filter((u) => u.side === ctx.enemy && ctx.view.visible.has(u.at)).length;
       return planes.length > 0 && targets >= 2 ? 2.5 : 0;
     }
     case 'sabotage':

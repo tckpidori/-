@@ -100,7 +100,7 @@ export function getLegalActions(state: GameState, side: Side): Action[] {
       );
     for (const ids of sets.values()) {
       const action = { type: 'attack' as const, target, unitIds: ids };
-      // Проверка правил атаки (приказы, техника в городе без пехоты) — той же функцией, что и в бою.
+      // Проверка правил атаки (приказы, соседство) — той же функцией, что и в бою.
       try {
         computeCombat(state, action);
         out.push(action);

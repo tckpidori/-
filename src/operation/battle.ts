@@ -137,7 +137,7 @@ export function buildBattle(b: BattleSetup): BuiltBattle {
       for (const [key, cell] of cells) {
         const t = TERRAIN[land[cell.row][cell.col]];
         if (cell.units.length >= t.capacity) continue;
-        if (kind === 'vehicle' && (t.vehicleAccess === 'no' || t.vehicleAccess === 'withInfantry')) continue;
+        if (kind === 'vehicle' && (t.vehicleAccess === 'no' || t.vehicleAccess === 'stop')) continue;
         const score = placeScore(side, c.role, cell, t.defenseBonus, flags);
         if (!best || score > best.score) best = { key, score };
       }

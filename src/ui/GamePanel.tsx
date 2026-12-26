@@ -1090,26 +1090,33 @@ function SortieBlock({ game, view, target, picked, onSortie, onCancelAttack }: G
   const onlyFighters = roles.every((r) => r.airRole === 'fighter');
   const strikes = roles.some((r) => r.airRole !== 'recon');
   const penalty = airPenalty(view);
+  const strikers = planes.filter((p, i) => roles[i].airRole !== 'recon' && !duel(p.id) && !turned(p.id)).length;
   const flak = flakOver(view, view.units, enemy, target);
   const enemies = view.units.filter((u) => u.at === target && u.side === enemy && !isPlane(view, u));
   const cover = terrain.cover + (tile.forts.includes('trench') ? 1 : 0) + (tile.forts.includes('bunker') ? 1 : 0);
   const object = ['airfield', 'bridge', 'command', 'station'].includes(tile.terrain);
   const vehicles = enemies.some((u) => u.role && unitDef(view, { side: enemy, role: u.role }).kind === 'vehicle');
-  // Сколько рот заденет налёт: каждая теряет не больше 1 прочности за ход, сколько бы самолётов ни прилетело.
-  let points = 0;
+  // Каждый самолёт снимает по 1 с нескольких рот, и самолёты складываются. Прочность скрытой роты неизвестна: считаем целой пехотой.
+  const left = enemies.map((u) => u.hp ?? 2);
+  let loss = 0;
   const lines = planes.map((p, i) => {
     const r = roles[i];
     const foe = duel(p.id)?.foe ?? turned(p.id)?.foe;
     if (foe) return `${r.title}: ${duel(p.id) ? 'примет бой с' : 'до цели не дойдёт — перехватит'} ${unitDef(game, foe).title}`;
     if (r.airRole === 'recon') return `${r.title}: откроет квадрат 2×2 от ${target} вправо и вверх`;
     const hits = r.airRole === 'fighter' || (r.airRole === 'bomber' && object) ? STRAFE_DAMAGE : airDamage(r, vehicles, cover, penalty);
-    points += hits;
-    const what = `−1 прочности ${hits === 1 ? 'одной роте' : `${hits} ротам`}`;
+    let rest = hits;
+    left.forEach((hp, k) => {
+      if (hp < 1 || rest < 1) return;
+      left[k] -= 1;
+      rest -= 1;
+      loss += 1;
+    });
+    const reach = Math.min(hits, enemies.length || hits);
+    const what = `−1 прочности ${reach === 1 ? 'одной роте' : `${reach} ротам`}`;
     if (r.airRole === 'bomber' && object) return `${r.title}: разрушит объект (${terrain.name.toLowerCase()}), ${what}`;
-    return `${r.title}: ${what}${r.airRole === 'attack' && vehicles ? ', сначала технике' : ''}`;
+    return `${r.title}: ${what}${r.airRole === 'attack' && vehicles && reach < enemies.length ? ', сначала технике' : ''}`;
   });
-  const fresh = enemies.filter((u) => !u.bombed).length;
-  const loss = Math.min(points, fresh);
 
   return (
     <section className="gpanel__attack">
@@ -1126,10 +1133,9 @@ function SortieBlock({ game, view, target, picked, onSortie, onCancelAttack }: G
             <li>
               {loss > 0 ? (
                 <>
-                  Снимет прочности: <b>{loss}</b> — по 1 с роты, больше за ход авиация не снимает
+                  Снимет прочности: <b>{loss}</b>
+                  {strikers > 1 && ' — удары самолётов складываются'}
                 </>
-              ) : points > 0 ? (
-                <b>В этот ход роты здесь уже бомбили: урона не будет</b>
               ) : (
                 <b>До цели никто не дойдёт: урона не будет</b>
               )}

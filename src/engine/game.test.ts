@@ -73,7 +73,7 @@ describe('движение', () => {
     expect(moveTargets(s, [rifle]).has('G2')).toBe(true);
   });
 
-  it('лес стоит технике двух шагов, в город она не входит без пехоты', () => {
+  it('лес стоит технике двух шагов, в город она входит сама, но с остановкой', () => {
     const s = empty();
     const tank = place(s, 'attacker', 'mediumtank', 'D2');
     const t = moveTargets(s, [tank]);
@@ -88,7 +88,8 @@ describe('движение', () => {
     const panzer = place(s, 'defender', 'mediumtank', 'D7');
     s.active = 'defender';
     s.sides.defender.orders = 6;
-    expect(moveTargets(s, [panzer]).has('D6')).toBe(false); // город без пехоты
+    expect(moveTargets(s, [panzer]).has('D6')).toBe(true); // город, без пехоты
+    expect(moveTargets(s, [panzer]).has('D5')).toBe(false); // сквозь город — нет
     const rifle = place(s, 'defender', 'rifle', 'D7');
     expect(moveTargets(s, [panzer, rifle]).has('D6')).toBe(true);
   });

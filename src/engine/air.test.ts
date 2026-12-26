@@ -1,16 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { calmGame } from './testing';
-import {
-  airfieldAt,
-  airfieldWorks,
-  applyAction,
-  deployTargets,
-  interceptors,
-  patrolTargets,
-  sortieTargets,
-  tileOf,
-  type GameState,
-} from './game';
+import { airfieldAt, airfieldWorks, applyAction, deployTargets, interceptors, patrolTargets, sortieTargets, tileOf, type GameState } from './game';
 import { getPlayerView } from './vision';
 import type { Side } from './types';
 
@@ -28,7 +18,18 @@ let n = 0;
 function place(state: GameState, side: Side, role: string, at: string, hp = 2, extra: Partial<GameState['units'][number]> = {}) {
   const id = `p${n++}`;
   state.units.push({
-    id, role, side, at, hp, acted: false, moved: false, battered: false, revealedUntil: 0, firedTurn: 0, supportedTurn: 0, reloadUntil: 0,
+    id,
+    role,
+    side,
+    at,
+    hp,
+    acted: false,
+    moved: false,
+    battered: false,
+    revealedUntil: 0,
+    firedTurn: 0,
+    supportedTurn: 0,
+    reloadUntil: 0,
     ...extra,
   });
   return id;
@@ -129,20 +130,15 @@ describe('вылеты', () => {
     expect(sortieTargets(s, [il2]).size).toBeGreaterThan(0);
   });
 
-  it('сколько бы самолётов ни прилетело, рота теряет не больше 1 прочности за ход', () => {
-    let s = empty();
-    const planes = [1, 2, 3].map(() => place(s, 'attacker', 'attackplane', 'E1'));
-    const pe2 = place(s, 'attacker', 'bomber', 'E1', 3);
-    const a = place(s, 'defender', 'rifle', 'F3');
-    const b = place(s, 'defender', 'rifle', 'F3');
-    s = applyAction(s, { type: 'sortie', unitIds: planes, target: 'F3' });
-    s = applyAction(s, { type: 'sortie', unitIds: [pe2], target: 'F3' });
-    expect([unit(s, a)!.hp, unit(s, b)!.hp]).toEqual([1, 1]);
-    // На следующий ход — снова по одной.
-    s = applyAction(applyAction(s, { type: 'endTurn' }), { type: 'endTurn' });
-    s = applyAction(s, { type: 'sortie', unitIds: planes, target: 'F3' });
-    expect(unit(s, a)).toBeUndefined();
-    expect(unit(s, b)).toBeUndefined();
+  it('удары самолётов складываются: каждый снимает с роты по 1', () => {
+    const s = empty();
+    const planes = [1, 2].map(() => place(s, 'attacker', 'attackplane', 'E1'));
+    const tank = place(s, 'defender', 'heavytank', 'F3', 4);
+    const one = applyAction(s, { type: 'sortie', unitIds: planes.slice(0, 1), target: 'F3' });
+    expect(unit(one, tank)!.hp).toBe(3);
+    // Вместе или по очереди — одинаково.
+    expect(unit(applyAction(s, { type: 'sortie', unitIds: planes, target: 'F3' }), tank)!.hp).toBe(2);
+    expect(unit(applyAction(one, { type: 'sortie', unitIds: planes.slice(1), target: 'F3' }), tank)!.hp).toBe(2);
   });
 
   it('патруль: зона — 3 клетки вокруг точки, приказов не стоит, точку можно менять', () => {

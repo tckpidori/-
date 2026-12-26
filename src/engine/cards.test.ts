@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyAction, moveOptions, moveTargets, newGame, nextTurnOf, tacticTargets, tileOf, unitDef, type GameState } from './game';
+import { applyAction, attackTargets, moveOptions, moveTargets, newGame, nextTurnOf, tacticTargets, tileOf, unitDef, type GameState } from './game';
 import { coordToKey } from './map';
 import type { Side } from './types';
 
@@ -70,6 +70,22 @@ describe('танки в движении', () => {
     expect(unit(next, tank).at).toBe('D4');
     expect(tileOf(next, 'D5').owner).toBe('defender');
     expect(unit(next, foe).revealedUntil).toBeGreaterThan(0);
+  });
+
+  it('город и руины штурмуют и занимают сами, без пехоты', () => {
+    for (const terrain of ['city', 'ruins'] as const) {
+      const s = empty();
+      Object.assign(tileOf(s, 'D4'), { terrain, owner: 'defender' });
+      s.cards.defender.hand = []; // без карт-ответов бой решается сразу
+      const tanks = [1, 2].map(() => place(s, 'attacker', 'heavytank', 'D3'));
+      expect(moveTargets(s, tanks).has('D4')).toBe(true);
+      const foe = place(s, 'defender', 'mortar', 'D4');
+      expect(attackTargets(s, tanks).has('D4')).toBe(true);
+      const next = applyAction(s, { type: 'attack', unitIds: tanks, target: 'D4' });
+      expect(unit(next, foe)).toBeUndefined();
+      expect(tileOf(next, 'D4').owner).toBe('attacker');
+      expect(unit(next, tanks[0]).at).toBe('D4');
+    }
   });
 
   it('штаб с ходу не берут: только с соседней клетки', () => {

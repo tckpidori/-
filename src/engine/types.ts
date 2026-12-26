@@ -21,8 +21,8 @@ export type TerrainId =
 /** Как техника обходится с местностью. */
 export type VehicleAccess =
   | 'free' // заходит свободно
+  | 'rough' // клетка стоит RULES.roughSteps шагов
   | 'stop' // заходит с остановкой
-  | 'withInfantry' // только вместе с пехотой (или если там уже своя пехота), с остановкой
   | 'no'; // не заходит
 
 export interface TerrainDef {

@@ -448,22 +448,18 @@ function canEnterTerrain(state: GameState, group: Pick<Unit, 'side' | 'role'>[],
   if (!hasKind(state, group, 'vehicle')) return true;
   if (def.vehicleAccess === 'no') return false;
   if (tile.forts.includes('obstacle') && tile.owner !== group[0].side) return false;
-  if (def.vehicleAccess === 'withInfantry') {
-    const present = groundAt(state, coordToKey(tile.coord)).filter((u) => u.side === group[0].side);
-    return hasKind(state, group, 'infantry') || hasKind(state, present, 'infantry');
-  }
   return true;
 }
 
 /** Техника, войдя в город или руины, останавливается. */
 function stopsGroup(state: GameState, group: Unit[], tile: Tile): boolean {
-  return TERRAIN[tile.terrain].vehicleAccess === 'withInfantry' && hasKind(state, group, 'vehicle');
+  return TERRAIN[tile.terrain].vehicleAccess === 'stop' && hasKind(state, group, 'vehicle');
 }
 
 /** Во сколько шагов обходится клетка: лес, деревня и раскисшее в дождь поле — технике дороже. */
 function stepCost(state: GameState, group: Unit[], tile: Tile): number {
   const mud = state.weather === 'rain' && tile.terrain === 'field';
-  return (TERRAIN[tile.terrain].vehicleAccess === 'stop' || mud) && hasKind(state, group, 'vehicle') ? RULES.roughSteps : 1;
+  return (TERRAIN[tile.terrain].vehicleAccess === 'rough' || mud) && hasKind(state, group, 'vehicle') ? RULES.roughSteps : 1;
 }
 
 function freeCapacity(state: GameState, key: string): number {
@@ -763,11 +759,6 @@ function attackGroup(state: GameState, action: AttackAction): { units: Unit[]; s
       throw new Error(`${unitDef(state, u).title} не стоит рядом с ${action.target}`);
     }
   }
-  if (target.terrain === 'city' || target.terrain === 'ruins') {
-    if (hasKind(state, units, 'vehicle') && !hasKind(state, units, 'infantry')) {
-      throw new Error('Техника атакует город только вместе с пехотой');
-    }
-  }
   const sources = [...new Set(units.map((u) => u.at))];
   if (!ordersAvailable(state, sources)) throw new Error(`Нужно приказов: ${sources.length}`);
   return { units, sources, target };
@@ -970,7 +961,7 @@ export function reactionOptions(state: GameState): { card: CardInst; block: stri
 
 /**
   Куда рота может отойти: ближайшие свои клетки со свободным местом. Соседние забиты — отходит дальше
-  в тыл сквозь своих; пусто — рота в котле. Отступая, техника входит в город и без пехоты.
+  в тыл сквозь своих; пусто — рота в котле. 
 */
 function retreatCells(state: GameState, u: Unit, from: string): string[] {
   const seen = new Set([from]);
@@ -1136,18 +1127,15 @@ function distribute(state: GameState, units: Unit[], amount: number) {
 }
 
 /**
-  Урон с воздуха: по 1 прочности с роты, начиная с самой дорогой, и не больше одного раза за ход,
-  сколько бы самолётов ни прилетело. Возвращает, сколько снято.
+  Удар одного самолёта: по 1 прочности со стольких рот, начиная с самой дорогой. Следующий самолёт бьёт заново,
+  поэтому эскадрилья снимает с роты столько, сколько самолётов до неё дошло. Возвращает, сколько снято.
 */
 function distributeAir(state: GameState, units: Unit[], amount: number): number {
   const order = units
-    .filter((u) => u.hp > 0 && u.airHit !== state.turn)
+    .filter((u) => u.hp > 0)
     .sort((a, b) => unitDef(state, b).cost - unitDef(state, a).cost || a.id.localeCompare(b.id))
     .slice(0, amount);
-  for (const u of order) {
-    damage(state, u, 1);
-    u.airHit = state.turn;
-  }
+  for (const u of order) damage(state, u, 1);
   return order.length;
 }
 

@@ -97,8 +97,6 @@ export interface ViewUnit {
   patrol: Patrol | null;
   /** Истребитель на штурмовке: в свою зону вернётся к следующему своему ходу. */
   away?: boolean;
-  /** В этот ход по роте уже попали с воздуха: авиация с неё больше ничего не снимет. */
-  bombed?: boolean;
   /** Операция: ветераны, +1 к атаке. */
   veteran?: boolean;
 }
@@ -152,7 +150,6 @@ export function getPlayerView(state: GameState, viewer: Side): PlayerView {
             reloading: u.reloadUntil >= state.turn,
             patrol: u.patrol ?? null,
             ...((u.awayUntil ?? 0) >= state.turn ? { away: true } : {}),
-            ...(u.airHit === state.turn ? { bombed: true } : {}),
             ...(u.veteran ? { veteran: true } : {}),
           }
         : {
