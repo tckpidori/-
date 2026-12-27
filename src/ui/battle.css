@@ -2727,3 +2727,53 @@ label.sheet__row > span {
     animation: none;
   }
 }
+
+/* — Командующий: лицо, имя, черта — */
+
+.cmdr {
+  display: grid;
+  grid-template-columns: 3.6rem minmax(0, 1fr);
+  gap: 0.7rem;
+  align-items: start;
+  margin-bottom: 0.5rem;
+  text-align: left;
+}
+
+.cmdr img {
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  object-fit: cover;
+  object-position: 50% 14%;
+  border-bottom: 3px solid var(--soviet);
+  border-radius: 0.4rem 0.4rem 0 0;
+}
+
+.cmdr--de img {
+  border-bottom-color: var(--germany);
+}
+
+.cmdr :is(small, b, span) {
+  display: block;
+}
+
+.cmdr small {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.cmdr b {
+  font: 600 1.05rem / 1.2 var(--display);
+  color: #fff;
+}
+
+.cmdr span {
+  margin-top: 0.15rem;
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+
+.cmdr em {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--gold);
+}

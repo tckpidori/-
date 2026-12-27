@@ -1,3 +1,4 @@
+import { COMMANDERS, TRAIT_INFO, TRAITS, type CommandTrait } from '../data/commanders';
 import type { NationId } from '../data/nations';
 import { botAction } from '../bot/bot';
 import { applyAction, type GameState, type Scar } from '../engine/game';
@@ -52,6 +53,8 @@ export interface Operation {
   guns?: boolean;
   seed: number;
   rng: number;
+  /** Черты командующих армиями. Нет — операция начата до их появления. */
+  commanders?: Record<NationId, CommandTrait>;
   player: NationId;
   day: number;
   /** orders — приказы игрока; battle — идёт бой; enemy — противник ещё не закончил сутки. */
@@ -73,8 +76,22 @@ export interface Operation {
 
 export const NATION_NAME: Record<NationId, string> = { su: 'СССР', de: 'Германия' };
 
-export function newOperation(player: NationId, seed: number, scenario: ScenarioId = 'offensive'): Operation {
+/** Командующий армией: имя, звание и черта. */
+export function commanderOf(op: Pick<Operation, 'commanders'>, nation: NationId) {
+  const trait = op.commanders?.[nation];
+  return trait ? { trait, nation, ...COMMANDERS[nation][trait] } : null;
+}
+
+const chief = (commanders: Record<NationId, CommandTrait>, n: NationId) => {
+  const c = commanderOf({ commanders }, n)!;
+  return `${c.name} («${TRAIT_INFO[c.trait].title}»)`;
+};
+
+/** commander — кого выбрал игрок; командующий противника выпадает случайно и известен с первых суток. */
+export function newOperation(player: NationId, seed: number, scenario: ScenarioId = 'offensive', commander?: CommandTrait): Operation {
   const plan = scenarioOf({ scenario });
+  const enemy = other(player);
+  const commanders = commander && ({ [player]: commander, [enemy]: TRAITS[seed % TRAITS.length] } as Record<NationId, CommandTrait>);
   let n = 0;
   const raise = (nation: NationId, kind: Division['kind']): Company[] =>
     Object.entries(TEMPLATES[nation][kind]).flatMap(([role, count]) =>
@@ -96,6 +113,7 @@ export function newOperation(player: NationId, seed: number, scenario: ScenarioI
     v: 1,
     guns: true,
     scenario,
+    ...(commanders ? { commanders } : {}),
     seed,
     rng: seed,
     player,
@@ -114,7 +132,10 @@ export function newOperation(player: NationId, seed: number, scenario: ScenarioI
     battle: null,
     endAfterBattle: false,
     report: null,
-    log: [{ day: 1, text: `${plan.opening} За ${OP_DAYS} суток нужно удержать два города из трёх: Броды, Заречье, Красный Яр.` }],
+    log: [
+      { day: 1, text: `${plan.opening} За ${OP_DAYS} суток нужно удержать два города из трёх: Броды, Заречье, Красный Яр.` },
+      ...(commanders ? [{ day: 1, text: `${[player, enemy].map((n) => `${NATION_NAME[n]}: командует ${chief(commanders, n)}`).join('. ')}.` }] : []),
+    ],
     winner: null,
   };
 }
@@ -282,6 +303,7 @@ export function strike(prev: Operation, divisions: string[], target: string): Op
     attacker: nation,
     forces: { attacker: [...att, armyOf(op, nation)], defender: [...def, armyOf(op, enemy)] },
     dug: op.sectors[target].dug,
+    commanders: op.commanders,
     supplied: { attacker: att.some((d) => suppliedSectors(op, nation).has(d.sector!)), defender: suppliedSectors(op, enemy).has(target) },
     manual: nation === op.player ? 'attacker' : 'defender',
   });

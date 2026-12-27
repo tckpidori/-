@@ -17,13 +17,17 @@ import {
   canAttack,
   canRetreatTo,
   cardCost,
+  attackTargets,
   engineerOptions,
   fortPointsOf,
   fortPointsUsed,
   objectiveDone,
   objectiveStatus,
   rebaseTargets,
-  fireDamage,
+  duelBlow,
+  sortieCost,
+  volleyBonus,
+  volleyDamage,
   fireTargets,
   flakOver,
   patrolsOf,
@@ -41,7 +45,7 @@ import {
   type GameState,
 } from '../engine/game';
 import { coordToKey, keyToCoord, neighbors } from '../engine/map';
-import type { FortId } from '../engine/types';
+import type { FortId, Side } from '../engine/types';
 import { hiddenRoles, previewCombat, type CombatPart, type CombatPreview, type PlayerView, type ViewUnit } from '../engine/vision';
 import { WEATHER_NAMES, WEATHER_NOTES } from '../engine/random';
 import type { CardDrag } from './cardDrag';
@@ -186,6 +190,18 @@ function AdviceList({ advice }: { advice: { main: string; tips: string[] } }) {
   );
 }
 
+/** Цена вылета словами: у командующего-лётчика он бесплатный. */
+const airPrice = (game: GameState, side: Side, paid = '1 приказ', free = 'без приказа') => (sortieCost(game, side) > 0 ? paid : free);
+
+/** Свои рабочие аэродромы, где ударные самолёты ещё не летали. */
+function readyBases(game: GameState, side: Side): string[] {
+  const planes = game.units.filter((u) => u.side === side && isAircraft(game, u) && !u.acted && unitDef(game, u).airRole !== 'fighter');
+  return [...new Set(planes.map((u) => u.at))].filter((at) => {
+    const af = airfieldAt(game, at);
+    return af && airfieldWorks(game, af, side);
+  });
+}
+
 /** Что делать сейчас и на что обратить внимание. */
 export function adviceFor(game: GameState, view: PlayerView, unsupplied: Set<string>): { main: string; tips: string[] } {
   const side = view.active;
@@ -195,22 +211,22 @@ export function adviceFor(game: GameState, view: PlayerView, unsupplied: Set<str
   const { day, part } = timeOf(view);
   const o = objectiveStatus(game);
 
+  const freeFlights = sortieCost(game, side) === 0 && readyBases(game, side).length > 0 ? ' Самолёты ещё могут лететь: вылет приказов не тратит.' : '';
   const main =
     orders > 0
       ? `Нажмите на роту, потом на цель. Приказов: ${orders}.`
       : affordable > 0
-        ? 'Приказы закончились. Можно сыграть карты за ⛽ — или завершить ход.'
-        : 'Приказы закончились, карт по карману нет — завершайте ход.';
+        ? `Приказы закончились. Можно сыграть карты за ⛽ — или завершить ход.${freeFlights}`
+        : `Приказы закончились, карт по карману нет.${freeFlights || ' Завершайте ход.'}`;
 
   const tips: string[] = [];
   const planes = game.units.filter((u) => u.side === side && isAircraft(game, u) && !u.acted && unitDef(game, u).airRole !== 'fighter');
-  const bases = [...new Set(planes.map((u) => u.at))].filter((at) => {
-    const af = airfieldAt(game, at);
-    return af && airfieldWorks(game, af, side);
-  });
+  const bases = readyBases(game, side);
   if (bases.length > 0) {
     const names = planes.filter((u) => bases.includes(u.at)).map((u) => unitDef(game, u).title);
-    tips.push(`Авиация готова: ${names.join(', ')} на ${bases.join(', ')}. Нажмите на аэродром — и на голубую клетку: налёт стоит 1 приказ.`);
+    tips.push(
+      `Авиация готова: ${names.join(', ')} на ${bases.join(', ')}. Нажмите на аэродром — и на голубую клетку: налёт ${airPrice(game, side, 'стоит 1 приказ', 'приказов не тратит')}.`,
+    );
   }
   const cut = [...new Set(view.units.filter((u) => u.side === side && unsupplied.has(u.at)).map((u) => u.at))].sort();
   if (cut.length > 0) {
@@ -358,6 +374,9 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
   // Танки, выбранные вместе с пехотой, дальше соседних клеток уходят без неё.
   const walkers = game.units.filter((u) => picked.includes(u.id) && !isAircraft(game, u));
   const slow = Math.min(...walkers.map((u) => stepsOf(game, [u])));
+  const dashing = view.units.some((u) => picked.includes(u.id) && u.dash);
+  const willDash =
+    view.sides[view.active].commander === 'tanks' && view.sides[view.active].orders > 1 && walkers.some((u) => unitDef(game, u).kind === 'vehicle');
   const fast = [...new Set(walkers.filter((u) => stepsOf(game, [u]) > slow).map((u) => unitDef(game, u).title))];
   const recall = view.phase === 'setup' && props.onRecall && picked.length > 0 ? props.onRecall : null;
   const isSupplied = !unsupplied.has(tileKey);
@@ -399,7 +418,9 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
               ? 'противник' + (u.revealed ? ' · вскрыт' : '')
               : u.acted
                 ? 'уже действовал'
-                : `ход ${ud?.move}` + (u.battered ? ' · потрёпан' : '');
+                : u.dash
+                  ? 'проехал, может ударить с хода'
+                  : `ход ${ud?.move}` + (u.battered ? ' · потрёпан' : '');
             return (
               <li key={u.id}>
                 <UnitRow view={view} unit={u} picked={picked.includes(u.id)} disabled={!own || u.acted} note={note} onClick={() => onToggleUnit(u)} />
@@ -425,11 +446,11 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
                   type="button"
                   className={strafing ? 'is-active' : ''}
                   aria-pressed={strafing}
-                  disabled={!strafing && view.sides[view.active].orders < 1}
+                  disabled={!strafing && sortieCost(game, view.active) > view.sides[view.active].orders}
                   onClick={() => onStrafing(true)}
                 >
                   Штурмовка
-                  <small>1 приказ</small>
+                  <small>{airPrice(game, view.active)}</small>
                 </button>
               </div>
               <p className="gpanel__do gpanel__do--air">
@@ -446,8 +467,9 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
                       <>
                         {' '}
                         Если в зону попадёт чужой патруль ({rivals.map((u) => `${unitDef(game, u).title} над ${u.patrol!.at}`).join(', ')}), сразу будет{' '}
-                        <b>воздушный бой</b>: оба потеряют 1 прочность.
-                        {fighter.hp === 1 && ' У этого истребителя она последняя: его собьют. На земле он чинится, +1 за раунд.'}
+                        <b>воздушный бой</b>: наш потеряет {duelBlow(game, rivals[0])}, противник {duelBlow(game, { side: fighter.side, role: fighter.role! })}{' '}
+                        прочности.
+                        {(fighter.hp ?? 0) <= duelBlow(game, rivals[0]) && ' Этот истребитель собьют. На земле он чинится, +1 за раунд.'}
                       </>
                     )}
                   </>
@@ -493,7 +515,10 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
         </div>
       )}
       {pickedStrikers && (
-        <p className="gpanel__hint">Голубые клетки — куда долетят выбранные самолёты. Нажмите на одну из них: налёт стоит 1 приказ, один вылет за ход.</p>
+        <p className="gpanel__hint">
+          Голубые клетки — куда долетят выбранные самолёты. Нажмите на одну из них: налёт {airPrice(game, view.active, 'стоит 1 приказ', 'приказов не тратит')},
+          один вылет за ход.
+        </p>
       )}
       {picked.length > 0 && pickedPlanes.length === 0 && view.phase === 'setup' && (
         <p className="gpanel__hint">Жёлтые клетки — куда можно переставить выбранные роты.</p>
@@ -508,12 +533,16 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
       {picked.length > 0 && pickedPlanes.length === 0 && view.phase === 'play' && (
         <p className="gpanel__hint">
           {view.sides[view.active].orders === 0
-            ? 'Приказы закончились — завершите ход.'
-            : moveCount + attackCount > 0
-              ? `Жёлтые клетки — идти, красные — атаковать, оранжевые — обстрелять. Нажмите на клетку или тяните роту пальцем.${
-                  fast.length > 0 ? ` На дальние клетки уйдут только ${fast.join(', ')}, остальные останутся здесь.` : ''
-                }`
-              : 'Выбранной группе некуда пойти: снимите часть рот (по клику) или освободите место рядом.'}
+            ? sortieCost(game, view.active) === 0 && readyBases(game, view.active).length > 0
+              ? 'Приказы закончились, но самолёты ещё могут лететь: вылет приказов не тратит.'
+              : 'Приказы закончились — завершите ход.'
+            : dashing && attackCount > 0
+              ? 'Танки проехали и могут ударить с хода: нажмите на красную клетку. Это ещё один приказ.'
+              : moveCount + attackCount > 0
+                ? `Жёлтые клетки — идти, красные — атаковать, оранжевые — обстрелять. Нажмите на клетку или тяните роту пальцем.${
+                    fast.length > 0 ? ` На дальние клетки уйдут только ${fast.join(', ')}, остальные останутся здесь.` : ''
+                  }${willDash ? ' Если рядом с новой клеткой окажется противник, танки смогут сразу ударить.' : ''}`
+                : 'Выбранной группе некуда пойти: снимите часть рот (по клику) или освободите место рядом.'}
         </p>
       )}
       {tile.build && (
@@ -561,7 +590,9 @@ function AttackBlock({
 }: GamePanelProps & { target: string }) {
   const side = view.active;
   const adj = new Set(neighbors(keyToCoord(target)).map(coordToKey));
-  const candidates = view.units.filter((u) => u.side === side && u.role && adj.has(u.at) && !u.acted && canAttack(game, { side, role: u.role }));
+  const candidates = view.units.filter(
+    (u) => u.side === side && u.role && adj.has(u.at) && !u.acted && canAttack(game, { side, role: u.role }) && attackTargets(game, [u.id]).has(target),
+  );
   const defenders = view.units.filter((u) => u.at === target && u.side !== side);
   const support = supportUnits(game, side, target);
   const ownSupport = support.reduce((sum, b) => sum + (unitDef(game, b).support ?? 0), 0);
@@ -868,13 +899,15 @@ function FireBlock({ game, view, target, fireIds, onFire, onCancelAttack }: Game
   const tile = view.map.tiles[row * 8 + col];
   const terrain = TERRAIN[tile.terrain];
   const batteries = game.units.filter((u) => fireIds.includes(u.id));
-  const total = batteries.reduce((sum, b) => sum + fireDamage(game, b, tile), 0);
+  const total = volleyDamage(game, batteries, tile);
+  const first = volleyBonus(game, view.active);
   const heavy = batteries.some((b) => unitDef(game, b).heavy);
   const rocket = batteries.some((b) => unitDef(game, b).rocket);
   const enemies = view.units.filter((u) => u.at === target && u.side !== view.active);
   // Макет снимается любым попаданием; если на клетке есть неизвестная рота, обещать ничего нельзя.
   const need = enemies.reduce((sum, u) => sum + (u.role && unitDef(view, { side: u.side, role: u.role }).kind === 'decoy' ? 1 : (u.hp ?? Infinity)), 0);
   const effects: string[] = [];
+  if (first > 0) effects.push(`первый залп за ход: +${first} урона (командующий)`);
   if (enemies.length > 0)
     effects.push(
       total >= need
@@ -979,7 +1012,11 @@ function CardBlock({ game, view, uid, cardTarget, cardTargets, cardBlock, onPlay
     <section className="gpanel__cardsel">
       <div className="cardsel">
         <div className="cardsel__card" {...(def.type === 'reaction' ? {} : drag.grip(card.uid, info, 'panel'))}>
-          {def.type === 'unit' ? <UnitCard nation={view.sides[side].nation} role={def.unitId!} width={null} /> : <PlayCard cardId={card.cardId} cost={cost} />}
+          {def.type === 'unit' ? (
+            <UnitCard nation={view.sides[side].nation} commander={view.sides[side].commander} role={def.unitId!} width={null} />
+          ) : (
+            <PlayCard cardId={card.cardId} cost={cost} />
+          )}
         </div>
         <div className="cardsel__text">
           <CloseButton label="Отложить карту" onClick={onClear} />
@@ -1151,8 +1188,8 @@ function SortieBlock({ game, view, target, picked, onSortie, onCancelAttack }: G
           </p>
         ) : battle.duels.length > 0 ? (
           <p className="forecast__note">
-            Над целью будет воздушный бой: {battle.duels.map((x) => `${unitDef(game, x.escort).title} против ${unitDef(game, x.foe).title}`).join(', ')}. Каждый
-            потеряет 1 прочности.
+            Над целью будет воздушный бой: {battle.duels.map((x) => `${unitDef(game, x.escort).title} против ${unitDef(game, x.foe).title}`).join(', ')}. Наш
+            потеряет {duelBlow(game, battle.duels[0].foe)}, противник {duelBlow(game, battle.duels[0].escort)} прочности.
           </p>
         ) : (
           <p className="forecast__note">Перехвата не будет: цель вне зон истребителей противника, или они уже дрались в этот ход.</p>
@@ -1176,7 +1213,7 @@ function SortieBlock({ game, view, target, picked, onSortie, onCancelAttack }: G
       </div>
       <div className="gpanel__actions">
         <button className="btn btn--attack btn--air" onClick={onSortie}>
-          {onlyFighters ? 'Штурмовать' : 'Вылет'} · 1 приказ
+          {onlyFighters ? 'Штурмовать' : 'Вылет'} · {airPrice(game, view.active)}
         </button>
         <button className="btn" onClick={onCancelAttack}>
           Отмена

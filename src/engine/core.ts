@@ -1,5 +1,6 @@
 import { RULES } from '../data/rules';
-import { nationalUnit, type NationId } from '../data/nations';
+import { commandedUnit, type CommandTrait } from '../data/commanders';
+import type { NationId } from '../data/nations';
 import { distance, keyToCoord, tileAt, type GameMap } from './map';
 import type { ScenarioDef } from '../data/scenarios/standard';
 import type { FortId, Side, Tile, UnitDef } from './types';
@@ -39,6 +40,8 @@ export interface Unit {
   airFight?: number;
   /** Раунд, в который истребитель уже сходился с чужим патрулём: такой бой — один за раунд. */
   duelRound?: number;
+  /** Командующий-танкист: ход, в который танк уже проехал, но ещё может ударить. */
+  dash?: number;
 }
 
 /** Ручная расстановка: роты ждут, пока игрок сам поставит их на поле. Кто остался — уходит в резерв картами. */
@@ -85,6 +88,8 @@ export interface SideState {
   nation: NationId;
   supply: number;
   orders: number;
+  /** Операция: черта командующего армией. */
+  commander?: CommandTrait;
 }
 
 export interface LogEntry {
@@ -128,6 +133,8 @@ export interface Effects {
   deploys?: number;
   /** «Подход резервов»: столько рот можно выложить сверх лимита в этот ход. */
   extraDeploys?: number;
+  /** Первый залп этого хода уже был. */
+  volley?: boolean;
 }
 
 /** Атака ждёт ответа Обороны: сыграть реакцию или нет. */
@@ -262,7 +269,7 @@ export function enemyOf(side: Side): Side {
 }
 
 export function unitDef(state: Pick<GameState, 'sides'>, unit: Pick<Unit, 'side' | 'role'>): UnitDef & { title: string } {
-  return nationalUnit(state.sides[unit.side].nation, unit.role);
+  return commandedUnit(state.sides[unit.side], unit.role);
 }
 
 export function unitsAt<U extends { at: string }>(state: { units: U[] }, key: string): U[] {

@@ -6,6 +6,7 @@ import {
   enemyOf,
   FIRE_RAID_DAMAGE,
   fireDamage,
+  volleyBonus,
   groundAt,
   hasNightAttack,
   INFRASTRUCTURE,
@@ -296,9 +297,11 @@ function strikeOf(f: Frame, viewer: Side): StrikeScene | null {
         note += ` · ${ANGLES[angle]}`;
         detail = `${def.title}: атака ${v}, удар ${ANGLES[angle]}${lost ? `. Потеряла прочности: ${lost}` : ''}.`;
       } else if (a.type === 'fire') {
-        const v = fireDamage(prev, u, target);
+        // Прибавка командующего — на весь залп: её показывает первая батарея.
+        const extra = id === a.unitIds[0] ? volleyBonus(prev, u.side) : 0;
+        const v = fireDamage(prev, u, target) + extra;
         value = `−${v}`;
-        detail = `${def.title}: урон ${v} с учётом укрытия.`;
+        detail = `${def.title}: урон ${v} с учётом укрытия${extra ? `, из них +${extra} за первый залп` : ''}.`;
       } else {
         value = dead ? 'сбит' : lost ? `−${lost}` : 'цел';
         if (stopped.has(id)) label = 'перехвачен';

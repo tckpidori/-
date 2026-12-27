@@ -7,6 +7,8 @@ import {
   airfieldAt,
   applyAction,
   attackTargets,
+  dashed,
+  sortieCost,
   canAttack,
   cardCost,
   deployLimit,
@@ -847,7 +849,9 @@ export function Battle({
     // На аэродроме без готовых рот сразу выбираются ударные самолёты, а если их нет — истребитель: голубые цели видны с первого клика.
     const planes = game.phase === 'play' ? ready.filter((u) => isAircraft(game, { side: u.side, role: u.role! })) : [];
     const strikers = planes.filter((u) => !isFighter(game, u.id));
-    return (ground.length > 0 ? ground : strikers.length > 0 ? strikers : planes.slice(0, 1)).map((u) => u.id);
+    // Приказов нет, а вылеты бесплатные (командующий-лётчик): наземным ротам делать нечего, самолётам — есть.
+    const flyOnly = game.phase === 'play' && game.sides[side].orders < 1 && sortieCost(game, side) === 0 && strikers.length > 0;
+    return (ground.length > 0 && !flyOnly ? ground : strikers.length > 0 ? strikers : planes.slice(0, 1)).map((u) => u.id);
   }
 
   function pickTile(key: string, ids = readyAt(key)) {
@@ -1106,6 +1110,12 @@ export function Battle({
       const next = act({ type: 'move', unitIds: go, to: key });
       if (!next) return;
       clearAll();
+      // Командующий-танкист: танки доехали до противника — сразу выбраны для удара.
+      const dash = next.units.filter((u) => go.includes(u.id) && dashed(next, u) && !u.acted).map((u) => u.id);
+      if (attackTargets(next, dash).size > 0) {
+        setTileKey(next.units.find((u) => u.id === dash[0])!.at);
+        setPicked(dash);
+      }
       const stop = next.units.find((u) => go.includes(u.id))?.at;
       if (stop && stop !== key) setError(`Наткнулись на противника: остановка на ${stop}`);
       return;

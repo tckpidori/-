@@ -99,6 +99,8 @@ export interface ViewUnit {
   away?: boolean;
   /** Операция: ветераны, +1 к атаке. */
   veteran?: boolean;
+  /** Свой танк уже проехал в этот ход, но ещё может ударить. */
+  dash?: boolean;
 }
 
 export interface PlayerView {
@@ -151,6 +153,7 @@ export function getPlayerView(state: GameState, viewer: Side): PlayerView {
             patrol: u.patrol ?? null,
             ...((u.awayUntil ?? 0) >= state.turn ? { away: true } : {}),
             ...(u.veteran ? { veteran: true } : {}),
+            ...(u.side === viewer && u.dash === state.turn ? { dash: true } : {}),
           }
         : {
             id: u.id,

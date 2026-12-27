@@ -7,6 +7,7 @@ import { WEATHER_NAMES, WEATHER_NOTES } from '../engine/random';
 import type { Side } from '../engine/types';
 import { CARDS } from '../data/cards';
 import type { PlayerView } from '../engine/vision';
+import { CommanderRow } from './Commander';
 import { IconSupply } from './icons';
 
 export interface HudProps {
@@ -54,8 +55,13 @@ function ForcesTable({ game, side }: { game: GameState; side: Side }) {
     ['Карт за ход', plan.draw ?? RULES.drawPerTurn, plan.draw ?? RULES.drawPerTurn],
     ['Из резерва за ход', deploys(side), deploys(enemy)],
   ];
+  const chiefs = ([side, enemy] as Side[]).flatMap((s, i) => {
+    const { nation, commander } = game.sides[s];
+    return commander ? [<CommanderRow key={s} nation={nation} trait={commander} note={i === 0 ? 'Наш командующий' : 'Командующий противника'} />] : [];
+  });
   return (
     <>
+      {chiefs}
       <table>
         <thead>
           <tr>

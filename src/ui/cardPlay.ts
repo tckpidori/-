@@ -4,6 +4,7 @@ import {
   applyAction,
   attackTargets,
   cardCost,
+  dashed,
   doubleOf,
   enemyOf,
   FIRE_RAID_DAMAGE,
@@ -48,7 +49,7 @@ export const NO_TARGET: Record<string, string> = {
 function spentAt(game: GameState, cardId: string): string[] {
   const guns = cardId === 'shootAndScoot';
   return [...tacticTargets(game, cardId)].map((k) => {
-    const n = groundAt(game, k).filter((u) => u.acted && (unitDef(game, u).kind === 'artillery') === guns).length;
+    const n = groundAt(game, k).filter((u) => (u.acted || dashed(game, u)) && (unitDef(game, u).kind === 'artillery') === guns).length;
     return `${k} (${companies(n)})`;
   });
 }
@@ -73,7 +74,7 @@ export function cardNow(game: GameState, view: PlayerView, cardId: string, targe
       const lines = target
         ? [
             `Снова готовы: ${groundAt(game, target)
-              .filter((u) => u.acted && (unitDef(game, u).kind === 'artillery') === (cardId === 'shootAndScoot'))
+              .filter((u) => (u.acted || dashed(game, u)) && (unitDef(game, u).kind === 'artillery') === (cardId === 'shootAndScoot'))
               .map((u) => unitDef(game, u).title)
               .join(', ')}.`,
           ]

@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { botAction } from '../../bot/bot';
+import { COMMANDERS, TRAIT_INFO, TRAITS, type CommandTrait } from '../../data/commanders';
 import type { NationId } from '../../data/nations';
 import { applyAction, type GameState } from '../../engine/game';
 import { Battle, type BattleExtras, type View } from '../../ui/App';
 import { art } from '../../ui/art';
 import { CardGallery } from '../../ui/CardGallery';
+import { portrait } from '../../ui/Commander';
 import { play, setSoundOn, soundOn } from '../../ui/sound';
 import { readHintsOn, writeHintsOn } from '../../ui/saves';
 import { toLocal } from '../battle';
@@ -32,7 +34,7 @@ import { at, SECTOR, SECTOR_BY_ID, SECTORS, WORLD } from '../world';
 import { BattleDemo } from './BattleDemo';
 import { OperationMap } from './OperationMap';
 import { OperationRules } from './OperationRules';
-import { BattlePrompt, DivisionPanel, DivisionRow, EndDialog, ReportDialog, SectorPanel, StrikePanel } from './panels';
+import { BattlePrompt, Commanders, DivisionPanel, DivisionRow, EndDialog, ReportDialog, SectorPanel, StrikePanel } from './panels';
 import './operation.css';
 
 /** Бой ботами до конца небольшими порциями, чтобы экран не замирал. */
@@ -68,8 +70,8 @@ export function OperationApp() {
     else writeOperation(next);
   }
 
-  function begin(player: NationId, scenario: ScenarioId) {
-    put(newOperation(player, 1 + Math.floor(Math.random() * 900000), scenario));
+  function begin(player: NationId, scenario: ScenarioId, commander: CommandTrait) {
+    put(newOperation(player, 1 + Math.floor(Math.random() * 900000), scenario, commander));
     setFighting(false);
   }
 
@@ -211,6 +213,54 @@ function MiniMap({ scenario }: { scenario: OperationScenario }) {
   );
 }
 
+/** Второй шаг: кто командует армией. Нажатие на командующего начинает операцию. */
+function CommanderPick({
+  nation,
+  scenario,
+  onPick,
+  onBack,
+}: {
+  nation: NationId;
+  scenario: OperationScenario;
+  onPick: (trait: CommandTrait) => void;
+  onBack: () => void;
+}) {
+  return (
+    <main className="oppick">
+      <header>
+        <div>
+          <h1>Кто командует армией?</h1>
+          <p>
+            {scenario.name}, играете за {NATION_FOR[nation]}. Черта действует во всех боях операции. У противника тоже будет командующий: кто именно, увидите на
+            карте.
+          </p>
+        </div>
+        <button className="btn" onClick={onBack}>
+          Назад
+        </button>
+      </header>
+      <div className="oppick__list">
+        {TRAITS.map((trait) => {
+          const c = COMMANDERS[nation][trait];
+          const info = TRAIT_INFO[trait];
+          return (
+            <button key={trait} className={`oppick__card oppick__card--${nation}`} data-commander={trait} onClick={() => onPick(trait)}>
+              <img src={portrait(nation, trait)} alt="" />
+              <span>
+                <b>{c.name}</b>
+                <small>{c.rank}</small>
+                <strong>{info.title}</strong>
+                <span>{info.text}</span>
+                <i>{info.tip}</i>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </main>
+  );
+}
+
 function StartScreen({
   saved,
   onResume,
@@ -219,11 +269,13 @@ function StartScreen({
 }: {
   saved: Operation | null;
   onResume: () => void;
-  onStart: (n: NationId, scenario: ScenarioId) => void;
+  onStart: (n: NationId, scenario: ScenarioId, commander: CommandTrait) => void;
   onRules: () => void;
 }) {
   const [demo, setDemo] = useState(false);
+  const [pick, setPick] = useState<{ nation: NationId; scenario: OperationScenario } | null>(null);
   if (demo) return <BattleDemo onClose={() => setDemo(false)} />;
+  if (pick) return <CommanderPick {...pick} onBack={() => setPick(null)} onPick={(trait) => onStart(pick.nation, pick.scenario.id, trait)} />;
   return (
     <main className={`opstart${saved ? ' has-saved' : ''}`}>
       <header>
@@ -263,7 +315,10 @@ function StartScreen({
                 className={`opside opside--${n}`}
                 data-start={`${s.id}-${n}`}
                 style={{ backgroundImage: `url(${art(`cards/${n}_mediumtank.webp`)})` }}
-                onClick={() => onStart(n, s.id)}
+                onClick={() => {
+                  setPick({ nation: n, scenario: s });
+                  window.scrollTo(0, 0);
+                }}
               >
                 <span>
                   <b>Играть за {NATION_FOR[n]}</b>
@@ -472,6 +527,7 @@ function OperationScreen({
                 note="Авиация и тяжёлая артиллерия · в каждом бою"
                 onClick={() => pickDivision(armyOf(op, op.player).id)}
               />
+              <Commanders op={op} />
               <h2 className="opsub">Сводка</h2>
               <ul className="oplog">
                 {[...lastDay].reverse().map((e, i) => (

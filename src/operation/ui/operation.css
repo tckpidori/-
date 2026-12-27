@@ -1326,3 +1326,227 @@
     font-size: 0.91rem;
   }
 }
+
+/* — Командующие на карте операции — */
+
+.opcmdrs {
+  margin: 0.9rem 0;
+}
+
+/* — Выбор командующего — */
+
+.oppick {
+  display: grid;
+  gap: 1rem;
+  align-content: center;
+  width: min(68rem, 100%);
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: max(1rem, env(safe-area-inset-top)) 0 max(1rem, env(safe-area-inset-bottom));
+}
+
+.app:has(> .oppick) {
+  padding-bottom: 0;
+}
+
+.oppick > header {
+  display: flex;
+  gap: 1rem;
+  align-items: start;
+  justify-content: space-between;
+}
+
+.oppick h1 {
+  font: 700 clamp(1.7rem, 6vw, 2.8rem) / 1.05 var(--display);
+  color: #fff;
+}
+
+.oppick > header p {
+  max-width: 62ch;
+  margin-top: 0.5rem;
+  line-height: 1.4;
+  color: #c6d2c8;
+}
+
+.oppick__list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.oppick__card {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  padding: 0;
+  overflow: hidden;
+  color: var(--text);
+  text-align: left;
+  background: #1d2923;
+  border: 0;
+  border-top: 4px solid var(--soviet);
+  border-radius: 0.8rem;
+  box-shadow: 0 1rem 2rem -0.8rem #000;
+  cursor: pointer;
+}
+
+.oppick__card--de {
+  border-top-color: var(--germany);
+}
+
+.oppick__card:active {
+  filter: brightness(1.25);
+}
+
+.oppick__card img {
+  width: 100%;
+  height: min(24rem, 46dvh);
+  object-fit: cover;
+  object-position: 50% 12%;
+}
+
+.oppick__card > span {
+  display: flex;
+  flex-direction: column;
+  padding: 0.8rem 0.9rem 1rem;
+}
+
+.oppick__card b {
+  font: 700 1.45rem / 1.1 var(--display);
+  color: #fff;
+}
+
+.oppick__card small {
+  margin-top: 0.15rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.oppick__card strong {
+  margin-top: 0.6rem;
+  font: 600 1.1rem / 1.2 var(--display);
+  color: var(--gold);
+}
+
+.oppick__card span span {
+  margin-top: 0.2rem;
+  font-size: 0.95rem;
+  line-height: 1.4;
+}
+
+.oppick__card i {
+  margin-top: 0.45rem;
+  font-size: 0.85rem;
+  font-style: normal;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+@media (hover: hover) {
+  .oppick__card:hover {
+    outline: 3px solid var(--gold);
+  }
+}
+
+/* Телефон: лицо слева, текст справа — все трое на одном экране. */
+@media (max-width: 700px) {
+  .oppick {
+    gap: 0.7rem;
+    padding-inline: 0.8rem;
+  }
+
+  .oppick > header p {
+    font-size: 0.88rem;
+  }
+
+  .oppick__list {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.6rem;
+  }
+
+  .oppick__card {
+    grid-template-rows: none;
+    grid-template-columns: 34% minmax(0, 1fr);
+    border-top: 0;
+    border-left: 4px solid var(--soviet);
+  }
+
+  .oppick__card--de {
+    border-left-color: var(--germany);
+  }
+
+  .oppick__card img {
+    height: 100%;
+    min-height: 0;
+    contain: size;
+  }
+
+  .oppick__card > span {
+    padding: 0.6rem 0.7rem 0.7rem;
+  }
+
+  .oppick__card b {
+    font-size: 1.2rem;
+  }
+
+  .oppick__card strong {
+    margin-top: 0.35rem;
+    font-size: 1rem;
+  }
+
+  .oppick__card span span {
+    font-size: 0.88rem;
+  }
+
+  .oppick__card i {
+    display: none;
+  }
+}
+
+/* Телефон боком. */
+@media (max-height: 520px) and (min-width: 701px) {
+  .oppick {
+    gap: 0.6rem;
+    align-content: start;
+    padding-inline: max(0.8rem, env(safe-area-inset-left));
+  }
+
+  .oppick > header p {
+    margin-top: 0.2rem;
+    font-size: 0.85rem;
+  }
+
+  .oppick h1 {
+    font-size: 1.5rem;
+  }
+
+  .oppick__list {
+    gap: 0.6rem;
+  }
+
+  .oppick__card img {
+    height: 7.8rem;
+    object-position: 50% 22%;
+  }
+
+  .oppick__card > span {
+    padding: 0.5rem 0.6rem 0.6rem;
+  }
+
+  .oppick__card b {
+    font-size: 1.15rem;
+  }
+
+  .oppick__card strong {
+    margin-top: 0.3rem;
+    font-size: 1rem;
+  }
+
+  .oppick__card span span {
+    font-size: 0.8rem;
+    line-height: 1.3;
+  }
+
+  .oppick__card i {
+    display: none;
+  }
+}

@@ -180,7 +180,7 @@ function DuelInfo({ scene, viewer, hit }: { scene: DuelScene; viewer: Side; hit:
       <p className="film__why">
         {hit
           ? `${verdict} Кто дрался, в этот ход налёты уже не перехватывает.`
-          : 'Патрули оказались в зонах друг друга. Каждый снимет с противника 1 прочность.'}
+          : `Патрули оказались в зонах друг друга. ${scene.losses.map((l) => `${l.title} теряет ${l.before - l.after}`).join(', ')}.`}
       </p>
     </>
   );

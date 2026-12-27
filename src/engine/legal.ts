@@ -4,6 +4,8 @@ import {
   canAttack,
   cardCost,
   computeCombat,
+  dashed,
+  dashStops,
   deploysSpent,
   deployTargets,
   engineerOptions,
@@ -68,7 +70,8 @@ export function getLegalActions(state: GameState, side: Side): Action[] {
 
   out.push({ type: 'endTurn' });
 
-  for (const [at, units] of byTile) {
+  for (const all of byTile.values()) {
+    const units = all.filter((u) => !dashed(state, u));
     const groups = new Map<string, string[]>();
     const add = (ids: string[]) => ids.length > 0 && groups.set([...ids].sort().join(','), ids);
     add(units.map((u) => u.id));
@@ -77,7 +80,6 @@ export function getLegalActions(state: GameState, side: Side): Action[] {
     for (const ids of groups.values()) {
       for (const to of moveTargets(state, ids)) out.push({ type: 'move', unitIds: ids, to });
     }
-    void at;
   }
 
   // Атаки: по каждой цели — все соседние готовые роты и роты каждой клетки-источника.
@@ -87,7 +89,7 @@ export function getLegalActions(state: GameState, side: Side): Action[] {
     attackers.map((u) => u.id),
   )) {
     const adj = new Set(neighbors(keyToCoord(target)).map(coordToKey));
-    const near = attackers.filter((u) => adj.has(u.at));
+    const near = attackers.filter((u) => adj.has(u.at) && !dashStops(state, u, target));
     const sets = new Map<string, string[]>();
     sets.set(
       'all',

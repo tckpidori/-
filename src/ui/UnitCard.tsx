@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import { NATIONS, nationalUnit, type NationId } from '../data/nations';
+import { commandedUnit, type CommandTrait } from '../data/commanders';
+import { NATIONS, type NationId } from '../data/nations';
 import { IconAttack, IconDefense, IconFire, IconMove, IconRange, IconStrike, IconSupport } from './icons';
 import './unit-card.css';
 import { art } from './art';
@@ -56,14 +57,15 @@ function Stat({ kind, icon, label, base, mod = 0, prefix = '' }: StatProps) {
 
 export interface UnitCardProps {
   nation: NationId;
+  commander?: CommandTrait;
   role: string;
   state?: UnitCardState;
   /** Ширина в пикселях; null — её задаёт место, где лежит карточка (--card-w). */
   width?: number | null;
 }
 
-export function UnitCard({ nation, role, state = {}, width = 250 }: UnitCardProps) {
-  const u = nationalUnit(nation, role);
+export function UnitCard({ nation, commander, role, state = {}, width = 250 }: UnitCardProps) {
+  const u = commandedUnit({ nation, commander }, role);
   const [artFailed, setArtFailed] = useState(false);
   const hp = state.hp ?? u.hp;
   const style = (width === null ? {} : { '--card-w': `${width}px` }) as React.CSSProperties;

@@ -10,7 +10,7 @@ import {
   canAttack,
   enemyOf,
   fortBlock,
-  fireDamage,
+  duelBlow,
   FIRE_RAID_DAMAGE,
   flakOver,
   INFRASTRUCTURE,
@@ -24,6 +24,7 @@ import {
   tacticArea,
   tileOf,
   unitDef,
+  volleyDamage,
   type Action,
   type AttackAction,
   type GameState,
@@ -57,6 +58,8 @@ export const BOT_WEIGHTS = {
   /** Ослабить клетку перед штурмом: за каждую снятую прочность. */
   soften: 1.5,
   deployBase: 3,
+  /** Марш, после которого танки сразу ударят: доля от оценки удара (приказов уйдёт два). */
+  dash: 0.6,
 };
 
 /** Ценность клетки как цели или как того, что надо удержать. */
@@ -274,6 +277,19 @@ function scoreMove(ctx: Ctx, ids: string[], to: string): number {
   return score;
 }
 
+/** Командующий-танкист: танки, доехав, бьют в тот же ход — марш стоит столько, сколько лучший удар с новой клетки. */
+function dashValue(ctx: Ctx, ids: string[], to: string): number {
+  const own = ctx.view.sides[ctx.side];
+  if (own.commander !== 'tanks' || own.orders < 2) return 0;
+  const tanks = ids.filter((id) => defOf(ctx, unitById(ctx, id)).kind === 'vehicle');
+  if (tanks.length === 0) return 0;
+  const there: Ctx = { ...ctx, view: { ...ctx.view, units: ctx.view.units.map((u) => (tanks.includes(u.id) ? { ...u, at: to } : u)) } };
+  const prey = neighbors(keyToCoord(to))
+    .map(coordToKey)
+    .filter((k) => tileAt(ctx.view, k).terrain !== 'hq' && groundOf(ctx.view, k, ctx.enemy).length > 0);
+  return Math.max(0, ...prey.map((target) => scoreAttack(there, { type: 'attack', target, unitIds: tanks }))) * BOT_WEIGHTS.dash;
+}
+
 function scoreAttack(ctx: Ctx, action: AttackAction): number {
   const w = BOT_WEIGHTS;
   const support = supportUnits(ctx.state, ctx.side, action.target).reduce((s, b) => s + (unitDef(ctx.state, b).support ?? 0), 0);
@@ -337,7 +353,7 @@ function softenValue(ctx: Ctx, key: string, dmg: number): number {
 function scoreFire(ctx: Ctx, ids: string[], target: string): number {
   const t = tileAt(ctx.view, target);
   const batteries = ids.map((id) => ctx.state.units.find((u) => u.id === id)!);
-  const dmg = batteries.reduce((s, b) => s + fireDamage(ctx.state, b, tileOf(ctx.state, target)), 0);
+  const dmg = volleyDamage(ctx.state, batteries, tileOf(ctx.state, target));
   const heavy = batteries.some((b) => unitDef(ctx.state, b).heavy);
   const v = victimsValue(ctx, target);
   let score = 0;
@@ -418,7 +434,7 @@ function scorePatrol(ctx: Ctx, unitId: string, p: Patrol): number {
   // Подбитому лучше постоять на ремонте: следующий бой его собьёт.
   if (u.hp < 2) return 0;
   const rival = u.duelRound === ctx.state.round ? undefined : patrolRivals(ctx.state, ctx.side, p.at)[0];
-  if (rival && u.hp < rival.hp) return 0;
+  if (rival && u.hp - duelBlow(ctx.state, rival) < rival.hp - duelBlow(ctx.state, u)) return 0;
   if (rival && gain > -now * 0.3) return 1.1 + Math.max(0, gain) * 0.1;
   // Переносить зону — только ради заметной прибавки, иначе истребитель мечется каждый ход.
   return gain > Math.max(2, now * 0.25) ? 0.7 + gain * 0.1 : 0;
@@ -561,7 +577,7 @@ function scoreEngineer(ctx: Ctx, a: Extract<Action, { type: 'engineer' }>): numb
 export function scoreAction(ctx: Ctx, action: Action, legal: Action[]): number {
   switch (action.type) {
     case 'move':
-      return scoreMove(ctx, action.unitIds, action.to);
+      return scoreMove(ctx, action.unitIds, action.to) + dashValue(ctx, action.unitIds, action.to);
     case 'attack':
       return scoreAttack(ctx, action);
     case 'fire':

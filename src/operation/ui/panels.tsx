@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react';
 import { nationalUnit } from '../../data/nations';
+import { CommanderRow } from '../../ui/Commander';
 import { UnitGlyph } from '../../ui/UnitGlyph';
 import { isVeteran, maxHp, TEMPLATES, type Company, type Division } from '../army';
 import {
   chances,
+  commanderOf,
   divisionById,
   divisionsAt,
   isScouted,
@@ -174,6 +176,19 @@ export function SectorPanel({ op, id, onDivision, onClose }: { op: Operation; id
   );
 }
 
+/** Кто командует у нас и у противника; в операциях, начатых без командующих, — ничего. */
+export function Commanders({ op }: { op: Operation }) {
+  const own = commanderOf(op, op.player);
+  const foe = commanderOf(op, other(op.player));
+  if (!own || !foe) return null;
+  return (
+    <div className="opcmdrs">
+      <CommanderRow {...own} note="Наш командующий" />
+      <CommanderRow {...foe} note="Командующий противника" />
+    </div>
+  );
+}
+
 function OddsBox({ o, own, dug }: { o: Odds; own: 'attacker' | 'defender'; dug: number }) {
   const c = chances(o.ratio, own);
   const share = o.attack / (o.attack + o.defense);
@@ -260,6 +275,7 @@ export function BattlePrompt({ op, onFight, onAuto, onYield }: { op: Operation; 
           <>
             {!attacking && <p className="optext">Удар наносят: {names}.</p>}
             <OddsBox o={odds(op, b.divisions.attacker, b.target)} own={attacking ? 'attacker' : 'defender'} dug={op.sectors[b.target].dug} />
+            <Commanders op={op} />
           </>
         )}
         <div className="opbuttons">

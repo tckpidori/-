@@ -1,4 +1,5 @@
 import { RULES } from '../../data/rules';
+import { COMMANDERS, TRAIT_INFO, TRAITS } from '../../data/commanders';
 import { PATROL_RADIUS } from '../../engine/game';
 import { BATTERY_LIMIT } from '../army';
 import { KEYS_NEED, OP_DAYS } from '../operation';
@@ -70,6 +71,18 @@ export function OperationRules() {
               <b>{c.routedAttackAt} и меньше — разбиты:</b> каждая наша рота теряет 1.
             </li>
           </ul>
+        </section>
+        <section>
+          <h3>Командующие</h3>
+          <p>В начале операции вы выбираете командующего армией. Его черта действует во всех боях. У противника командующий случайный, с такими же чертами.</p>
+          <ul>
+            {TRAITS.map((t) => (
+              <li key={t}>
+                <b>{TRAIT_INFO[t].title}</b> ({COMMANDERS.su[t].name} и {COMMANDERS.de[t].name}): {TRAIT_INFO[t].text}
+              </li>
+            ))}
+          </ul>
+          <p>Кто командует, видно на карте операции и в бою: нажмите на числа «роты» вверху или откройте меню.</p>
         </section>
         <section>
           <h3>Приказы в бою</h3>

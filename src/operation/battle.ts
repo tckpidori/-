@@ -1,3 +1,4 @@
+import type { CommandTrait } from '../data/commanders';
 import type { NationId } from '../data/nations';
 import type { ScenarioDef } from '../data/scenarios/standard';
 import { TERRAIN, TERRAIN_SYMBOLS } from '../data/terrain';
@@ -52,6 +53,8 @@ export interface BattleSetup {
   dug: number;
   /** Есть ли у стороны снабжение в операции. */
   supplied: Record<Side, boolean>;
+  /** Командующие армиями; в операциях, начатых до их появления, их нет. */
+  commanders?: Record<NationId, CommandTrait>;
   /** Эта сторона расставляет роты сама: они ждут на лавке, а не стоят на поле. */
   manual?: Side;
 }
@@ -182,6 +185,7 @@ export function buildBattle(b: BattleSetup): BuiltBattle {
       setup: true,
       seed: b.seed,
       nations,
+      ...(b.commanders ? { commanders: { attacker: b.commanders[nations.attacker], defender: b.commanders[nations.defender] } } : {}),
       ...(b.manual ? { bench: { side: b.manual, limit: FIELD_LIMIT[b.manual] } } : {}),
     }),
     flip,

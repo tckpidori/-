@@ -1,8 +1,9 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { CARDS } from '../data/cards';
 import { RULES } from '../data/rules';
+import { commandedUnit } from '../data/commanders';
 import { nationalUnit, type NationId } from '../data/nations';
-import { cardCost, fieldCount, type CardInst, type GameState, type Unit } from '../engine/game';
+import { cardCost, fieldCount, type CardInst, type GameState, type SideState, type Unit } from '../engine/game';
 import type { PlayerView } from '../engine/vision';
 import { art } from './art';
 import type { CardDrag } from './cardDrag';
@@ -21,8 +22,8 @@ export function cardInfo(view: Pick<PlayerView, 'sides'>, side: PlayerView['view
 }
 
 /** Главные числа роты прямо на карте в руке. */
-function CardNums({ nation, role }: { nation: NationId; role: string }) {
-  const u = nationalUnit(nation, role);
+function CardNums({ army, role }: { army: SideState; role: string }) {
+  const u = commandedUnit(army, role);
   const items: [ReactNode, number | null | undefined, string][] =
     u.kind === 'artillery'
       ? [
@@ -107,7 +108,7 @@ export function Hand({ view, selected, blockOf, onSelect, drag }: HandProps) {
                   {reply && <span className="hcard__ribbon">в ход врага</span>}
                   <span className="hcard__foot">
                     <span className="hcard__title">{info.title}</span>
-                    {def.type === 'unit' ? <CardNums nation={view.sides[side].nation} role={def.unitId!} /> : <span className="hcard__short">{def.short}</span>}
+                    {def.type === 'unit' ? <CardNums army={view.sides[side]} role={def.unitId!} /> : <span className="hcard__short">{def.short}</span>}
                   </span>
                 </button>
               </li>
@@ -219,7 +220,7 @@ export function BenchHand({ game, selected, onSelect, drag, onAuto, onRecallAll 
                   )}
                   <span className="hcard__foot">
                     <span className="hcard__title">{u.title}</span>
-                    <CardNums nation={nation} role={g.role} />
+                    <CardNums army={game.sides[bench.side]} role={g.role} />
                   </span>
                 </button>
               </li>
