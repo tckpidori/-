@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { TerrainId } from '../../engine/types';
 import { paintScars } from '../../ui/scars';
 import { loadTile } from '../../ui/TerrainCanvas';
-import { WORLD, type Land } from '../world';
+import { RIVERS, WORLD, type Land } from '../world';
 
 /*
   Вся операция одним полотном из тех же плиток, что и поле боя, но крупнее: поля — большими кусками,
@@ -50,7 +50,8 @@ function blob(g: CanvasRenderingContext2D, x: number, y: number, r: number, soli
   g.fillRect(x - r, y - r, r * 2, r * 2);
 }
 
-function paintWorld(g: CanvasRenderingContext2D, at: At, cells: number, px: number, tiles: Tiles) {
+/** origin — на сколько клеток начало карты отстоит от угла полотна. */
+function paintWorld(g: CanvasRenderingContext2D, at: At, cells: number, px: number, tiles: Tiles, origin = 0) {
   const size = cells * px;
   const each = (ids: TerrainId[], fn: (x: number, y: number, id: TerrainId) => void) => {
     for (let y = 0; y < cells; y++)
@@ -84,30 +85,27 @@ function paintWorld(g: CanvasRenderingContext2D, at: At, cells: number, px: numb
   };
   mass(['swamp'], 'swamp', 3, 0.95, 0.15);
 
-  // Река — лентой по своим клеткам; концы теряются в болотах.
-  const water: [number, number][] = [];
-  each(['river', 'bridge', 'pontoon'], (x, y) => water.push([(x + 0.5 + (noise(x, y) - 0.5) * 0.5) * px, (y + 0.5) * px]));
-  if (water.length > 1) {
-    const line = (color: string, width: number) => {
+  mass(['forest'], 'forest', 2.6, 0.92, 0.5);
+  // Реки — лентами по руслу, а не по клеткам.
+  for (const { width, points } of RIVERS) {
+    const water = points.map(([x, y]) => [(x + origin) * px, (y + origin) * px] as const);
+    const line = (color: string, k: number) => {
       g.strokeStyle = color;
-      g.lineWidth = width * px;
+      g.lineWidth = width * k * px;
       g.lineCap = 'round';
       g.lineJoin = 'round';
       g.beginPath();
-      water.forEach(([x, y], i) => {
-        if (i === 0) g.moveTo(x, y);
-        else g.quadraticCurveTo(water[i - 1][0], water[i - 1][1], (x + water[i - 1][0]) / 2, (y + water[i - 1][1]) / 2);
-      });
+      g.moveTo(...water[0]);
+      for (let i = 1; i < water.length; i++) g.quadraticCurveTo(...water[i - 1], (water[i][0] + water[i - 1][0]) / 2, (water[i][1] + water[i - 1][1]) / 2);
       g.lineTo(...water[water.length - 1]);
       g.stroke();
     };
-    line('rgb(38 52 30 / 0.7)', 1);
-    line('#1c2f33', 0.62);
-    line('#35555c', 0.42);
-    line('rgb(140 170 170 / 0.25)', 0.1);
+    line('rgb(30 40 24 / 0.75)', 1.45);
+    line('#24464f', 1);
+    line('#4b8393', 0.76);
+    line('rgb(190 220 222 / 0.28)', 0.18);
   }
 
-  mass(['forest'], 'forest', 2.6, 0.92, 0.5);
   mass(['ruins'], 'ruins', 1.7, 0.85, 0.35);
   mass(['city'], 'city', 2, 1, 0.5);
 
@@ -122,17 +120,23 @@ function paintWorld(g: CanvasRenderingContext2D, at: At, cells: number, px: numb
     blob(p, s / 2, s / 2, s / 2, 0.5);
     g.drawImage(spot, (x + 0.5) * px - s / 2, (y + 0.5) * px - s / 2);
   });
+  const wet = (id: TerrainId | null) => id === 'river' || id === 'bridge' || id === 'pontoon';
   each(['bridge', 'pontoon'], (x, y) => {
-    g.fillStyle = '#17130f';
-    g.fillRect((x - 0.2) * px, (y + 0.32) * px, 1.4 * px, 0.36 * px);
-    g.fillStyle = '#8d7551';
-    g.fillRect((x - 0.2) * px, (y + 0.38) * px, 1.4 * px, 0.24 * px);
+    // Мост поперёк реки: вода слева и справа — значит, он идёт с севера на юг.
+    const down = wet(at(x - 1, y)) && wet(at(x + 1, y));
+    const plank = (long: number, wide: number, color: string) => {
+      const [w, h] = down ? [wide, long] : [long, wide];
+      g.fillStyle = color;
+      g.fillRect((x + 0.5 - w / 2) * px, (y + 0.5 - h / 2) * px, w * px, h * px);
+    };
+    plank(1.5, 0.36, '#17130f');
+    plank(1.5, 0.24, '#8d7551');
   });
 }
 
 const NEED: TerrainId[] = ['field', 'forest', 'swamp', 'city', 'ruins', 'height', 'village', 'station'] as TerrainId[];
 
-export function WorldCanvas({ land, flip }: { land: Land; flip: boolean }) {
+export function WorldCanvas({ land }: { land: Land }) {
   const board = useRef<HTMLCanvasElement>(null);
   const marks = useRef<HTMLCanvasElement>(null);
   const around = useRef<HTMLCanvasElement>(null);
@@ -140,7 +144,7 @@ export function WorldCanvas({ land, flip }: { land: Land; flip: boolean }) {
 
   useEffect(() => {
     let live = true;
-    const here: At = (x, y) => land.terrain[flip ? WORLD * WORLD - 1 - (y * WORLD + x) : y * WORLD + x];
+    const here: At = (x, y) => land.terrain[y * WORLD + x];
     const outer: At = (x, y) => {
       const n = noise(Math.floor(x / 4), Math.floor(y / 3)) * 0.75 + noise(x, y) * 0.25;
       return n < 0.42 ? 'forest' : n > 0.93 ? 'swamp' : 'field';
@@ -154,7 +158,7 @@ export function WorldCanvas({ land, flip }: { land: Land; flip: boolean }) {
       g.fillStyle = 'rgb(16 22 18 / 0.3)';
       g.fillRect(0, 0, WORLD * PX, WORLD * PX);
       const o = around.current.getContext('2d')!;
-      paintWorld(o, outer, WORLD + PAD * 2, AROUND_PX, tiles);
+      paintWorld(o, outer, WORLD + PAD * 2, AROUND_PX, tiles, PAD);
       o.fillStyle = 'rgb(13 20 16 / 0.74)';
       o.fillRect(0, 0, around.current.width, around.current.height);
     });
@@ -162,20 +166,20 @@ export function WorldCanvas({ land, flip }: { land: Land; flip: boolean }) {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signature, flip]);
+  }, [signature]);
 
   useEffect(() => {
     const g = marks.current!.getContext('2d')!;
     g.clearRect(0, 0, WORLD * SCAR_PX, WORLD * SCAR_PX);
-    const turn = (n: number) => (flip ? WORLD - 1 - n : n);
+
     paintScars(
       g,
       Object.entries(land.scars)
         .filter(([i]) => land.terrain[Number(i)] !== 'river')
-        .map(([i, scar]) => ({ x: turn(Number(i) % WORLD), y: turn(Math.floor(Number(i) / WORLD)), scar })),
+        .map(([i, scar]) => ({ x: Number(i) % WORLD, y: Math.floor(Number(i) / WORLD), scar })),
       SCAR_PX,
     );
-  }, [land, flip]);
+  }, [land]);
 
   const out = `${(-PAD / WORLD) * 100}%`;
   const size = `${((WORLD + PAD * 2) / WORLD) * 100}%`;

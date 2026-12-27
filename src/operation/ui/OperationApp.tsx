@@ -29,8 +29,8 @@ import {
   type Operation,
 } from '../operation';
 import { clearOperation, readOperation, writeOperation } from '../save';
-import { scenarioOf, SCENARIOS, startForces, type OperationScenario, type ScenarioId } from '../scenarios';
-import { at, SECTOR, SECTOR_BY_ID, SECTORS, WORLD } from '../world';
+import { dateOf, SCENARIO, startForces } from '../scenario';
+import { at, RIVERS, SECTOR, SECTOR_BY_ID, SECTORS, WORLD } from '../world';
 import { BattleDemo } from './BattleDemo';
 import { OperationMap } from './OperationMap';
 import { OperationRules } from './OperationRules';
@@ -70,8 +70,8 @@ export function OperationApp() {
     else writeOperation(next);
   }
 
-  function begin(player: NationId, scenario: ScenarioId, commander: CommandTrait) {
-    put(newOperation(player, 1 + Math.floor(Math.random() * 900000), scenario, commander));
+  function begin(player: NationId, commander: CommandTrait) {
+    put(newOperation(player, 1 + Math.floor(Math.random() * 900000), commander));
     setFighting(false);
   }
 
@@ -95,9 +95,9 @@ export function OperationApp() {
     if (!op || !battle) return undefined;
     const s = SECTOR_BY_ID[battle.target];
     return {
-      scars: sectorScars(op.land, battle.target, battle.flip),
+      scars: sectorScars(op.land, battle.target, battle.turn),
       outside: (col, row) => {
-        const [x, y] = toLocal(battle.flip, col, row);
+        const [x, y] = toLocal(battle.turn, col, row);
         const wx = s.col * SECTOR + x;
         const wy = s.row * SECTOR + y;
         return wx >= 0 && wy >= 0 && wx < WORLD && wy < WORLD ? op.land.terrain[at(wx, wy)] : null;
@@ -188,50 +188,47 @@ export function OperationApp() {
 
 const NATION_FOR: Record<NationId, string> = { su: 'СССР', de: 'Германию' };
 
-/** Новый сценарий — первым. */
-const SCENARIO_ORDER = [...SCENARIOS].reverse();
-
 /** У кого сил больше и на сколько — считается по ротам, а не пишется от руки. */
-function edgeText(s: OperationScenario): string {
-  const { su, de } = startForces(s);
+function edgeText(): string {
+  const { su, de } = startForces();
   const more = Math.round((Math.max(su, de) / Math.min(su, de) - 1) * 100);
-  return `У ${su > de ? 'СССР' : 'Германии'} сил на ${more}% больше`;
+  return `В начале у ${su > de ? 'СССР' : 'Германии'} сил на ${more}% больше.`;
 }
 
-/** Карта сценария в миниатюре: чей участок и где города. Север сверху. */
-function MiniMap({ scenario }: { scenario: OperationScenario }) {
+/** Карта операции в миниатюре: чей участок, где Днепр и города. */
+function MiniMap() {
   return (
-    <span className="opmini" aria-hidden="true">
+    <svg className="opmini" viewBox={`0 0 ${WORLD} ${WORLD}`} aria-hidden="true">
       {SECTORS.map((s) => (
-        <i
+        <rect
           key={s.id}
-          className={`${scenario.soviet.includes(s.id) ? 'is-su' : 'is-de'}${s.key ? ' is-key' : ''}`}
-          style={{ gridArea: `${s.row + 1} / ${s.col + 1}` }}
+          className={SCENARIO.soviet.includes(s.id) ? 'is-su' : 'is-de'}
+          x={s.col * SECTOR + 0.15}
+          y={s.row * SECTOR + 0.15}
+          width={SECTOR - 0.3}
+          height={SECTOR - 0.3}
         />
       ))}
-    </span>
+      <polyline points={RIVERS[0].points.map((p) => p.join()).join(' ')} />
+      {SECTORS.map((s) => (
+        <g key={s.id} className={s.key ? 'is-key' : ''} transform={`translate(${s.col * SECTOR + (s.col === 2 ? 3.4 : 4.1)} ${s.row * SECTOR + 3.9})`}>
+          {s.key && <circle r="0.8" cy="-0.7" />}
+          <text y={s.key ? 2.1 : 0.7}>{s.name}</text>
+        </g>
+      ))}
+    </svg>
   );
 }
 
 /** Второй шаг: кто командует армией. Нажатие на командующего начинает операцию. */
-function CommanderPick({
-  nation,
-  scenario,
-  onPick,
-  onBack,
-}: {
-  nation: NationId;
-  scenario: OperationScenario;
-  onPick: (trait: CommandTrait) => void;
-  onBack: () => void;
-}) {
+function CommanderPick({ nation, onPick, onBack }: { nation: NationId; onPick: (trait: CommandTrait) => void; onBack: () => void }) {
   return (
     <main className="oppick">
       <header>
         <div>
           <h1>Кто командует армией?</h1>
           <p>
-            {scenario.name}, играете за {NATION_FOR[nation]}. Черта действует во всех боях операции. У противника тоже будет командующий: кто именно, увидите на
+            {SCENARIO.name}, играете за {NATION_FOR[nation]}. Черта действует во всех боях операции. У противника тоже будет командующий: кто именно, увидите на
             карте.
           </p>
         </div>
@@ -269,13 +266,13 @@ function StartScreen({
 }: {
   saved: Operation | null;
   onResume: () => void;
-  onStart: (n: NationId, scenario: ScenarioId, commander: CommandTrait) => void;
+  onStart: (n: NationId, commander: CommandTrait) => void;
   onRules: () => void;
 }) {
   const [demo, setDemo] = useState(false);
-  const [pick, setPick] = useState<{ nation: NationId; scenario: OperationScenario } | null>(null);
+  const [pick, setPick] = useState<NationId | null>(null);
   if (demo) return <BattleDemo onClose={() => setDemo(false)} />;
-  if (pick) return <CommanderPick {...pick} onBack={() => setPick(null)} onPick={(trait) => onStart(pick.nation, pick.scenario.id, trait)} />;
+  if (pick) return <CommanderPick nation={pick} onBack={() => setPick(null)} onPick={(trait) => onStart(pick, trait)} />;
   return (
     <main className={`opstart${saved ? ' has-saved' : ''}`}>
       <header>
@@ -289,8 +286,8 @@ function StartScreen({
           <div>
             <b>Операция продолжается</b>
             <small>
-              {scenarioOf(saved).name} · играете за {NATION_FOR[saved.player]} · сутки {saved.day} из {OP_DAYS} · городов: {keysHeld(saved, saved.player)} из 3
-              {saved.battle ? ` · идёт бой за участок ${SECTOR_BY_ID[saved.battle.target].name}` : ''}
+              {SCENARIO.name}, {dateOf(saved.day)} · играете за {NATION_FOR[saved.player]} · сутки {saved.day} из {OP_DAYS} · городов:{' '}
+              {keysHeld(saved, saved.player)} из 3{saved.battle ? ` · идёт бой за участок ${SECTOR_BY_ID[saved.battle.target].name}` : ''}
             </small>
           </div>
           <button className="btn btn--primary" onClick={onResume}>
@@ -298,37 +295,35 @@ function StartScreen({
           </button>
         </div>
       )}
-      {SCENARIO_ORDER.map((s) => (
-        <section key={s.id} className="opscen" aria-label={s.name}>
-          <header>
-            <MiniMap scenario={s} />
-            <div>
-              <h2>{s.name}</h2>
-              <p>{s.about}</p>
-              <p className="opscen__edge">{edgeText(s)}</p>
-            </div>
-          </header>
-          <div className="opsides">
-            {(['su', 'de'] as NationId[]).map((n) => (
-              <button
-                key={n}
-                className={`opside opside--${n}`}
-                data-start={`${s.id}-${n}`}
-                style={{ backgroundImage: `url(${art(`cards/${n}_mediumtank.webp`)})` }}
-                onClick={() => {
-                  setPick({ nation: n, scenario: s });
-                  window.scrollTo(0, 0);
-                }}
-              >
-                <span>
-                  <b>Играть за {NATION_FOR[n]}</b>
-                  <small>{s.tasks[n]}</small>
-                </span>
-              </button>
-            ))}
+      <section className="opscen" aria-label={SCENARIO.name}>
+        <header>
+          <MiniMap />
+          <div>
+            <h2>{SCENARIO.name}</h2>
+            <p>{SCENARIO.about}</p>
+            <p className="opscen__edge">{edgeText()}</p>
           </div>
-        </section>
-      ))}
+        </header>
+        <div className="opsides">
+          {(['su', 'de'] as NationId[]).map((n) => (
+            <button
+              key={n}
+              className={`opside opside--${n}`}
+              data-start={n}
+              style={{ backgroundImage: `url(${art(`cards/${n}_mediumtank.webp`)})` }}
+              onClick={() => {
+                setPick(n);
+                window.scrollTo(0, 0);
+              }}
+            >
+              <span>
+                <b>Играть за {NATION_FOR[n]}</b>
+                <small>{SCENARIO.tasks[n]}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
       <div className="opstart__links">
         <button className="btn opstart__demo" onClick={() => setDemo(true)}>
           <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -451,14 +446,14 @@ function OperationScreen({
   return (
     <div className="opscreen">
       <header className="ophud">
-        <div className="ophud__day">
+        <div className="ophud__day" title={`Сутки ${op.day} из ${OP_DAYS}`}>
           <b>
             {op.day}
             <small>/{OP_DAYS}</small>
           </b>
-          <span>сутки</span>
+          <span>{dateOf(op.day)}</span>
         </div>
-        <ul className="ophud__keys" title="Нужно держать два города из трёх, когда закончатся восьмые сутки">
+        <ul className="ophud__keys" title={`Нужно держать два города из трёх к исходу ${dateOf(OP_DAYS)}`}>
           {keys.map((s) => (
             <li key={s.id} className={`is-${op.sectors[s.id].owner}`}>
               <button
@@ -527,12 +522,27 @@ function OperationScreen({
                 note="Авиация и тяжёлая артиллерия · в каждом бою"
                 onClick={() => pickDivision(armyOf(op, op.player).id)}
               />
+              {op.due.length > 0 && (
+                <>
+                  <h2 className="opsub">Подкрепления в пути</h2>
+                  <ul className="oplog opdue">
+                    {op.due.map((a) => (
+                      <li key={a.short} className={`is-${a.nation}`}>
+                        <small>{dateOf(a.day)}</small> {a.name}
+                        <span>
+                          {NATION_NAME[a.nation]}, {SECTOR_BY_ID[a.sector].name}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
               <Commanders op={op} />
               <h2 className="opsub">Сводка</h2>
               <ul className="oplog">
                 {[...lastDay].reverse().map((e, i) => (
                   <li key={i}>
-                    <small>{e.day}-е сутки</small> {e.text}
+                    <small>{dateOf(e.day)}</small> {e.text}
                   </li>
                 ))}
               </ul>
@@ -597,7 +607,7 @@ function OperationScreen({
               <div>
                 <h2>Меню операции</h2>
                 <p>
-                  {scenarioOf(op).name} · {NATION_NAME[op.player]} · сутки {op.day} из {OP_DAYS}
+                  {SCENARIO.name}, {dateOf(op.day)} · {NATION_NAME[op.player]} · сутки {op.day} из {OP_DAYS}
                 </p>
               </div>
               <button className="btn btn--primary" onClick={() => setMenu(false)} autoFocus>

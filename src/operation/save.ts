@@ -1,5 +1,5 @@
 import { upgradeState } from '../engine/save';
-import { addGuns, type Operation } from './operation';
+import type { Operation } from './operation';
 
 const KEY = 'liniya-fronta:operation';
 
@@ -14,9 +14,9 @@ export function writeOperation(op: Operation) {
 export function readOperation(): Operation | null {
   try {
     const op = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Operation | null;
-    if (!op || op.v !== 1 || !Array.isArray(op.divisions) || op.phase === 'over') return null;
+    if (!op || op.v !== 2 || !Array.isArray(op.divisions) || op.phase === 'over') return null;
     if (op.battle) upgradeState(op.battle.state);
-    addGuns(op);
+
     return op;
   } catch {
     return null;

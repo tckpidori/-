@@ -14,11 +14,13 @@ import {
   other,
   strengthOf,
   strikers,
+  strikeTurn,
   suppliedSectors,
   type Odds,
   type Operation,
 } from '../operation';
-import { SECTOR_BY_ID } from '../world';
+import { dateOf, SCENARIO } from '../scenario';
+import { FROM, SECTOR_BY_ID } from '../world';
 import { KIND_GLYPH } from './OperationMap';
 
 export function PanelHead({ kicker, title, onClose }: { kicker?: string; title: string; onClose?: () => void }) {
@@ -176,7 +178,7 @@ export function SectorPanel({ op, id, onDivision, onClose }: { op: Operation; id
   );
 }
 
-/** Кто командует у нас и у противника; в операциях, начатых без командующих, — ничего. */
+/** Кто командует у нас и у противника. */
 export function Commanders({ op }: { op: Operation }) {
   const own = commanderOf(op, op.player);
   const foe = commanderOf(op, other(op.player));
@@ -235,7 +237,7 @@ export function StrikePanel({
   const o = chosen.length ? odds(op, chosen, target) : null;
   return (
     <div style={colorsOf(op.player)}>
-      <PanelHead kicker="Наступление" title={SECTOR_BY_ID[target].name} onClose={onClose} />
+      <PanelHead kicker={`Наступление${chosen.length ? ` ${FROM[strikeTurn(op, chosen, target)]}` : ''}`} title={SECTOR_BY_ID[target].name} onClose={onClose} />
       {o ? <OddsBox o={o} own="attacker" dug={op.sectors[target].dug} /> : <p className="optext">Выберите хотя бы одну дивизию.</p>}
       <h3 className="opsub">Кто наступает — до двух дивизий</h3>
       {strikers(op, op.player, target).map((d) => (
@@ -266,7 +268,7 @@ export function BattlePrompt({ op, onFight, onAuto, onYield }: { op: Operation; 
     <Dialog>
       <div style={colorsOf(b.attacker)}>
         <PanelHead
-          kicker={attacking ? 'Наше наступление' : `Наступает ${NATION_NAME[other(op.player)]}`}
+          kicker={`${attacking ? 'Наше наступление' : `Наступает ${NATION_NAME[other(op.player)]}`}, удар ${FROM[b.turn]}`}
           title={`Бой за участок ${SECTOR_BY_ID[b.target].name}`}
         />
         {started ? (
@@ -342,10 +344,11 @@ export function EndDialog({ op, onNew, onClose }: { op: Operation; onNew: () => 
   const won = w.nation === op.player;
   return (
     <Dialog>
-      <PanelHead kicker={`Операция окончена · сутки ${op.day}`} title={won ? 'Победа' : 'Поражение'} />
+      <PanelHead kicker={`${SCENARIO.name} окончена, ${dateOf(op.day)}`} title={won ? 'Победа' : 'Поражение'} />
       <p className="optext">
         {NATION_NAME[w.nation]}: {w.reason}.
       </p>
+      <p className="optext">На самом деле Киев освободили 6 ноября 1943 года, на четвёртые сутки наступления с Лютежского плацдарма.</p>
       <div className="opbuttons">
         <button className="btn btn--primary" onClick={onNew} autoFocus>
           Новая операция

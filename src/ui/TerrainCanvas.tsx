@@ -101,6 +101,28 @@ export interface Cell {
   x: number;
   y: number;
   flip: boolean;
+  /** Река течёт сверху вниз: плитка нарисована для течения вбок. */
+  turned?: boolean;
+  /** Большая река вдоль края поля: вода во всю клетку, без берегов. */
+  wide?: boolean;
+}
+
+/** Одна вода из середины плитки реки. */
+function openWater(img: HTMLImageElement): HTMLCanvasElement {
+  const [c, g] = canvas(img.width);
+  const size = img.width * 0.24;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(img, img.width * 0.42, img.height * 0.375, size, size, 0, 0, c.width, c.height);
+  return c;
+}
+
+const WATER: (TerrainId | null)[] = ['river', 'bridge', 'pontoon'];
+/** Куда течёт река в клетке и большая ли она. at — местность, в том числе за краем поля. */
+function flow(at: (col: number, row: number) => TerrainId | null, col: number, row: number): Pick<Cell, 'turned' | 'wide'> {
+  const wet = (c: number, r: number) => WATER.includes(at(c, r));
+  if (!wet(col, row)) return {};
+  const turned = (wet(col, row - 1) || wet(col, row + 1)) && !(wet(col - 1, row) || wet(col + 1, row));
+  return { turned, wide: at(col, row) === 'river' && [-1, 0, MAP_SIZE - 1, MAP_SIZE].includes(turned ? col : row) };
 }
 
 export function paint(target: HTMLCanvasElement, cells: Cell[], px: number, tiles: Map<TerrainId, HTMLImageElement | null>) {
@@ -108,14 +130,18 @@ export function paint(target: HTMLCanvasElement, cells: Cell[], px: number, tile
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, target.width, target.height);
   g.imageSmoothingQuality = 'high';
+  const water = tiles.get('river');
+  const open = water && cells.some((c) => c.wide) ? openWater(water) : null;
+  const imageOf = (c: Cell) => (c.wide && open) || tiles.get(c.id);
   const draw = (img: CanvasImageSource, c: Cell, over: number) => {
     const size = px * (1 + 2 * over);
-    g.setTransform(c.flip ? -1 : 1, 0, 0, 1, (c.x + (c.flip ? 1 : 0)) * px, c.y * px);
+    if (c.turned) g.setTransform(0, 1, -1, 0, (c.x + 1) * px, c.y * px);
+    else g.setTransform(c.flip ? -1 : 1, 0, 0, 1, (c.x + (c.flip ? 1 : 0)) * px, c.y * px);
     g.drawImage(img, -over * px, -over * px, size, size);
   };
   // Сначала сплошные клетки, затем они же с мягкими краями: стык без просветов.
   for (const c of cells) {
-    const img = tiles.get(c.id);
+    const img = imageOf(c);
     if (img) draw(img, c, 0.02);
     else {
       g.setTransform(1, 0, 0, 1, 0, 0);
@@ -123,12 +149,12 @@ export function paint(target: HTMLCanvasElement, cells: Cell[], px: number, tile
       g.fillRect(c.x * px, c.y * px, px, px);
     }
   }
-  const soft = new Map<TerrainId, HTMLCanvasElement>();
+  const soft = new Map<CanvasImageSource, HTMLCanvasElement>();
   for (const c of cells) {
-    const img = tiles.get(c.id);
+    const img = imageOf(c);
     if (!img) continue;
-    if (!soft.has(c.id)) soft.set(c.id, feathered(img, px));
-    draw(soft.get(c.id)!, c, FEATHER);
+    if (!soft.has(img)) soft.set(img, feathered(img, px));
+    draw(soft.get(img)!, c, FEATHER);
   }
   g.setTransform(1, 0, 0, 1, 0, 0);
 }
@@ -156,17 +182,20 @@ export function TerrainCanvas({ map, fogged, scars, outside }: TerrainCanvasProp
 
   useEffect(() => {
     let live = true;
+    const at = (col: number, row: number): TerrainId | null =>
+      col >= 0 && row >= 0 && col < MAP_SIZE && row < MAP_SIZE ? map.tiles[row * MAP_SIZE + col].terrain : (outside?.(col, row) ?? null);
     const board: Cell[] = map.tiles.map((t) => ({
       id: t.terrain,
       x: screenX(flip, t.coord.col),
       y: screenY(flip, t.coord.row),
       flip: flips(t.terrain, t.coord.col, t.coord.row),
+      ...flow(at, t.coord.col, t.coord.row),
     }));
     const outer: Cell[] = [];
     for (let row = -PAD; row < MAP_SIZE + PAD; row++) {
       for (let col = -PAD; col < MAP_SIZE + PAD; col++) {
         const id = outside?.(col, row) ?? around(map, col, row);
-        outer.push({ id, x: screenX(flip, col) + PAD, y: screenY(flip, row) + PAD, flip: flips(id, col, row) });
+        outer.push({ id, x: screenX(flip, col) + PAD, y: screenY(flip, row) + PAD, flip: flips(id, col, row), ...flow(at, col, row) });
       }
     }
     const need = [...new Set([...board, ...outer].map((c) => c.id))];

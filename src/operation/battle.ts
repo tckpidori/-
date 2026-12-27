@@ -8,11 +8,11 @@ import { coordToKey } from '../engine/map';
 import type { Side, TerrainId } from '../engine/types';
 import type { Company, Division } from './army';
 import { fighters, isVeteran } from './army';
-import { at, SECTOR, type Land, type SectorDef } from './world';
+import { at, SECTOR, type Land, type SectorDef, type Turn } from './world';
 
 /*
   Бой за участок: из куска карты операции и рот дивизий собирается обычная партия движка.
-  Наступающий в движке всегда внизу, поэтому при ударе с севера участок разворачивается на 180°.
+  Наступающий в движке всегда внизу, поэтому участок поворачивается той стороной, откуда идёт удар.
 */
 
 /** Сколько рот выходит на поле сразу; остальные — картами резерва в колоде. */
@@ -20,8 +20,28 @@ export const FIELD_LIMIT: Record<Side, number> = { attacker: 14, defender: 11 };
 export const BATTLE_DAYS = 3;
 
 /** Клетка движка → клетка участка [столбец, ряд с севера]. */
-export function toLocal(flip: boolean, col: number, row: number): [number, number] {
-  return flip ? [SECTOR - 1 - col, row] : [col, SECTOR - 1 - row];
+export function toLocal(turn: Turn, col: number, row: number): [number, number] {
+  const last = SECTOR - 1;
+  return (
+    [
+      [col, last - row],
+      [row, col],
+      [last - col, row],
+      [last - row, last - col],
+    ] as [number, number][]
+  )[turn];
+}
+
+/** Обратно: клетка участка → клетка движка. */
+function toEngine(turn: Turn, x: number, y: number): { col: number; row: number } {
+  const last = SECTOR - 1;
+  const [col, row] = [
+    [x, last - y],
+    [y, x],
+    [last - x, y],
+    [last - y, last - x],
+  ][turn];
+  return { col, row };
 }
 
 const SYMBOL = Object.fromEntries(Object.entries(TERRAIN_SYMBOLS).map(([k, v]) => [v, k])) as Record<TerrainId, string>;
@@ -44,6 +64,8 @@ const DRAW = 3;
 
 export interface BattleSetup {
   sector: SectorDef;
+  /** С какой стороны наступают. */
+  turn: Turn;
   land: Land;
   seed: number;
   attacker: NationId;
@@ -53,7 +75,7 @@ export interface BattleSetup {
   dug: number;
   /** Есть ли у стороны снабжение в операции. */
   supplied: Record<Side, boolean>;
-  /** Командующие армиями; в операциях, начатых до их появления, их нет. */
+  /** Командующие армиями. */
   commanders?: Record<NationId, CommandTrait>;
   /** Эта сторона расставляет роты сама: они ждут на лавке, а не стоят на поле. */
   manual?: Side;
@@ -61,7 +83,7 @@ export interface BattleSetup {
 
 export interface BuiltBattle {
   state: GameState;
-  flip: boolean;
+  turn: Turn;
   /** Роты резерва (карты в колоде): по сторонам, номера рот. */
   reserve: Record<Side, string[]>;
   /** Роты, вышедшие на поле с начала: кого из них нет среди уцелевших — погиб. */
@@ -71,21 +93,28 @@ export interface BuiltBattle {
 type Placed = NonNullable<NewGameOptions['companies']>[number];
 
 export function buildBattle(b: BattleSetup): BuiltBattle {
-  const flip = b.attacker === 'de';
+  const { turn } = b;
   const ox = b.sector.col * SECTOR;
   const oy = b.sector.row * SECTOR;
   const land: TerrainId[][] = Array.from({ length: SECTOR }, (_, row) =>
     Array.from({ length: SECTOR }, (_, col) => {
-      const [x, y] = toLocal(flip, col, row);
+      const [x, y] = toLocal(turn, col, row);
       return b.land.terrain[at(ox + x, oy + y)];
     }),
   );
+  // Днепр вдоль тылового края: свой берег. Штабу и аэродрому нужна земля, а плыть за край карты некуда.
+  for (const row of [0, SECTOR - 1]) if (land[row].filter((t) => t === 'river').length > SECTOR / 2) land[row] = land[row].map(() => 'field');
 
-  // Опорные пункты: два на флангах и один в глубине обороны.
-  const deep = b.sector.points[flip ? 3 : 2];
-  const flags = [b.sector.points[0], b.sector.points[1], deep].map(([x, y]) => {
-    const [col, row] = flip ? [SECTOR - 1 - x, y] : [x, SECTOR - 1 - y];
-    return { col, row, key: coordToKey({ col, row }) };
+  // Опорные пункты: два на флангах и один в глубине обороны — смотря откуда удар.
+  const [west, east, north, south] = b.sector.points;
+  const flags = [
+    [west, east, north],
+    [north, south, east],
+    [west, east, south],
+    [north, south, west],
+  ][turn].map(([x, y]) => {
+    const c = toEngine(turn, x, y);
+    return { ...c, key: coordToKey(c) };
   });
   const isFlag = (col: number, row: number) => flags.some((f) => f.col === col && f.row === row);
 
@@ -188,7 +217,7 @@ export function buildBattle(b: BattleSetup): BuiltBattle {
       ...(b.commanders ? { commanders: { attacker: b.commanders[nations.attacker], defender: b.commanders[nations.defender] } } : {}),
       ...(b.manual ? { bench: { side: b.manual, limit: FIELD_LIMIT[b.manual] } } : {}),
     }),
-    flip,
+    turn,
     reserve,
     fielded: companies.map((c) => c.company!),
   };
@@ -265,9 +294,9 @@ export function companyResults(state: GameState, reserve: Record<Side, string[]>
 }
 
 /** Перенести на карту операции то, что бой сделал с местностью. */
-export function scarLand(land: Land, sector: SectorDef, state: GameState, flip: boolean) {
+export function scarLand(land: Land, sector: SectorDef, state: GameState, turn: Turn) {
   for (const t of state.map.tiles) {
-    const [x, y] = toLocal(flip, t.coord.col, t.coord.row);
+    const [x, y] = toLocal(turn, t.coord.col, t.coord.row);
     const i = at(sector.col * SECTOR + x, sector.row * SECTOR + y);
     const was = land.terrain[i];
     if (was === 'city' && t.terrain === 'ruins') land.terrain[i] = 'ruins';

@@ -165,17 +165,17 @@ describe('командующий-лётчик: хозяин неба', () => {
 
 describe('командующие в операции', () => {
   it('выбор игрока и командующий противника доходят до боя', () => {
-    const op = newOperation('su', 4, 'offensive', 'air');
+    const op = newOperation('su', 4, 'air');
     expect(op.commanders).toEqual({ su: 'air', de: 'guns' });
-    const target = ['brody', 'zareche'].find((t) => strikers(op, 'su', t).length > 0)!;
+    const target = 'kiev';
     const { sides } = strike(op, [strikers(op, 'su', target)[0].id], target).battle!.state;
     expect([sides.attacker.commander, sides.defender.commander]).toEqual(['air', 'guns']);
   });
 
-  it('операция без выбора — без командующих, как в старых сохранениях', () => {
+  it('операция без выбора — без командующих', () => {
     const op = newOperation('su', 4);
     expect(op.commanders).toBeUndefined();
-    const target = ['brody', 'zareche'].find((t) => strikers(op, 'su', t).length > 0)!;
+    const target = 'kiev';
     expect(strike(op, [strikers(op, 'su', target)[0].id], target).battle!.state.sides.attacker.commander).toBeUndefined();
   });
 });

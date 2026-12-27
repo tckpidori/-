@@ -26,7 +26,7 @@ let ready: Clip[] | null = null;
 /** Партия по зерну всегда одна и та же, поэтому считается один раз. */
 export function demoClips(): Clip[] {
   if (ready) return ready;
-  let battle = strike(newOperation('su', 10), ['d1', 'd2'], 'brody').battle!.state;
+  let battle = strike(newOperation('su', 10), ['d0', 'd1'], 'kiev').battle!.state;
   const steps: Step[] = [];
   for (let i = 0; i < 46 && !battle.winner; i++) {
     const action = botAction(battle);

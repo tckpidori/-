@@ -78,19 +78,3 @@ export function companyPower(nation: NationId, c: Pick<Company, 'role' | 'hp'>):
   return (u.cost * c.hp) / u.hp;
 }
 export const divisionPower = (d: Pick<Division, 'nation' | 'companies'>) => d.companies.reduce((sum, c) => sum + companyPower(d.nation, c), 0);
-
-export const LINEUP: { nation: NationId; name: string; short: string; kind: DivisionKind; sector: string }[] = [
-  { nation: 'su', name: '148-я стрелковая дивизия', short: '148', kind: 'rifle', sector: 'sosnovka' },
-  { nation: 'su', name: '6-я гвардейская стрелковая дивизия', short: '6 гв', kind: 'guards', sector: 'dubki' },
-  { nation: 'su', name: '19-й танковый корпус', short: '19 тк', kind: 'tank', sector: 'dubki' },
-  { nation: 'su', name: '307-я стрелковая дивизия', short: '307', kind: 'rifle', sector: 'yar' },
-  { nation: 'su', name: '9-й танковый корпус', short: '9 тк', kind: 'tank', sector: 'yar' },
-  { nation: 'su', name: '74-я стрелковая дивизия', short: '74', kind: 'rifle', sector: 'melnitsa' },
-  { nation: 'su', name: '55-я стрелковая дивизия', short: '55', kind: 'rifle', sector: 'vyselki' },
-  { nation: 'de', name: '258-я пехотная дивизия', short: '258', kind: 'rifle', sector: 'lipovka' },
-  { nation: 'de', name: '86-я пехотная дивизия', short: '86', kind: 'rifle', sector: 'brody' },
-  { nation: 'de', name: '20-я танковая дивизия', short: '20 тд', kind: 'tank', sector: 'brody' },
-  { nation: 'de', name: '292-я пехотная дивизия', short: '292', kind: 'rifle', sector: 'zareche' },
-  { nation: 'de', name: '10-я моторизованная дивизия', short: '10 мд', kind: 'guards', sector: 'vysokoe' },
-  { nation: 'de', name: '18-я танковая дивизия', short: '18 тд', kind: 'tank', sector: 'ozerki' },
-];

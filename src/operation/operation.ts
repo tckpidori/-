@@ -7,12 +7,12 @@ import { nextRandom } from '../engine/random';
 import type { Side } from '../engine/types';
 import { companyPower, divisionPower, fighters, maxHp, replacementCost, TEMPLATES, type Company, type Division } from './army';
 import { buildBattle, companyResults, scarLand, toLocal, type BuiltBattle } from './battle';
-import { scenarioOf, type ScenarioId } from './scenarios';
-import { at, SECTOR, SECTOR_BY_ID, sectorNeighbors, SECTORS, startTerrain, type Land } from './world';
+import { dateOf, SCENARIO, type Arrival, type Posting } from './scenario';
+import { at, FROM, SECTOR, SECTOR_BY_ID, sectorNeighbors, SECTORS, sectorsBeside, startTerrain, turnOf, type Land, type Turn } from './world';
 
 /* Операция: дивизии, участки, сутки. Состояние — обычный JSON: сохраняется и откатывается целиком. */
 
-export const OP_DAYS = 8;
+export const OP_DAYS = SCENARIO.days;
 export const KEYS_NEED = 2;
 /** Больше дивизий одной стороны на участке не помещается. */
 export const STACK = 2;
@@ -46,14 +46,11 @@ export interface Report {
 }
 
 export interface Operation {
-  v: 1;
-  /** Нет — первый сценарий: старые сохранения его не помнят. */
-  scenario?: ScenarioId;
-  /** Нынешний штат артиллерии: батарея у каждой танковой дивизии. Нет — старое сохранение, батареи добавит addGuns. */
-  guns?: boolean;
+  /** 1 — операции на прежней карте: они не открываются. */
+  v: 2;
   seed: number;
   rng: number;
-  /** Черты командующих армиями. Нет — операция начата до их появления. */
+  /** Черты командующих армиями. */
   commanders?: Record<NationId, CommandTrait>;
   player: NationId;
   day: number;
@@ -61,6 +58,8 @@ export interface Operation {
   phase: 'orders' | 'battle' | 'over';
   sectors: Record<string, SectorState>;
   divisions: Division[];
+  /** Подкрепления в пути. */
+  due: Arrival[];
   /** Очки пополнения армии. */
   pool: Record<NationId, number>;
   /** Наступление в эти сутки уже было. */
@@ -87,32 +86,27 @@ const chief = (commanders: Record<NationId, CommandTrait>, n: NationId) => {
   return `${c.name} («${TRAIT_INFO[c.trait].title}»)`;
 };
 
+/** Дивизия полного штата. */
+function raise(id: string, { nation, name, short, kind, sector }: Omit<Posting, 'sector'> & { sector: string | null }): Division {
+  const companies = Object.entries(TEMPLATES[nation][kind]).flatMap(([role, count]) =>
+    Array.from({ length: count }, (_, i): Company => ({ id: `${id}-${role}${i}`, role, hp: maxHp(nation, role), battles: 0 })),
+  );
+  return { id, nation, name, short, kind, sector, companies, acted: false };
+}
+
+const KEY_NAMES = SECTORS.filter((s) => s.key)
+  .map((s) => s.name)
+  .join(', ');
+
 /** commander — кого выбрал игрок; командующий противника выпадает случайно и известен с первых суток. */
-export function newOperation(player: NationId, seed: number, scenario: ScenarioId = 'offensive', commander?: CommandTrait): Operation {
-  const plan = scenarioOf({ scenario });
+export function newOperation(player: NationId, seed: number, commander?: CommandTrait): Operation {
   const enemy = other(player);
   const commanders = commander && ({ [player]: commander, [enemy]: TRAITS[seed % TRAITS.length] } as Record<NationId, CommandTrait>);
-  let n = 0;
-  const raise = (nation: NationId, kind: Division['kind']): Company[] =>
-    Object.entries(TEMPLATES[nation][kind]).flatMap(([role, count]) =>
-      Array.from({ length: count }, () => ({ id: `k${++n}`, role, hp: maxHp(nation, role), battles: 0 })),
-    );
-  const divisions: Division[] = plan.lineup.map((d, i) => ({ id: `d${i}`, ...d, companies: raise(d.nation, d.kind), acted: false }));
+  const divisions = SCENARIO.lineup.map((d, i) => raise(`d${i}`, d));
   for (const nation of ['su', 'de'] as NationId[])
-    divisions.push({
-      id: `army-${nation}`,
-      nation,
-      name: 'Армейские части',
-      short: 'Армия',
-      kind: 'army',
-      sector: null,
-      companies: raise(nation, 'army'),
-      acted: false,
-    });
+    divisions.push(raise(`army-${nation}`, { nation, name: 'Армейские части', short: 'Армия', kind: 'army', sector: null }));
   return {
-    v: 1,
-    guns: true,
-    scenario,
+    v: 2,
     ...(commanders ? { commanders } : {}),
     seed,
     rng: seed,
@@ -121,19 +115,20 @@ export function newOperation(player: NationId, seed: number, scenario: ScenarioI
     phase: 'orders',
     sectors: Object.fromEntries(
       SECTORS.map((s) => {
-        const owner: NationId = plan.soviet.includes(s.id) ? 'su' : 'de';
-        return [s.id, { owner, dug: plan.dug.at?.[s.id] ?? plan.dug[owner] }];
+        const owner: NationId = SCENARIO.soviet.includes(s.id) ? 'su' : 'de';
+        return [s.id, { owner, dug: SCENARIO.dug.at[s.id] ?? SCENARIO.dug[owner] }];
       }),
     ),
     divisions,
-    pool: { ...plan.pool },
+    due: SCENARIO.arrivals.map((a) => ({ ...a })),
+    pool: { ...SCENARIO.pool },
     struck: { su: false, de: false },
     land: { terrain: startTerrain(), scars: {} },
     battle: null,
     endAfterBattle: false,
     report: null,
     log: [
-      { day: 1, text: `${plan.opening} За ${OP_DAYS} суток нужно удержать два города из трёх: Броды, Заречье, Красный Яр.` },
+      { day: 1, text: `${SCENARIO.opening} К исходу ${dateOf(OP_DAYS)} нужно держать два города из трёх: ${KEY_NAMES}.` },
       ...(commanders ? [{ day: 1, text: `${[player, enemy].map((n) => `${NATION_NAME[n]}: командует ${chief(commanders, n)}`).join('. ')}.` }] : []),
     ],
     winner: null,
@@ -165,7 +160,7 @@ export function suppliedSectors(op: Pick<Operation, 'sectors'>, nation: NationId
 
 /** Разведка видит дивизии противника на участках рядом со своими. */
 export function isScouted(op: Pick<Operation, 'sectors'>, viewer: NationId, sector: string): boolean {
-  return op.sectors[sector].owner === viewer || sectorNeighbors(sector).some((n) => op.sectors[n].owner === viewer);
+  return op.sectors[sector].owner === viewer || sectorsBeside(sector).some((n) => op.sectors[n].owner === viewer);
 }
 
 /** Куда дивизия может перейти: на свой участок рядом или на пустой участок противника. */
@@ -247,17 +242,6 @@ export function canUndo(prev: Operation, next: Operation): boolean {
   return next.phase === 'orders' && next.day === prev.day && !next.report && seen(next) <= seen(prev);
 }
 
-/** Старое сохранение: танковым дивизиям и армиям — батареи и зенитки по нынешнему штату. */
-export function addGuns(op: Operation) {
-  if (op.guns) return;
-  let n = Math.max(0, ...op.divisions.flatMap((d) => d.companies.map((c) => Number(c.id.slice(1)) || 0)));
-  for (const d of op.divisions) {
-    const roles = d.kind === 'tank' ? ['divgun'] : d.kind === 'army' ? (d.nation === 'su' ? ['aagun'] : ['rocket']) : [];
-    for (const role of roles) d.companies.push({ id: `k${++n}`, role, hp: maxHp(d.nation, role), battles: 0 });
-  }
-  op.guns = true;
-}
-
 /* — Приказы. Каждая функция возвращает новое состояние. — */
 
 const copy = (op: Operation): Operation => structuredClone(op);
@@ -285,6 +269,9 @@ function moveDivision(op: Operation, d: Division, to: string) {
   d.acted = true;
 }
 
+/** С какой стороны идёт удар: по первой дивизии. */
+export const strikeTurn = (op: Operation, divisions: string[], target: string): Turn => turnOf(divisionById(op, divisions[0]).sector!, target);
+
 /** Начать бой за участок. */
 export function strike(prev: Operation, divisions: string[], target: string): Operation {
   const op = copy(prev);
@@ -298,6 +285,7 @@ export function strike(prev: Operation, divisions: string[], target: string): Op
   const enemy = other(nation);
   const built = buildBattle({
     sector: SECTOR_BY_ID[target],
+    turn: strikeTurn(op, divisions, target),
     land: op.land,
     seed,
     attacker: nation,
@@ -314,7 +302,7 @@ export function strike(prev: Operation, divisions: string[], target: string): Op
   op.phase = 'battle';
   op.struck[nation] = true;
   for (const d of att) d.acted = true;
-  say(op, `${att.map((d) => d.name).join(' и ')} — наступление на участок ${SECTOR_BY_ID[target].name}.`);
+  say(op, `${att.map((d) => d.name).join(' и ')} — наступление на участок ${SECTOR_BY_ID[target].name} ${FROM[built.turn]}.`);
   return op;
 }
 
@@ -353,7 +341,7 @@ export function finishBattle(prev: Operation, state: GameState): Operation {
     d.companies = d.companies.filter((c) => c.hp > 0);
   }
   if (back.su || back.de) notes.push(`Остатки разбитых рот вернулись к своим: СССР ${back.su}, Германия ${back.de}.`);
-  scarLand(op.land, SECTOR_BY_ID[b.target], state, b.flip);
+  scarLand(op.land, SECTOR_BY_ID[b.target], state, b.turn);
   settle(op, winner, state.winner?.reason ?? '', lost, notes);
   return op;
 }
@@ -380,7 +368,7 @@ function settle(op: Operation, winner: NationId, reason: string, lost: Record<Na
         d.acted = true;
         notes.push(`${d.name} отходит на участок ${SECTOR_BY_ID[back].name}.`);
       } else {
-        notes.push(`${d.name} окружена и уничтожена.`);
+        notes.push(`${d.name}: окружение, все роты потеряны.`);
         op.divisions = op.divisions.filter((x) => x.id !== d.id);
       }
     }
@@ -389,7 +377,7 @@ function settle(op: Operation, winner: NationId, reason: string, lost: Record<Na
     if (d.kind === 'army' || d.companies.length >= MIN_COMPANIES) continue;
     op.pool[d.nation] += d.companies.reduce((sum, c) => sum + replacementCost(c.role), 0);
     op.divisions = op.divisions.filter((x) => x.id !== d.id);
-    notes.push(`${d.name} обескровлена и отведена в резерв армии.`);
+    notes.push(`${d.name}: потери слишком велики, остатки отведены в резерв армии.`);
   }
   say(op, `Бой за участок ${name}: победа — ${NATION_NAME[winner]}. Потери рот: СССР ${lost.su}, Германия ${lost.de}.`);
   for (const n of notes) say(op, n);
@@ -418,8 +406,16 @@ function refuge(op: Operation, from: string, nation: NationId): string | undefin
   return undefined;
 }
 
-/** Насколько участок в тылу стороны. */
-const rearness = (id: string, nation: NationId) => (nation === 'su' ? SECTOR_BY_ID[id].row : 3 - SECTOR_BY_ID[id].row);
+/** Насколько участок в тылу стороны: чем меньше переходов до штаба армии, тем глубже. */
+function rearness(id: string, nation: NationId): number {
+  let steps = 0;
+  let reach = new Set([SECTORS.find((s) => s.hq === nation)!.id]);
+  while (!reach.has(id)) {
+    reach = new Set([...reach, ...[...reach].flatMap(sectorNeighbors)]);
+    steps += 1;
+  }
+  return -steps;
+}
 
 function win(op: Operation, nation: NationId, reason: string) {
   op.winner = { nation, reason };
@@ -444,7 +440,7 @@ function nightfall(op: Operation) {
     for (const d of op.divisions.filter((x) => x.nation === nation)) {
       const army = d.kind === 'army';
       if (!army && !supplied.has(d.sector!)) {
-        say(op, `${d.name} отрезана: пополнения нет.`);
+        say(op, `${d.name}: отрезаны от штаба, пополнения нет.`);
         continue;
       }
       const rested = army || !d.acted;
@@ -455,11 +451,24 @@ function nightfall(op: Operation) {
   for (const s of SECTORS) if (divisionsAt(op, s.id).length > 0) op.sectors[s.id].dug = Math.min(MAX_DUG, op.sectors[s.id].dug + 1);
   if (op.day >= OP_DAYS) {
     const su = keysHeld(op, 'su') >= KEYS_NEED;
-    return win(op, su ? 'su' : 'de', 'к концу срока удержано два города из трёх');
+    return win(op, su ? 'su' : 'de', `к исходу ${dateOf(OP_DAYS)} держит два города из трёх`);
   }
   op.day += 1;
   op.struck = { su: false, de: false };
   for (const d of op.divisions) d.acted = false;
+  arrive(op);
+}
+
+/** Подкрепления приходят утром. Место занято или потеряно — выгружаются на ближайшем к нему своём участке. */
+function arrive(op: Operation) {
+  for (const a of op.due.filter((x) => x.day <= op.day)) {
+    const free = op.sectors[a.sector].owner === a.nation && divisionsAt(op, a.sector).length < STACK;
+    const sector = free ? a.sector : refuge(op, a.sector, a.nation);
+    if (!sector) continue;
+    op.due = op.due.filter((x) => x.short !== a.short);
+    op.divisions.push(raise(`r${a.day}`, { ...a, sector }));
+    say(op, `${NATION_NAME[a.nation]}: подошло подкрепление — ${a.name}, участок ${SECTOR_BY_ID[sector].name}.`);
+  }
 }
 
 /** Доукомплектовать дивизию до штата, не больше limit рот за ночь. */
@@ -476,7 +485,7 @@ function refit(op: Operation, d: Division, limit: number) {
       added.push(1);
     }
   }
-  if (added.length) say(op, `${d.name} пополнена: рот +${added.length}.`);
+  if (added.length) say(op, `${d.name}: пополнение, рот +${added.length}.`);
 }
 
 /* — Конец суток: ходит противник — */
@@ -590,12 +599,12 @@ function regroup(op: Operation, nation: NationId, busy = new Set<string>()) {
 /* — Связь карты операции с полем боя — */
 
 /** Следы прошлых боёв на участке — по клеткам поля боя. */
-export function sectorScars(land: Land, sector: string, flip: boolean): Record<string, Scar> {
+export function sectorScars(land: Land, sector: string, turn: Turn): Record<string, Scar> {
   const s = SECTOR_BY_ID[sector];
   const out: Record<string, Scar> = {};
   for (let row = 0; row < SECTOR; row++)
     for (let col = 0; col < SECTOR; col++) {
-      const [x, y] = toLocal(flip, col, row);
+      const [x, y] = toLocal(turn, col, row);
       const scar = land.scars[at(s.col * SECTOR + x, s.row * SECTOR + y)];
       if (scar) out[coordToKey({ col, row })] = scar;
     }

@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { UnitGlyph } from '../../ui/UnitGlyph';
 import type { Division } from '../army';
 import { divisionsAt, isScouted, NATION_NAME, strengthOf, suppliedSectors, type Operation } from '../operation';
-import { GRID, sectorNeighbors, SECTOR_BY_ID, SECTORS } from '../world';
+import { SECTOR_BY_ID, SECTORS, sectorsBeside } from '../world';
 import { Routes, useMapMotion } from './mapMotion';
 import { WorldCanvas } from './WorldCanvas';
 
@@ -22,11 +22,14 @@ export interface OperationMapProps {
   onDivision: (id: string) => void;
 }
 
+/** Место участка на карте. Север сверху за любую сторону. */
+const place = (id: string): [number, number] => [SECTOR_BY_ID[id].col, SECTOR_BY_ID[id].row];
+
 /** Линия фронта: край между участками разных хозяев, цветом каждой стороны — как в бою. */
-function front(op: Operation, place: (id: string) => [number, number]): ReactNode[] {
+function front(op: Operation): ReactNode[] {
   const out: ReactNode[] = [];
   for (const s of SECTORS)
-    for (const n of sectorNeighbors(s.id)) {
+    for (const n of sectorsBeside(s.id)) {
       const owner = op.sectors[s.id].owner;
       if (op.sectors[n].owner === owner) continue;
       const [x, y] = place(s.id);
@@ -46,17 +49,12 @@ function front(op: Operation, place: (id: string) => [number, number]): ReactNod
 }
 
 export function OperationMap({ op, selected, sector, marches, strikes, target, chosen, onSector, onDivision }: OperationMapProps) {
-  const flip = op.player === 'de';
-  const place = (id: string): [number, number] => {
-    const s = SECTOR_BY_ID[id];
-    return flip ? [GRID - 1 - s.col, GRID - 1 - s.row] : [s.col, s.row];
-  };
   const motion = useMapMotion(op);
   const supplied = suppliedSectors(op, op.player);
-  const edges = front(op, place);
+  const edges = front(op);
   return (
     <div className="opmap" ref={motion} role="group" aria-label="Карта операции">
-      <WorldCanvas land={op.land} flip={flip} />
+      <WorldCanvas land={op.land} />
       <Routes op={op} selected={selected} target={target} chosen={chosen} marches={marches} strikes={strikes} place={place} />
       {SECTORS.map((s) => {
         const [x, y] = place(s.id);
@@ -138,6 +136,9 @@ export function OperationMap({ op, selected, sector, marches, strikes, target, c
         </g>
         <g className="opfront__halo">{edges}</g>
         <g className="opfront__line">{edges}</g>
+        <text className="opfront__river" transform="translate(287 205) rotate(90)">
+          Днепр
+        </text>
       </svg>
     </div>
   );
