@@ -393,6 +393,8 @@ export interface BattleMenuProps {
   exitLabel?: string;
   /** Доиграть бой без игрока. */
   onAuto?: () => void;
+  /** Тот же бой с самого начала; спрашиваем второе нажатие. */
+  onRestart?: () => void;
   sound?: boolean;
   onSound?: () => void;
   onClose: () => void;
@@ -402,6 +404,7 @@ export interface BattleMenuProps {
 export function BattleMenu(p: BattleMenuProps) {
   const first = useRef<HTMLButtonElement>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const [restarting, setRestarting] = useState(false);
 
   // Журнал партии текстом — чтобы переслать разбор боя; если буфер обмена недоступен, скачиваем файлом.
   async function copyLog() {
@@ -508,6 +511,11 @@ export function BattleMenu(p: BattleMenuProps) {
           {p.onAuto && (
             <button className="btn" onClick={p.onAuto}>
               Доиграть автобоем
+            </button>
+          )}
+          {p.onRestart && (
+            <button className={`btn${restarting ? ' is-armed' : ''}`} onClick={() => (restarting ? p.onRestart!() : setRestarting(true))}>
+              {restarting ? 'Точно? Ходы пропадут' : 'Начать бой заново'}
             </button>
           )}
           <button className="btn" onClick={p.onExit}>

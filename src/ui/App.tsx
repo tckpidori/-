@@ -89,6 +89,8 @@ export interface BattleExtras {
   onSave: (state: GameState) => void;
   onFinish: (state: GameState) => void;
   onAuto: (state: GameState) => void;
+  /** Тот же бой с самого начала. */
+  onRestart: () => void;
 }
 
 function mergeScars(old: Record<string, Scar>, fresh: Record<string, Scar> | undefined): Record<string, Scar> {
@@ -1358,6 +1360,7 @@ export function Battle({
           game={game}
           onMenu={extras ? () => extras.onFinish(game) : onMenu}
           next={extras ? 'К карте операции' : undefined}
+          onRestart={extras?.onRestart}
           onClose={() => setWinnerSeen(true)}
         />
       );
@@ -1549,6 +1552,14 @@ export function Battle({
               <button className="btn btn--link" onClick={extras ? () => extras.onFinish(game) : onMenu}>
                 {extras ? 'К карте операции' : 'Новая партия'}
               </button>
+              {extras && (
+                <>
+                  {' '}
+                  <button className="btn btn--link" onClick={extras.onRestart}>
+                    Переиграть бой
+                  </button>
+                </>
+              )}
             </p>
           )}
           {!layout.brief && !panelOpen && <Ticker log={spv.log} hint={hint} onOpen={openLog} />}
@@ -1727,6 +1738,7 @@ export function Battle({
             onToggleSupply={() => setShowSupply((v) => !v)}
             onSave={extras ? undefined : () => downloadSave(game, bots)}
             onAuto={extras && !game.winner ? () => extras.onAuto(game) : undefined}
+            onRestart={extras?.onRestart}
             exitLabel={extras && 'К карте операции'}
             sound={sound}
             onSound={

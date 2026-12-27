@@ -85,11 +85,14 @@ export function VictoryDialog({
   game,
   onMenu,
   onClose,
+  onRestart,
   next = 'Новая партия',
 }: {
   game: GameState;
   onMenu: () => void;
   onClose: () => void;
+  /** Сыграть этот же бой ещё раз. */
+  onRestart?: () => void;
   /** Что написано на главной кнопке. */
   next?: string;
 }) {
@@ -133,6 +136,11 @@ export function VictoryDialog({
           <button className="btn" onClick={onMenu} autoFocus>
             {next}
           </button>
+          {onRestart && (
+            <button className="btn btn--ghost" onClick={onRestart}>
+              Переиграть бой
+            </button>
+          )}
           <button className="btn btn--ghost" onClick={onClose}>
             Посмотреть карту
           </button>

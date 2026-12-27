@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { nationalUnit } from '../../data/nations';
 import { CommanderRow } from '../../ui/Commander';
 import { UnitGlyph } from '../../ui/UnitGlyph';
@@ -259,10 +259,23 @@ export function StrikePanel({
 }
 
 /** Бой ждёт игрока: противник наступает или игрок вышел из начатого боя. */
-export function BattlePrompt({ op, onFight, onAuto, onYield }: { op: Operation; onFight: () => void; onAuto: () => void; onYield: () => void }) {
+export function BattlePrompt({
+  op,
+  onFight,
+  onAuto,
+  onRestart,
+  onYield,
+}: {
+  op: Operation;
+  onFight: () => void;
+  onAuto: () => void;
+  onRestart: () => void;
+  onYield: () => void;
+}) {
+  const [restarting, setRestarting] = useState(false);
   const b = op.battle!;
   const attacking = b.attacker === op.player;
-  const started = b.state.round > 1 || b.state.phase === 'play';
+  const started = b.state.phase !== 'setup';
   const names = b.divisions.attacker.map((id) => divisionById(op, id)?.name).join(' и ');
   return (
     <Dialog>
@@ -287,6 +300,11 @@ export function BattlePrompt({ op, onFight, onAuto, onYield }: { op: Operation; 
           <button className="btn" onClick={onAuto}>
             {started ? 'Доиграть автобоем' : 'Автобой'}
           </button>
+          {started && (
+            <button className={`btn${restarting ? ' is-armed' : ''}`} onClick={() => (restarting ? onRestart() : setRestarting(true))}>
+              {restarting ? 'Точно? Ходы пропадут' : 'Начать заново'}
+            </button>
+          )}
           {!attacking && !started && (
             <button className="btn btn--ghost" onClick={onYield}>
               Отойти без боя

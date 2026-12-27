@@ -21,6 +21,7 @@ import {
   marchTargets,
   NATION_NAME,
   newOperation,
+  restartBattle,
   OP_DAYS,
   sectorScars,
   strike,
@@ -57,6 +58,8 @@ export function OperationApp() {
   const [op, setOp] = useState<Operation | null>(null);
   const [saved, setSaved] = useState(readOperation);
   const [fighting, setFighting] = useState(false);
+  /** Растёт с каждым перезапуском: экран боя открывается с чистого листа. */
+  const [attempt, setAttempt] = useState(0);
   const [view, setView] = useState<View>('map');
   const [hints, setHints] = useState(readHintsOn);
   const [auto, setAuto] = useState<number | null>(null);
@@ -78,6 +81,12 @@ export function OperationApp() {
   function finish(state: GameState) {
     setFighting(false);
     put(finishBattle(live.current!, state));
+  }
+
+  function restart() {
+    put(restartBattle(live.current!));
+    setAttempt((n) => n + 1);
+    setFighting(true);
   }
 
   async function autoBattle(from: Operation, state: GameState) {
@@ -108,6 +117,7 @@ export function OperationApp() {
       },
       onFinish: finish,
       onAuto: (state) => void autoBattle(live.current!, state),
+      onRestart: restart,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [battle?.target, fighting]);
@@ -146,6 +156,7 @@ export function OperationApp() {
         {pages}
         <div className="battle" hidden={view !== 'map'}>
           <Battle
+            key={attempt}
             initial={live.current!.battle!.state}
             bots={{ attacker: battle.attacker !== op.player, defender: battle.attacker === op.player }}
             resumed
@@ -175,6 +186,7 @@ export function OperationApp() {
           onChange={put}
           onFight={() => setFighting(true)}
           onAuto={(from) => void autoBattle(from, from.battle!.state)}
+          onRestart={restart}
           onView={setView}
           onExit={() => {
             setSaved(op.phase === 'over' ? null : live.current);
@@ -345,6 +357,7 @@ function OperationScreen({
   onChange,
   onFight,
   onAuto,
+  onRestart,
   onView,
   onExit,
 }: {
@@ -353,6 +366,7 @@ function OperationScreen({
   onChange: (op: Operation) => void;
   onFight: () => void;
   onAuto: (op: Operation) => void;
+  onRestart: () => void;
   onView: (v: View) => void;
   onExit: () => void;
 }) {
@@ -593,7 +607,7 @@ function OperationScreen({
           </div>
         </div>
       ) : op.battle ? (
-        <BattlePrompt op={op} onFight={onFight} onAuto={() => onAuto(op)} onYield={() => onChange(yieldSector(op))} />
+        <BattlePrompt op={op} onFight={onFight} onAuto={() => onAuto(op)} onRestart={onRestart} onYield={() => onChange(yieldSector(op))} />
       ) : op.report ? (
         <ReportDialog op={op} onClose={() => onChange({ ...op, report: null })} />
       ) : (

@@ -272,20 +272,17 @@ function moveDivision(op: Operation, d: Division, to: string) {
 /** С какой стороны идёт удар: по первой дивизии. */
 export const strikeTurn = (op: Operation, divisions: string[], target: string): Turn => turnOf(divisionById(op, divisions[0]).sector!, target);
 
-/** Начать бой за участок. */
-export function strike(prev: Operation, divisions: string[], target: string): Operation {
-  const op = copy(prev);
-  const att = divisions.map((id) => divisionById(op, id));
-  if (att.length === 0 || att.length > STACK) throw new Error('В ударе участвуют одна или две дивизии');
+/** Собрать бой по дивизиям на карте. Одни и те же дивизии, участок и число дают один и тот же бой. */
+function muster(op: Operation, att: Division[], def: Division[], target: string, seed: number): Battle {
   const nation = att[0].nation;
-  if (op.struck[nation]) throw new Error('Наступление в эти сутки уже было');
-  for (const d of att) if (!strikeTargets(op, d.id).has(target)) throw new Error(`${d.name} не достаёт до участка`);
-  const def = divisionsAt(op, target);
-  const seed = 1 + Math.floor(nextRandom(op) * 900000);
   const enemy = other(nation);
   const built = buildBattle({
     sector: SECTOR_BY_ID[target],
-    turn: strikeTurn(op, divisions, target),
+    turn: strikeTurn(
+      op,
+      att.map((d) => d.id),
+      target,
+    ),
     land: op.land,
     seed,
     attacker: nation,
@@ -298,11 +295,31 @@ export function strike(prev: Operation, divisions: string[], target: string): Op
   // Противник расставляет роты сразу: игрок видит уже готовую оборону.
   while (built.state.phase === 'setup' && (built.state.active === 'attacker') !== (nation === op.player))
     built.state = applyAction(built.state, botAction(built.state));
-  op.battle = { ...built, attacker: nation, target, divisions: { attacker: divisions, defender: def.map((d) => d.id) } };
+  return { ...built, attacker: nation, target, divisions: { attacker: att.map((d) => d.id), defender: def.map((d) => d.id) } };
+}
+
+/** Начать бой за участок. */
+export function strike(prev: Operation, divisions: string[], target: string): Operation {
+  const op = copy(prev);
+  const att = divisions.map((id) => divisionById(op, id));
+  if (att.length === 0 || att.length > STACK) throw new Error('В ударе участвуют одна или две дивизии');
+  const nation = att[0].nation;
+  if (op.struck[nation]) throw new Error('Наступление в эти сутки уже было');
+  for (const d of att) if (!strikeTargets(op, d.id).has(target)) throw new Error(`${d.name} не достаёт до участка`);
+  op.battle = muster(op, att, divisionsAt(op, target), target, 1 + Math.floor(nextRandom(op) * 900000));
   op.phase = 'battle';
   op.struck[nation] = true;
   for (const d of att) d.acted = true;
-  say(op, `${att.map((d) => d.name).join(' и ')} — наступление на участок ${SECTOR_BY_ID[target].name} ${FROM[built.turn]}.`);
+  say(op, `${att.map((d) => d.name).join(' и ')} — наступление на участок ${SECTOR_BY_ID[target].name} ${FROM[op.battle.turn]}.`);
+  return op;
+}
+
+/** Тот же бой с начала. Пока бой не окончен, дивизии и карта не тронуты, поэтому он собирается точно таким же. */
+export function restartBattle(prev: Operation): Operation {
+  const op = copy(prev);
+  const b = op.battle!;
+  const list = (side: Side) => b.divisions[side].map((id) => divisionById(op, id));
+  op.battle = muster(op, list('attacker'), list('defender'), b.target, b.state.seed);
   return op;
 }
 

@@ -1970,6 +1970,12 @@ label.sheet__row > span {
   border-top: 1px solid var(--line);
 }
 
+.sheet__links .btn.is-armed {
+  color: #fff;
+  background: var(--danger);
+  border-color: var(--danger);
+}
+
 .sheet__note {
   margin-top: 0.7rem;
   font-size: 0.8rem;

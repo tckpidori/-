@@ -613,7 +613,7 @@
   height: 3.2rem;
 }
 
-.opactions .btn.is-armed {
+:is(.opactions, .opbuttons) .btn.is-armed {
   color: #fff;
   background: var(--danger);
   border-color: var(--danger);

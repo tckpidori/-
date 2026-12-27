@@ -14,6 +14,7 @@ import {
   march,
   newOperation,
   other,
+  restartBattle,
   strike,
   strikeTargets,
   strikers,
@@ -181,6 +182,21 @@ describe('сутки операции', () => {
     expect(men(op)).toBeLessThanOrEqual(before - lost);
     expect(Object.keys(op.land.scars).length).toBeGreaterThan(0);
     expect(strikers(op, 'su', 'kiev').some((d) => ids.includes(d.id))).toBe(false);
+  });
+
+  it.each(['su', 'de'] as NationId[])('бой за %s можно начать заново: он собирается точно таким же, операция не меняется', (attacker) => {
+    const from = newOperation('su', 5);
+    const target = attacker === 'su' ? 'kiev' : 'lyutezh';
+    const op = strike(
+      from,
+      strikers(from, attacker, target)
+        .slice(0, 2)
+        .map((d) => d.id),
+      target,
+    );
+    const played = { ...op, battle: { ...op.battle!, state: autoplay(op.battle!.state) } };
+    expect(played.battle.state.winner).toBeTruthy();
+    expect(restartBattle(played)).toEqual(op);
   });
 
   it.each(['su', 'de'] as NationId[])('операция за %s доходит до конца, даже если игрок только держит оборону', (player) => {
