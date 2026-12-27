@@ -24,7 +24,9 @@ import {
   objectiveDone,
   objectiveStatus,
   rebaseTargets,
-  duelBlow,
+  airForce,
+  clashOf,
+  patrolRivals,
   sortieCost,
   volleyBonus,
   volleyDamage,
@@ -95,6 +97,8 @@ export interface GamePanelProps {
   fireTarget: string | null;
   fireIds: string[];
   sortieTarget: string | null;
+  /** Клетка, где зона нашего истребителя заденет чужой патруль. */
+  duelTarget: string | null;
   /** По цели атаки можно и стрелять выбранными батареями. */
   canFireAtAttack: boolean;
   showSupply: boolean;
@@ -141,6 +145,8 @@ export function GamePanel(props: GamePanelProps) {
           </>
         ) : props.sortieTarget ? (
           <SortieBlock {...props} target={props.sortieTarget} />
+        ) : props.duelTarget ? (
+          <DuelBlock {...props} target={props.duelTarget} />
         ) : props.fireTarget ? (
           <FireBlock {...props} target={props.fireTarget} />
         ) : props.attackTarget ? (
@@ -366,11 +372,7 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
   const rebase = pickedPlanes.length > 0 ? [...rebaseTargets(game, pickedPlanes)] : [];
   const fighter = view.phase === 'play' && pickedPlanes.length === 1 ? planes.find((u) => u.id === pickedPlanes[0] && isFighterV(view, u)) : undefined;
   const pickedStrikers = pickedPlanes.length > 0 && !fighter;
-  // Чужие патрули, с которыми этот истребитель ещё может сойтись в этом раунде.
-  const rivals =
-    fighter && game.units.find((u) => u.id === fighter.id)?.duelRound !== game.round
-      ? patrolsOf(game, enemyOf(fighter.side)).filter((u) => u.duelRound !== game.round)
-      : [];
+  const rivals = fighter ? patrolsOf(game, enemyOf(fighter.side)) : [];
   // Танки, выбранные вместе с пехотой, дальше соседних клеток уходят без неё.
   const walkers = game.units.filter((u) => picked.includes(u.id) && !isAircraft(game, u));
   const slow = Math.min(...walkers.map((u) => stepsOf(game, [u])));
@@ -462,14 +464,12 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
                 ) : (
                   <>
                     <b>Нажмите на карту — туда встанет зона.</b> В {PATROL_RADIUS} клетках вокруг этой точки истребитель не пускает чужой самолёт к цели и
-                    прикрывает ваши налёты. Один бой за ход.
+                    прикрывает ваши налёты.
                     {rivals.length > 0 && (
                       <>
                         {' '}
-                        Если в зону попадёт чужой патруль ({rivals.map((u) => `${unitDef(game, u).title} над ${u.patrol!.at}`).join(', ')}), сразу будет{' '}
-                        <b>воздушный бой</b>: наш потеряет {duelBlow(game, rivals[0])}, противник {duelBlow(game, { side: fighter.side, role: fighter.role! })}{' '}
-                        прочности.
-                        {(fighter.hp ?? 0) <= duelBlow(game, rivals[0]) && ' Этот истребитель собьют. На земле он чинится, +1 за раунд.'}
+                        Заденет чужой патруль ({rivals.map((u) => `${unitDef(game, u).title} над ${u.patrol!.at}`).join(', ')}) — будет <b>воздушный бой</b>,
+                        сначала покажем прогноз.
                       </>
                     )}
                   </>
@@ -1108,6 +1108,48 @@ function part2(view: PlayerView): boolean {
   return timeOf(view).part === 2;
 }
 
+/** Прогноз воздушного боя: из чего сложились силы и чем он кончится. */
+function DuelBlock({ game, view, target, picked, onSortie, onCancelAttack }: GamePanelProps & { target: string }) {
+  const own = game.units.find((u) => u.id === picked[0]);
+  const foe = patrolRivals(game, view.active, target)[0];
+  if (!own || !foe) return null;
+  const at = foe.patrol!.at;
+  const c = clashOf(game, own, foe, at);
+  const [ours, theirs] = [unitDef(game, own).title, unitDef(game, foe).title];
+  const [tone, verdict] =
+    c.own > c.foe
+      ? ['rout', foe.hp <= c.foeLoss ? `Победа: ${theirs} сбит` : `Победа: ${theirs} теряет ${c.foeLoss} и садится`]
+      : c.own < c.foe
+        ? ['repelled', own.hp <= c.ownLoss ? `Поражение: ${ours} сбит` : `Поражение: ${ours} теряет ${c.ownLoss} и садится`]
+        : ['broken', 'Силы равны: оба теряют 1'];
+  const parts = (u: typeof own) => airForce(game, u, at).map((p, i) => ({ ...p, unit: i === 0 }));
+  return (
+    <section className="gpanel__attack">
+      <h2 className="panel__title">Воздушный бой над {at}</h2>
+      <div className={`forecast forecast--${tone}`}>
+        <p className="forecast__result">{verdict}</p>
+        <div className="fparts">
+          <Parts title={ours} total={`${c.own}`} parts={parts(own)} />
+          <Parts title={theirs} total={`${c.foe}`} parts={parts(foe)} />
+        </div>
+        <p className="forecast__note">
+          {c.own > c.foe
+            ? `Наш останется цел, его зона встанет вокруг ${target}. Ваши налёты этот перехватчик уже не встретит.`
+            : 'Проигравший теряет разницу сил, но не больше 2. Ослабьте его, поднимите напарника или заставьте драться над вашей землёй.'}
+        </p>
+      </div>
+      <div className="gpanel__actions">
+        <button className="btn btn--attack btn--air" onClick={onSortie}>
+          В бой · бесплатно
+        </button>
+        <button className="btn" onClick={onCancelAttack}>
+          Отмена
+        </button>
+      </div>
+    </section>
+  );
+}
+
 function SortieBlock({ game, view, target, picked, onSortie, onCancelAttack }: GamePanelProps & { target: string }) {
   const side = view.active;
   const enemy = side === 'attacker' ? 'defender' : 'attacker';
@@ -1188,8 +1230,16 @@ function SortieBlock({ game, view, target, picked, onSortie, onCancelAttack }: G
           </p>
         ) : battle.duels.length > 0 ? (
           <p className="forecast__note">
-            Над целью будет воздушный бой: {battle.duels.map((x) => `${unitDef(game, x.escort).title} против ${unitDef(game, x.foe).title}`).join(', ')}. Наш
-            потеряет {duelBlow(game, battle.duels[0].foe)}, противник {duelBlow(game, battle.duels[0].escort)} прочности.
+            Над целью будет воздушный бой:{' '}
+            {battle.duels
+              .map(({ escort, foe, clash: c }) => {
+                const [ours, theirs] = [unitDef(game, escort).title, unitDef(game, foe).title];
+                const end =
+                  c.own === c.foe ? 'оба теряют 1' : c.own > c.foe ? `${theirs} теряет ${c.foeLoss} и садится` : `${ours} теряет ${c.ownLoss} и садится`;
+                return `${ours} ${c.own} против ${theirs} ${c.foe} — ${end}`;
+              })
+              .join('; ')}
+            . Ударные самолёты дойдут.
           </p>
         ) : (
           <p className="forecast__note">Перехвата не будет: цель вне зон истребителей противника, или они уже дрались в этот ход.</p>

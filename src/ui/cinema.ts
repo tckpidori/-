@@ -626,6 +626,8 @@ export function planOf(s: Exclude<Scene, { type: 'summary' }>, flip: boolean, qu
           const t = from + j * 46;
           trace(track((t - start) / life), plus(foe.track((t + 150 - start) / life), rnd(0.2), rnd(0.2)), t, 150, false, i === 1);
         }
+      // Победитель уходит цел: ни искр, ни дыма.
+      if (l.after === l.before) return;
       const wound = track((out.hit - start) / life);
       spark(wound, out.hit, 0.26);
       for (let j = 0; j < 5; j++) puff(track((out.hit + j * 70 - start) / life), out.hit + j * 70, 0.2, 'dark', 640, 0.16, 0.05);

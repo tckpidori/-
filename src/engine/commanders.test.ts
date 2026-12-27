@@ -149,17 +149,17 @@ describe('командующий-лётчик: хозяин неба', () => {
     }
   });
 
-  it('в воздушном бою снимает 2, теряет 1 — и нападая, и обороняясь', () => {
-    const s = field('air');
-    const own = place(s, 'attacker', 'fighter', 'E1');
-    const foe = place(s, 'defender', 'fighter', 'E8', { patrol: { at: 'E5' } });
-    const next = applyAction(s, { type: 'patrol', unitId: own, at: 'E4' });
-    expect([unit(next, own)!.hp, unit(next, foe)!.hp]).toEqual([2, 1]);
-    const back = field(undefined, 'air');
-    const mine = place(back, 'attacker', 'fighter', 'E1');
-    const his = place(back, 'defender', 'fighter', 'E8', { patrol: { at: 'E5' } });
-    const after = applyAction(back, { type: 'patrol', unitId: mine, at: 'E4' });
-    expect([unit(after, mine)!.hp, unit(after, his)!.hp]).toEqual([1, 2]);
+  it('в воздушном бою его истребители сильнее на 1 — и нападая, и обороняясь', () => {
+    const fight = (s: GameState) => {
+      const own = place(s, 'attacker', 'fighter', 'E1', { hp: 3 });
+      place(s, 'defender', 'fighter', 'E8', { hp: 3, patrol: { at: 'E5' } });
+      const { own: a, foe: b } = applyAction(s, { type: 'patrol', unitId: own, at: 'E4' }).dogfights![0].clash;
+      return [a, b];
+    };
+    // Над E5 земля Обороны: у неё ещё +1.
+    expect(fight(field())).toEqual([3, 4]);
+    expect(fight(field('air'))).toEqual([4, 4]);
+    expect(fight(field(undefined, 'air'))).toEqual([3, 5]);
   });
 });
 

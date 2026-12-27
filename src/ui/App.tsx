@@ -27,6 +27,8 @@ import {
   newGame,
   patrolsOf,
   patrolRivals,
+  clashOf,
+  airForce,
   patrolTargets,
   supportUnits,
   unitDef,
@@ -101,6 +103,8 @@ function mergeScars(old: Record<string, Scar>, fresh: Record<string, Scar> | und
   }
   return out;
 }
+
+const forceOf = (state: GameState, u: Unit, at: string) => airForce(state, u, at).reduce((sum, p) => sum + p.value, 0);
 
 /** Приказ не открыл ни одной новой роты противника и ничего не решил случаем — его можно взять назад. */
 function undoable(prev: GameState, next: GameState, before: PlayerView): boolean {
@@ -264,6 +268,8 @@ export function Battle({
   const [sortieTarget, setSortieTarget] = useState<string | null>(null);
   /** Клетка, вокруг которой истребитель встанет, если нажать или отпустить палец. */
   const [patrolHover, setPatrolHover] = useState<string | null>(null);
+  /** Зона истребителя заденет чужой патруль: показан прогноз боя, второе нажатие начинает его. */
+  const [duelTarget, setDuelTarget] = useState<string | null>(null);
   /** Выбранный истребитель летит на штурмовку; иначе нажатие на карту ставит зону патруля. */
   const [strafing, setStrafing] = useState(false);
   const [drawer, setDrawer] = useState<'log' | 'advice' | null>(null);
@@ -662,22 +668,25 @@ export function Battle({
       patrolsOf(stage, s).map((u) => {
         // Кто дерётся, того рисует кино.
         const fights = scene?.type === 'duel' && (scene.own.id === u.id || scene.foe.id === u.id);
-        return { id: u.id, side: s, ...u.patrol!, plane: extras && !fights ? art(`planes/${stage.sides[s].nation}_fighter.webp`) : undefined };
+        return {
+          id: u.id,
+          side: s,
+          ...u.patrol!,
+          force: forceOf(stage, u, u.patrol!.at),
+          plane: extras && !fights ? art(`planes/${stage.sides[s].nation}_fighter.webp`) : undefined,
+        };
       }),
     );
-    if (patrolHover) {
-      const own = game.units.find((u) => u.id === (pulled.current[0] ?? picked[0]));
-      zones.push({
-        id: 'preview',
-        side,
-        at: patrolHover,
-        preview: true,
-        clash: own?.duelRound === game.round ? undefined : patrolRivals(game, side, patrolHover)[0]?.patrol!.at,
-      });
+    const spot = duelTarget ?? patrolHover;
+    if (spot) {
+      const own = game.units.find((u) => u.id === (duelTarget ? picked[0] : (pulled.current[0] ?? picked[0])));
+      const foe = own && patrolRivals(game, side, spot)[0];
+      const clash = foe && { at: foe.patrol!.at, ...clashOf(game, own, foe, foe.patrol!.at) };
+      zones.push({ id: 'preview', side, at: spot, preview: true, clash });
     }
     return zones;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stage, patrolHover, side, scene]);
+  }, [stage, patrolHover, duelTarget, side, scene]);
   // Радиус зениток: своих — когда выбрана их клетка, чужих разведанных — ещё и пока собирается вылет.
   const flakZones = useMemo(() => {
     const flying = planesPicked.length > 0 && !zoning(planesPicked);
@@ -686,7 +695,7 @@ export function Battle({
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pv, tileKey, planesPicked, side, strafing]);
-  const busy = !!(attackTarget || fireTarget || sortieTarget || cardTarget);
+  const busy = !!(attackTarget || fireTarget || sortieTarget || duelTarget || cardTarget);
 
   const sorties = useMemo(() => {
     if (sortieTarget) return new Set([sortieTarget]);
@@ -763,7 +772,7 @@ export function Battle({
           openTurn(next);
         } else {
           // Бой патрулей в начале раунда случается уже после нашего хода: он откроет показ хода противника.
-          if (action.type === 'endTurn') tape.current.cursor = tape.current.steps.length - Number(!!next.dogfights?.length);
+          if (action.type === 'endTurn') tape.current.cursor = tape.current.steps.length;
           setFilm(null);
           if (!next.pending && action.type !== 'endTurn') openOwn([step]);
         }
@@ -798,6 +807,7 @@ export function Battle({
     setAttackIds([]);
     setFireTarget(null);
     setSortieTarget(null);
+    setDuelTarget(null);
     setCardTarget(null);
     setBenchKey(null);
     setPatrolHover(null);
@@ -1032,7 +1042,7 @@ export function Battle({
     }
 
     // Прогноз уже открыт: второе нажатие по цели подтверждает приказ, нажатие мимо — отменяет или меняет цель.
-    if (busy && key === (attackTarget ?? fireTarget ?? sortieTarget ?? cardTarget)) {
+    if (busy && key === (attackTarget ?? fireTarget ?? sortieTarget ?? duelTarget ?? cardTarget)) {
       if (performance.now() - aimedAt.current > 350) confirmOrder();
       return;
     }
@@ -1062,6 +1072,7 @@ export function Battle({
     setAttackIds([]);
     setFireTarget(null);
     setSortieTarget(null);
+    setDuelTarget(null);
     setCardTarget(null);
   }
 
@@ -1074,6 +1085,7 @@ export function Battle({
       if (attackIds.length > 0) finish({ type: 'attack', target: attackTarget, unitIds: attackIds }, null);
     } else if (fireTarget) finish({ type: 'fire', target: fireTarget, unitIds: batteries }, null);
     else if (sortieTarget) finish({ type: 'sortie', target: sortieTarget, unitIds: planesPicked }, null);
+    else if (duelTarget && act({ type: 'patrol', unitId: picked[0], at: duelTarget })) resetSelection();
   }
 
   /** Разыграть тактику на клетку. Роты, которым карта вернула ход, сразу выбраны. */
@@ -1123,6 +1135,14 @@ export function Battle({
       return;
     }
     if (kind === 'patrol') {
+      // Там кружит чужой истребитель: сначала прогноз боя, а не сам бой.
+      if (patrolRivals(game, side, key).length > 0) {
+        aimedAt.current = performance.now();
+        setPatrolHover(null);
+        setDuelTarget(key);
+        lookAt(key, 0.6);
+        return;
+      }
       // Зона назначена: дальше нажатия на карту снова выбирают клетки, а аэродром остаётся открытым.
       if (act({ type: 'patrol', unitId: ids[0], at: key })) resetSelection();
       return;
@@ -1442,7 +1462,7 @@ export function Battle({
           >
             <MapBoard
               map={spv.map}
-              selected={scene ? null : (cardTarget ?? sortieTarget ?? fireTarget ?? attackTarget ?? tileKey)}
+              selected={scene ? null : (cardTarget ?? sortieTarget ?? duelTarget ?? fireTarget ?? attackTarget ?? tileKey)}
               area={area}
               onSelect={onSelect}
               targets={scene ? undefined : targets}
@@ -1620,6 +1640,7 @@ export function Battle({
                 fireTarget={fireTarget}
                 fireIds={batteries}
                 sortieTarget={sortieTarget}
+                duelTarget={duelTarget}
                 onSortie={confirmOrder}
                 strafing={strafing}
                 onStrafing={(on) => {

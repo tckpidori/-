@@ -600,6 +600,52 @@
   color: #ff8a66 !important;
 }
 
+/* Сила патруля и счёт будущего воздушного боя. */
+.airforce {
+  position: absolute;
+  z-index: 8;
+  display: inline-flex;
+  gap: 0.15em;
+  align-items: center;
+  padding: 0.12em 0.4em 0.12em 0.25em;
+  font: 700 calc(var(--cell) * 0.25) / 1.1 var(--display);
+  color: #fff;
+  white-space: nowrap;
+  background: var(--tone, #33413a);
+  border: 1.5px solid rgb(0 0 0 / 0.7);
+  border-radius: 0.5em;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.55);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.airforce svg {
+  width: 1em;
+  height: 1em;
+  fill: currentColor;
+}
+
+.airforce--attacker {
+  --tone: var(--side-attacker);
+}
+.airforce--defender {
+  --tone: var(--side-defender);
+}
+.airforce--win {
+  --tone: #3f9a4a;
+}
+.airforce--even {
+  --tone: #e9b949;
+
+  color: #1d1606;
+}
+.airforce--lose {
+  --tone: #c8432c;
+}
+.airforce:is(.airforce--win, .airforce--even, .airforce--lose) {
+  font-size: calc(var(--cell) * 0.32);
+}
+
 /* Радиус зениток: точки вместо тире, чтобы не путать с патрулём. */
 .patrol--flak .patrol__line {
   stroke-width: 6;

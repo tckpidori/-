@@ -81,6 +81,9 @@ export interface BattleSetup {
   manual?: Side;
 }
 
+/** Сколько потерянных рот стоят 1 духа. Наступление ломается от потерь, а оборона держится, пока держит опорные пункты. */
+export const MORALE_RATE: Record<Side, number> = { attacker: 1, defender: 2 };
+
 export interface BuiltBattle {
   state: GameState;
   turn: Turn;
@@ -200,7 +203,7 @@ export function buildBattle(b: BattleSetup): BuiltBattle {
     echelons: [],
     objectives: { city: flags.map((f) => f.key), cityNeed: 2, heights: [] },
     morale: { attacker: 6 + Math.round(total.attacker * 0.7), defender: 6 + Math.round(total.defender * 0.7) },
-    unitsPerMoralePoint: 1,
+    unitsPerMoralePoint: { ...MORALE_RATE },
     fortPoints: 4 + b.dug * 3 + (b.sector.key ? 2 : 0),
     draw: DRAW,
     decks,

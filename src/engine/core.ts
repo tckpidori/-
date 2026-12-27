@@ -36,10 +36,9 @@ export interface Unit {
   veteran?: boolean;
   /** Истребитель улетел на штурмовку: до этого хода включительно его зона без прикрытия. */
   awayUntil?: number;
-  /** Ход, в который истребитель уже провёл воздушный бой: больше одного за ход он не ведёт. */
+  /** Ход, в который истребитель уже перехватил налёт или принял бой: больше одного за ход он не ведёт. */
   airFight?: number;
-  /** Раунд, в который истребитель уже сходился с чужим патрулём: такой бой — один за раунд. */
-  duelRound?: number;
+
   /** Командующий-танкист: ход, в который танк уже проехал, но ещё может ударить. */
   dash?: number;
 }
@@ -74,6 +73,15 @@ export interface Dogfight {
   own: string;
   foe: string;
   at: string;
+  clash: Clash;
+}
+
+/** Силы двух истребителей и сколько прочности потеряет каждый. */
+export interface Clash {
+  own: number;
+  foe: number;
+  ownLoss: number;
+  foeLoss: number;
 }
 
 export function inPatrolZone(p: Patrol, key: string): boolean {
@@ -181,7 +189,7 @@ export interface GameState {
   effects: Effects;
   pending: PendingAttack | null;
   /** Счётчики для симуляции: потери сторон (без макетов) и гибель в котле. */
-  stats: { lost: Record<Side, number>; cauldron: number };
+  stats: { lost: Record<Side, number>; cauldron: number; planes?: Record<Side, number> };
   map: GameMap;
   units: Unit[];
   nextUnit: number;

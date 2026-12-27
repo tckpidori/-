@@ -204,7 +204,7 @@ export function Hud({ game, view, who, actor, onMenu }: HudProps) {
             </div>
           </>
         )}
-        <div className="stat" title="Боевой дух Атакующего и Обороны: при 0 сторона проигрывает">
+        <div className="stat" title="Боевой дух Атакующего и Обороны: при 0 сторона проигрывает. Падает за разбитые роты и за потерянные точки">
           <dd>
             <span className="stat__att">{view.morale.attacker}</span>
             <small>:</small>

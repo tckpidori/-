@@ -22,8 +22,8 @@ export interface ScenarioDef {
   /* — Ниже — только для боёв операции; в обычных сценариях не заданы. — */
   /** Стартовый боевой дух сторон (по умолчанию — RULES.startMorale). */
   morale?: Record<Side, number>;
-  /** Сколько потерянных рот стоят 1 боевого духа (по умолчанию — RULES.unitsPerMoralePoint). */
-  unitsPerMoralePoint?: number;
+  /** Сколько потерянных рот стоят 1 боевого духа, можно по сторонам (по умолчанию — RULES.unitsPerMoralePoint). */
+  unitsPerMoralePoint?: number | Record<Side, number>;
   /** Очки укреплений Обороны (по умолчанию — RULES.fortificationPoints). */
   fortPoints?: number;
   /** Сколько карт в ход (по умолчанию — RULES.drawPerTurn). */

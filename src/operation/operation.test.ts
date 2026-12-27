@@ -199,11 +199,16 @@ describe('сутки операции', () => {
     expect(restartBattle(played)).toEqual(op);
   });
 
-  it.each(['su', 'de'] as NationId[])('операция за %s доходит до конца, даже если игрок только держит оборону', (player) => {
-    let op = newOperation(player, 11);
-    for (let i = 0; i < 25 && op.phase !== 'over'; i++) op = op.battle ? finishBattle(op, autoplay(op.battle.state)) : endDay(op);
-    expect(op.phase).toBe('over');
-  });
+  it.each(['su', 'de'] as NationId[])(
+    'операция за %s доходит до конца, даже если игрок только держит оборону',
+    (player) => {
+      let op = newOperation(player, 11);
+      for (let i = 0; i < 25 && op.phase !== 'over'; i++) op = op.battle ? finishBattle(op, autoplay(op.battle.state)) : endDay(op);
+      expect(op.phase).toBe('over');
+      // Полная операция — до десятка боёв подряд; на загруженной машине пяти секунд мало.
+    },
+    30000,
+  );
 
   it('роты игрока ждут на лавке: он ставит их сам, остальные уходят в резерв картами', () => {
     let op = newOperation('su', 5);

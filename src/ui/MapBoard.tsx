@@ -1,5 +1,5 @@
 import { useContext, type CSSProperties, type ReactNode } from 'react';
-import { PATROL_RADIUS, type Patrol, type Scar } from '../engine/game';
+import { PATROL_RADIUS, type Clash, type Patrol, type Scar } from '../engine/game';
 import type { GameMap } from '../engine/map';
 import { coordToKey, inBounds, keyToCoord, MAP_SIZE, neighbors, tileAt } from '../engine/map';
 import type { Side, TerrainId, Tile } from '../engine/types';
@@ -59,8 +59,10 @@ export interface PatrolZone extends Patrol {
   preview?: boolean;
   /** Картинка истребителя, который кружит над зоной. */
   plane?: string;
-  /** Клетка, над которой зона приведёт к бою с чужим патрулём. */
-  clash?: string;
+  /** Сила истребителя в бою там, где он кружит. */
+  force?: number;
+  /** Зона заденет чужой патруль: где будет бой и с какими силами. */
+  clash?: Clash & { at: string };
 }
 
 /** Квадрат зоны, обрезанный краем поля. Соседние зоны чуть разведены, чтобы рамки не сливались. */
@@ -284,6 +286,31 @@ export function MapBoard({
             </span>
           ),
       )}
+      {patrolsOn &&
+        patrols?.map((z, i) => {
+          const at = z.clash?.at ?? z.at;
+          const text = z.clash ? `${z.clash.own} : ${z.clash.foe}` : z.preview ? null : z.force;
+          // Над клеткой уже стоит счёт предстоящего боя — силу того же истребителя не повторяем.
+          if (text == null || (!z.clash && patrols.some((o) => o.clash?.at === z.at))) return null;
+          const same = patrols.slice(0, i).filter((o) => !o.preview && o.at === z.at).length;
+          const tone = !z.clash ? z.side : z.clash.own > z.clash.foe ? 'win' : z.clash.own < z.clash.foe ? 'lose' : 'even';
+          return (
+            <span
+              key={`f${z.id}`}
+              className={`airforce airforce--${tone}`}
+              style={{
+                left: `${(screenX(flip, keyToCoord(at).col) + 0.5) * 12.5}%`,
+                top: `${(screenY(flip, keyToCoord(at).row) + 0.5 - same * 0.36) * 12.5}%`,
+              }}
+              title={z.clash ? 'Силы в воздушном бою: наша и противника' : 'Сила истребителя в воздушном бою'}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 2.5l1.6 6.3 8 3.6v2l-8-1.7-.6 5 2.4 1.8v1.5L12 20l-3.4 1v-1.5l2.4-1.8-.6-5-8 1.7v-2l8-3.6z" />
+              </svg>
+              {text}
+            </span>
+          );
+        })}
       {shots && <BattleFx shots={shots} />}
     </div>
   );

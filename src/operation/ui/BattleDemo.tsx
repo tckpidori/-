@@ -26,7 +26,7 @@ let ready: Clip[] | null = null;
 /** Партия по зерну всегда одна и та же, поэтому считается один раз. */
 export function demoClips(): Clip[] {
   if (ready) return ready;
-  let battle = strike(newOperation('su', 10), ['d0', 'd1'], 'kiev').battle!.state;
+  let battle = strike(newOperation('su', 24, 'air'), ['d0', 'd1'], 'kiev').battle!.state;
   const steps: Step[] = [];
   for (let i = 0; i < 46 && !battle.winner; i++) {
     const action = botAction(battle);
@@ -41,10 +41,13 @@ export function demoClips(): Clip[] {
     ['Марш', (s) => s.type === 'march' && s.items.some((x) => x.from && x.to)],
     ['Артналёт', (s) => isStrike(s, 'raid')],
     ['Штурм', (s) => isStrike(s, 'attack') && !s.awaiting],
-    ['Воздушный бой', (s) => s.type === 'duel'],
+    // Бой патрулей или перехватчика с прикрытием налёта.
+    ['Воздушный бой', (s) => s.type === 'duel' || (isStrike(s, 'air') && s.caption.includes('Воздушный бой'))],
   ];
+  const used = new Set<Scene>();
   ready = wanted.flatMap(([title, fits]) => {
-    const scene = scenes.find(fits);
+    const scene = scenes.find((s) => !used.has(s) && fits(s));
+    if (scene) used.add(scene);
     return scene ? [{ title, scene: scene as Shown }] : [];
   });
   return ready;

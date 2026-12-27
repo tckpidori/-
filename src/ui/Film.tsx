@@ -2,7 +2,7 @@ import { useContext, type ReactNode } from 'react';
 import { CARDS } from '../data/cards';
 import { NATIONS } from '../data/nations';
 import { PHASE_NAMES } from '../data/rules';
-import { enemyOf, timeOf, type GameState } from '../engine/game';
+import { airForce, enemyOf, timeOf, type GameState } from '../engine/game';
 import { coordToKey, keyToCoord } from '../engine/map';
 import type { Side } from '../engine/types';
 import { art } from './art';
@@ -152,13 +152,18 @@ function StrikeInfo({ scene, hit, solo, onSolo }: { scene: StrikeScene; hit: boo
 
 function DuelInfo({ scene, viewer, hit }: { scene: DuelScene; viewer: Side; hit: boolean }) {
   const list = [scene.own, scene.foe].sort((a, b) => Number(b.side === viewer) - Number(a.side === viewer));
-  const flying = list.filter((l) => l.after > 0 && !scene.landed.includes(l.id));
+  const { own, foe } = scene.clash;
+  const force = (l: Loss) => (l === scene.own ? own : foe);
+  // Из чего сложилась сила: «Як-9 — прочность 3, своя земля +1».
+  const why = (l: Loss) =>
+    `${l.title} — ${airForce(scene.before, scene.before.units.find((u) => u.id === l.id)!, scene.at)
+      .map((p, i) => `${p.label} ${i ? '+' : ''}${p.value}`)
+      .join(', ')}`;
+  const [winner, loser] = own > foe ? [scene.own, scene.foe] : [scene.foe, scene.own];
   const verdict =
-    flying.length === 1
-      ? `${flying[0].title} остаётся в воздухе один.`
-      : flying.length
-        ? 'Оба остаются в воздухе и в следующий раунд сойдутся снова.'
-        : 'В воздухе здесь никого не осталось.';
+    own === foe
+      ? 'Силы равны: оба теряют 1.'
+      : `${winner.title} сильнее на ${Math.abs(own - foe)}: он остаётся в небе цел, ${loser.title} ${loser.after ? `теряет ${loser.before - loser.after} и садится` : 'сбит'}.`;
   return (
     <>
       <div className="film__head">
@@ -173,15 +178,11 @@ function DuelInfo({ scene, viewer, hit }: { scene: DuelScene; viewer: Side; hit:
               <Hp loss={l} hit={hit} max={Math.max(l.before, 1)} />
               {hit && l.after > 0 && scene.landed.includes(l.id) && <small>садится на ремонт</small>}
             </span>
-            <em>{hit ? (l.after === 0 ? 'сбит' : `${l.before} → ${l.after}`) : l.before}</em>
+            <em>{!hit || l.after === l.before ? l.before : l.after === 0 ? 'сбит' : `${l.before} → ${l.after}`}</em>
           </li>
         ))}
       </ul>
-      <p className="film__why">
-        {hit
-          ? `${verdict} Кто дрался, в этот ход налёты уже не перехватывает.`
-          : `Патрули оказались в зонах друг друга. ${scene.losses.map((l) => `${l.title} теряет ${l.before - l.after}`).join(', ')}.`}
-      </p>
+      <p className="film__why">{hit ? verdict : `Силы ${list.map((l) => `${force(l)}`).join(' против ')}. ${list.map(why).join('. ')}.`}</p>
     </>
   );
 }
@@ -516,7 +517,7 @@ export function FilmOverlay({ scene, hit, solo }: { scene: Scene; hit: boolean; 
       </>
     );
   } else if (scene.type === 'duel') {
-    const tag = (l: Loss, low: boolean) => above(scene.at, l.after ? `−${l.before - l.after}` : 'сбит', l.side, 30, low);
+    const tag = (l: Loss, low: boolean) => above(scene.at, !l.after ? 'сбит' : l.after < l.before ? `−${l.before - l.after}` : 'цел', l.side, 30, low);
     marks = (
       <>
         {box(scene.at, 'target')}

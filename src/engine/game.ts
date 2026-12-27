@@ -1,7 +1,7 @@
 import { RULES } from '../data/rules';
 import { SCENARIOS, STANDARD, type ScenarioDef } from '../data/scenarios/standard';
 import { TERRAIN } from '../data/terrain';
-import { ACE_BLOW, FIRST_VOLLEY, type CommandTrait } from '../data/commanders';
+import { ACE_FORCE, FIRST_VOLLEY, type CommandTrait } from '../data/commanders';
 import { nationalUnit, type NationId } from '../data/nations';
 import { CARDS, MAIN_DECK, RESERVE_DECK, expandDeck } from '../data/cards';
 import { rollWeather, shuffle, WEATHER_NAMES } from './random';
@@ -15,6 +15,7 @@ import {
   airPenalty,
   inPatrolZone,
   patrolName,
+  type Clash,
   nextTurnOf,
   SIDE_NAMES,
   tileOf,
@@ -123,7 +124,7 @@ export function newGame(options: NewGameOptions = {}): GameState {
     nextCard: 1,
     effects: { nightAttack: { attacker: 0, defender: 0 }, flank: null, smoke: {} },
     pending: null,
-    stats: { lost: { attacker: 0, defender: 0 }, cauldron: 0 },
+    stats: { lost: { attacker: 0, defender: 0 }, cauldron: 0, planes: { attacker: 0, defender: 0 } },
     map: parseScenarioMap(scenario),
     units: [],
     nextUnit: 1,
@@ -425,6 +426,12 @@ function scarAt(state: GameState, key: string): Scar | null {
 /** Причины гибели, которые считаются котлом. */
 const CAULDRON_REASONS = ['некуда отступить', 'без снабжения'];
 
+/** Сколько потерянных наземных рот стоят стороне 1 боевого духа. */
+export function moraleRate(state: GameState, side: Side): number {
+  const per = scenarioOf(state).unitsPerMoralePoint ?? RULES.unitsPerMoralePoint;
+  return typeof per === 'number' ? per : per[side];
+}
+
 function removeDead(state: GameState, reason: string) {
   const dead = state.units.filter((u) => u.hp <= 0);
   for (const u of dead) {
@@ -434,11 +441,16 @@ function removeDead(state: GameState, reason: string) {
   for (const u of dead) if (unitDef(state, u).kind === 'vehicle') scarAt(state, u.at)?.wrecks.push(u.side);
   state.units = state.units.filter((u) => u.hp > 0);
   for (const side of ['attacker', 'defender'] as Side[]) {
-    const lost = dead.filter((u) => u.side === side && unitDef(state, u).kind !== 'decoy').length;
-    const per = scenarioOf(state).unitsPerMoralePoint ?? RULES.unitsPerMoralePoint;
-    const before = Math.floor(state.stats.lost[side] / per);
+    const fallen = dead.filter((u) => u.side === side && unitDef(state, u).kind !== 'decoy');
+    const lost = fallen.length;
+    // Дух падает за наземные роты: сбитый самолёт в счёт потерь идёт, а строя не ломает.
+    const shot = fallen.filter((u) => isAircraft(state, u)).length;
+    const planes = (state.stats.planes ??= { attacker: 0, defender: 0 });
+    const per = moraleRate(state, side);
+    const ground = state.stats.lost[side] - planes[side];
     state.stats.lost[side] += lost;
-    state.morale[side] -= Math.floor(state.stats.lost[side] / per) - before;
+    planes[side] += shot;
+    state.morale[side] -= Math.floor((ground + lost - shot) / per) - Math.floor(ground / per);
     if (CAULDRON_REASONS.includes(reason)) state.stats.cauldron += lost;
   }
 }
@@ -1408,9 +1420,38 @@ export function sortieCost(state: Pick<GameState, 'sides'>, side: Side): number 
   return state.sides[side].commander === 'air' ? 0 : 1;
 }
 
-/** Сколько прочности истребитель снимает с чужого истребителя в воздушном бою. */
-export function duelBlow(state: Pick<GameState, 'sides'>, u: Pick<Unit, 'side' | 'role'>): number {
-  return (unitDef(state, u).strike ?? 1) + (state.sides[u.side].commander === 'air' ? ACE_BLOW : 0);
+/** Из чего складывается сила истребителя в бою над этой клеткой. Всё это видят обе стороны. */
+export function airForce(state: GameState, u: Unit, at: string): { label: string; value: number }[] {
+  const mates = patrolsOf(state, u.side).some((x) => x.id !== u.id);
+  return [
+    { label: 'прочность', value: u.hp },
+    ...(tileOf(state, at).owner === u.side ? [{ label: 'своя земля', value: 1 }] : []),
+    ...(mates ? [{ label: 'напарник в небе', value: 1 }] : []),
+    ...(state.sides[u.side].commander === 'air' ? [{ label: 'командующий', value: ACE_FORCE }] : []),
+  ];
+}
+
+/** Больше этого истребитель за один бой не теряет. */
+const MAX_AIR_LOSS = 2;
+
+/** Воздушный бой: слабый теряет разницу сил и садится, сильный остаётся в небе цел. Поровну — оба теряют по 1. */
+export function clashOf(state: GameState, own: Unit, foe: Unit, at: string): Clash {
+  const force = (u: Unit) => airForce(state, u, at).reduce((sum, p) => sum + p.value, 0);
+  const [a, b] = [force(own), force(foe)];
+  const loss = (gap: number) => (gap === 0 ? 1 : Math.max(0, Math.min(MAX_AIR_LOSS, gap)));
+  return { own: a, foe: b, ownLoss: loss(b - a), foeLoss: loss(a - b) };
+}
+
+/** Нанести потери воздушного боя: проигравший садится и до нового взлёта никого не прикрывает. */
+function resolveClash(state: GameState, own: Unit, foe: Unit, at: string, c: Clash) {
+  const title = (u: Unit) => unitDef(state, u).title;
+  damage(state, own, c.ownLoss);
+  damage(state, foe, c.foeLoss);
+  const [loser, loss] = c.own < c.foe ? [own, c.ownLoss] : [foe, c.foeLoss];
+  const end =
+    c.own === c.foe ? 'силы равны, оба теряют 1' : loser.hp <= 0 ? `${title(loser)} сбит` : `${title(loser)} теряет ${loss} и садится, прочность ${loser.hp}`;
+  if (c.own !== c.foe) loser.patrol = null;
+  log(state, `Воздушный бой над ${at}: ${title(own)} ${c.own} против ${title(foe)} ${c.foe} — ${end}.`);
 }
 
 /** Клетки, куда могут вылететь выбранные самолёты. */
@@ -1471,42 +1512,33 @@ export function flakOver<T extends Pick<ViewUnit, 'side' | 'role' | 'at'>>(state
 export function patrolRivals(state: GameState, side: Side, at: string): Unit[] {
   const far = (u: Unit) => distance(keyToCoord(u.patrol!.at), keyToCoord(at));
   return patrolsOf(state, enemyOf(side))
-    .filter((u) => u.duelRound !== state.round && inPatrolZone({ at }, u.patrol!.at))
+    .filter((u) => inPatrolZone({ at }, u.patrol!.at))
     .sort((a, b) => far(a) - far(b) || b.hp - a.hp);
 }
 
-/** Воздушный бой патрулей: оба теряют прочность, а у кого осталась последняя — садится. Возвращает, был ли бой. */
-function dogfight(state: GameState, own: Unit): boolean {
-  if (!own.patrol || own.duelRound === state.round) return false;
-  const foe = patrolRivals(state, own.side, own.patrol.at)[0];
-  if (!foe) return false;
+/** Истребитель занял зону, где уже кружит чужой: воздушный бой. */
+function dogfight(state: GameState, own: Unit, foe: Unit) {
   const at = foe.patrol!.at;
-  const [hit, blow] = [duelBlow(state, foe), duelBlow(state, own)];
-  damage(state, own, hit);
-  damage(state, foe, blow);
-  (state.dogfights ??= []).push({ own: own.id, foe: foe.id, at });
-  log(state, `Воздушный бой патрулей над ${at}: ${unitDef(state, own).title} −${hit}, ${unitDef(state, foe).title} −${blow} прочности.`);
-  for (const u of [own, foe]) {
-    u.airFight = state.turn;
-    u.duelRound = state.round;
-    if (u.hp !== 1) continue;
-    u.patrol = null;
-    log(state, `${unitDef(state, u).title} выходит из боя и садится на ${u.at}: осталась последняя прочность.`);
-  }
-  return true;
+  const c = clashOf(state, own, foe, at);
+  (state.dogfights ??= []).push({ own: own.id, foe: foe.id, at, clash: c });
+  resolveClash(state, own, foe, at, c);
+  own.acted = true;
+  // Поровну: оба связаны боем и налётов в этот ход уже не перехватят. Победитель свободен.
+  if (c.own === c.foe) own.airFight = foe.airFight = state.turn;
+  removeDead(state, 'воздушный бой');
 }
 
-/** Начало раунда: истребители на земле чинятся, а патрули, оставшиеся в зонах друг друга, сходятся снова. */
-function roundInTheAir(state: GameState) {
+/** Начало раунда: самолёты, которые стоят на земле, чинятся. Патруль в небе и те, кто летал на удар, — нет. */
+function repairPlanes(state: GameState) {
   for (const u of state.units) {
+    if (!isAircraft(state, u)) continue;
     const def = unitDef(state, u);
     const af = airfieldAt(state, u.at);
-    if (def.airRole !== 'fighter' || u.patrol || u.hp >= def.hp || !af || !airfieldWorks(state, af, u.side)) continue;
+    const flying = def.airRole === 'fighter' ? !!u.patrol : u.acted;
+    if (flying || u.hp >= def.hp || !af || !airfieldWorks(state, af, u.side)) continue;
     u.hp += 1;
     log(state, `${def.title} на ${u.at}: ремонт, прочность ${u.hp} из ${def.hp}.`, u.side);
   }
-  for (const u of patrolsOf(state, 'attacker')) dogfight(state, u);
-  removeDead(state, 'воздушный бой');
 }
 
 /** Истребители стороны, чья зона накрывает клетку: чужие налёты перехватывают, свои — прикрывают. Кто уже дрался в этот ход, второй раз не дерётся. */
@@ -1531,14 +1563,15 @@ function resolvePatrol(state: GameState, unitId: string, at: string) {
   if (unitDef(state, u).airRole !== 'fighter') throw new Error('Патрулируют только истребители');
   if (u.acted) throw new Error(`${unitDef(state, u).title} уже действовал в этот ход`);
   if (!patrolTargets(state, unitId).has(at)) throw new Error(`До ${at} истребителю отсюда не долететь`);
+  const foe = patrolRivals(state, u.side, at)[0];
   u.patrol = { at };
   log(state, `${unitDef(state, u).title} патрулирует: ${patrolName(u.patrol)}.`);
-  if (dogfight(state, u)) removeDead(state, 'воздушный бой');
+  if (foe) dogfight(state, u, foe);
 }
 
 export interface AirBattle {
   /** Перехватчик и тот, кто принял бой на себя. */
-  duels: { foe: Unit; escort: Unit }[];
+  duels: { foe: Unit; escort: Unit; clash: Clash }[];
   /** Перехватчик и самолёт, который он не пустил к цели. */
   turned: { foe: Unit; plane: Unit }[];
 }
@@ -1546,12 +1579,13 @@ export interface AirBattle {
 /** Кто с кем встретится над целью: сначала перехватчиков связывает прикрытие, остальные заворачивают самые дорогие ударные самолёты. */
 export function airBattle(state: GameState, group: Unit[], target: string): AirBattle {
   const side = group[0].side;
-  const foes = interceptors(state, enemyOf(side), target);
+  const strong = (a: Unit, b: Unit) => b.hp - a.hp;
+  const foes = interceptors(state, enemyOf(side), target).sort(strong);
   const fighter = (u: Unit) => unitDef(state, u).airRole === 'fighter';
-  const escorts = [...interceptors(state, side, target).filter((u) => !group.some((g) => g.id === u.id)), ...group.filter(fighter)];
+  const escorts = [...interceptors(state, side, target).filter((u) => !group.some((g) => g.id === u.id)), ...group.filter(fighter)].sort(strong);
   const prey = group.filter((u) => !fighter(u)).sort((a, b) => unitDef(state, b).cost - unitDef(state, a).cost);
   return {
-    duels: foes.slice(0, escorts.length).map((foe, i) => ({ foe, escort: escorts[i] })),
+    duels: foes.slice(0, escorts.length).map((foe, i) => ({ foe, escort: escorts[i], clash: clashOf(state, escorts[i], foe, target) })),
     turned: foes.slice(escorts.length, escorts.length + prey.length).map((foe, i) => ({ foe, plane: prey[i] })),
   };
 }
@@ -1570,20 +1604,16 @@ function resolveSortie(state: GameState, action: SortieAction) {
   // 1. Перехват. Кто дрался в воздухе или повернул назад, до цели не доходит.
   const battle = airBattle(state, group, action.target);
   const busy = new Set<string>();
-  const fight = (foe: Unit, own: Unit, blow: number) => {
-    damage(state, own, blow);
-    foe.airFight = state.turn;
-    busy.add(own.id);
-  };
-  for (const { foe, escort } of battle.duels) {
-    fight(foe, escort, duelBlow(state, foe));
-    damage(state, foe, duelBlow(state, escort));
-    escort.airFight = state.turn;
+  for (const { foe, escort, clash } of battle.duels) {
+    resolveClash(state, escort, foe, action.target, clash);
+    foe.airFight = escort.airFight = state.turn;
     escort.acted = true;
-    log(state, `Воздушный бой над ${action.target}: ${unitDef(state, foe).title} против ${unitDef(state, escort).title}.`);
+    busy.add(escort.id);
   }
   for (const { foe, plane } of battle.turned) {
-    fight(foe, plane, unitDef(state, foe).strike ?? 1);
+    damage(state, plane, unitDef(state, foe).strike ?? 1);
+    foe.airFight = state.turn;
+    busy.add(plane.id);
     log(state, `${unitDef(state, foe).title} перехватывает ${unitDef(state, plane).title}: до цели не дошёл.`);
   }
 
@@ -2412,7 +2442,7 @@ export function applyAction(prev: GameState, action: Action): GameState {
         nightPhase(state);
         for (const e of state.log.slice(from)) e.round = state.round - 1;
       }
-      if (side === 'defender' && !state.winner) roundInTheAir(state);
+      if (side === 'defender' && !state.winner) repairPlanes(state);
       checkInstantVictory(state);
       if (side === 'defender' && state.days !== null && state.round > state.days * RULES.roundsPerDay) {
         win(state, 'defender', 'Оборона продержалась до конца срока');

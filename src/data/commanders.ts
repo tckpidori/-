@@ -23,7 +23,7 @@ export const TRAIT_INFO: Record<CommandTrait, { title: string; text: string; tip
   },
   air: {
     title: 'Хозяин неба',
-    text: 'Вылеты не тратят приказов. В воздушном бою истребитель снимает с чужого истребителя 2 прочности, а не 1.',
+    text: 'Вылеты не тратят приказов. В воздушном бою истребители сильнее на 1.',
     tip: 'Для налётов: все самолёты летают каждый ход, а приказы остаются пехоте и танкам.',
   },
 };
@@ -50,8 +50,8 @@ export const COMMANDERS: Record<NationId, Record<CommandTrait, Commander>> = {
 export const LONG_FIRE = 1;
 /** На сколько прочности больше снимает его первый залп за ход. */
 export const FIRST_VOLLEY = 1;
-/** На сколько больше снимают в воздушном бою истребители командующего-лётчика. */
-export const ACE_BLOW = 1;
+/** На сколько сильнее в воздушном бою истребители командующего-лётчика. */
+export const ACE_FORCE = 1;
 
 /** Рота с учётом страны и командующего. */
 export function commandedUnit(army: { nation: NationId; commander?: CommandTrait }, role: string): UnitDef & NationUnit {

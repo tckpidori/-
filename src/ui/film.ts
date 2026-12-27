@@ -1,7 +1,9 @@
 import { CARDS } from '../data/cards';
+import { RULES } from '../data/rules';
 import { TERRAIN } from '../data/terrain';
 import {
   airBattle,
+  type Clash,
   attackAngle,
   enemyOf,
   FIRE_RAID_DAMAGE,
@@ -20,7 +22,7 @@ import {
   type GameState,
   type Unit,
 } from '../engine/game';
-import { coordToKey, distance, keyToCoord, MAP_SIZE, neighbors } from '../engine/map';
+import { coordToKey, distance, keyToCoord, MAP_SIZE } from '../engine/map';
 import { suppliedTiles } from '../engine/supply';
 import type { Side } from '../engine/types';
 import { getPlayerView, sightOf, type PlayerView, type ViewUnit } from '../engine/vision';
@@ -145,6 +147,7 @@ export interface DuelScene extends Base {
   /** Истребитель стороны, чей ход, и его противник. */
   own: Loss;
   foe: Loss;
+  clash: Clash;
   /** Кто после боя ушёл на аэродром. */
   landed: string[];
 }
@@ -390,14 +393,18 @@ function strikeOf(f: Frame, viewer: Side): StrikeScene | null {
   const { col, row } = keyToCoord(at);
   const back = Math.min(MAP_SIZE - 1, Math.max(0, row + (side === 'attacker' ? -2 : 2)));
   const fog = shooters.some((x) => !x.from) ? coordToKey({ col: col + (col < MAP_SIZE / 2 ? 1 : -1), row: back }) : null;
-  const around = new Set([at, ...neighbors(keyToCoord(at)).map(coordToKey)]);
+
   const flak =
     kind === 'air' && log.some((t) => /Зенитки бьют/.test(t))
       ? [
           ...new Set(
             prev.units
               .filter(
-                (u) => u.side === enemy && around.has(u.at) && unitDef(prev, u).traits?.includes('antiair') && (enemy === viewer || f.was.visible.has(u.at)),
+                (u) =>
+                  u.side === enemy &&
+                  distance(keyToCoord(u.at), keyToCoord(at)) <= RULES.flakRadius &&
+                  unitDef(prev, u).traits?.includes('antiair') &&
+                  (enemy === viewer || f.was.visible.has(u.at)),
               )
               .map((u) => u.at),
           ),
@@ -429,7 +436,7 @@ function strikeOf(f: Frame, viewer: Side): StrikeScene | null {
 
 /** Бои патрулей за этот шаг. Зоны видны обеим сторонам, поэтому и бой видят обе. */
 function duelsOf(f: Frame): DuelScene[] {
-  return (f.next.dogfights ?? []).map(({ own, foe, at }) => {
+  return (f.next.dogfights ?? []).map(({ own, foe, at, clash }) => {
     const loss = (id: string): Loss => {
       const u = f.prev.units.find((x) => x.id === id)!;
       const after = Math.max(0, f.next.units.find((x) => x.id === id)?.hp ?? 0);
@@ -447,6 +454,7 @@ function duelsOf(f: Frame): DuelScene[] {
       at,
       own: pair[0],
       foe: pair[1],
+      clash,
       landed: pair.filter((l) => l.after > 0 && !f.next.units.find((u) => u.id === l.id)?.patrol).map((l) => l.id),
     };
   });
