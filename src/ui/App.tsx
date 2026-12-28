@@ -28,7 +28,6 @@ import {
   patrolsOf,
   patrolRivals,
   clashOf,
-  airForce,
   patrolTargets,
   supportUnits,
   unitDef,
@@ -104,8 +103,6 @@ function mergeScars(old: Record<string, Scar>, fresh: Record<string, Scar> | und
   return out;
 }
 
-const forceOf = (state: GameState, u: Unit, at: string) => airForce(state, u, at).reduce((sum, p) => sum + p.value, 0);
-
 /** Приказ не открыл ни одной новой роты противника и ничего не решил случаем — его можно взять назад. */
 function undoable(prev: GameState, next: GameState, before: PlayerView): boolean {
   if (next.pending || next.winner || next.active !== prev.active || next.phase !== prev.phase || next.rng !== prev.rng) return false;
@@ -119,7 +116,20 @@ function undoable(prev: GameState, next: GameState, before: PlayerView): boolean
     known(getPlayerView(next, before.viewer)).every((k) => old.has(k)) && next.units.reduce((n, u) => n + u.hp, 0) >= prev.units.reduce((n, u) => n + u.hp, 0)
   );
 }
-const UNDO_ACTIONS: Action['type'][] = ['move', 'deploy', 'patrol', 'rebase', 'play', 'place', 'recall', 'relocate', 'fortify', 'unfortify', 'autoSetup'];
+const UNDO_ACTIONS: Action['type'][] = [
+  'move',
+  'deploy',
+  'patrol',
+  'land',
+  'rebase',
+  'play',
+  'place',
+  'recall',
+  'relocate',
+  'fortify',
+  'unfortify',
+  'autoSetup',
+];
 
 const FORT_BADGES = {
   trench: 'Ок',
@@ -672,7 +682,7 @@ export function Battle({
           id: u.id,
           side: s,
           ...u.patrol!,
-          force: forceOf(stage, u, u.patrol!.at),
+          force: u.hp,
           plane: extras && !fights ? art(`planes/${stage.sides[s].nation}_fighter.webp`) : undefined,
         };
       }),
@@ -681,7 +691,7 @@ export function Battle({
     if (spot) {
       const own = game.units.find((u) => u.id === (duelTarget ? picked[0] : (pulled.current[0] ?? picked[0])));
       const foe = own && patrolRivals(game, side, spot)[0];
-      const clash = foe && { at: foe.patrol!.at, ...clashOf(game, own, foe, foe.patrol!.at) };
+      const clash = foe && { at: foe.patrol!.at, ...clashOf(game, own, foe) };
       zones.push({ id: 'preview', side, at: spot, preview: true, clash });
     }
     return zones;
@@ -1647,6 +1657,7 @@ export function Battle({
                   cancelOrder();
                   setStrafing(on);
                 }}
+                onLand={(unitId) => act({ type: 'land', unitId }) && resetSelection()}
                 onRebase={(to) => finish({ type: 'rebase', unitIds: planesPicked, to }, to)}
                 onEngineer={(unitId, o) => finish({ type: 'engineer', unitId, task: o.task, at: o.at }, tileKey)}
                 canFireAtAttack={!!attackTarget && batteries.length > 0 && fireTargets(game, batteries, pv.visible).has(attackTarget)}

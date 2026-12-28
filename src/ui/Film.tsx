@@ -154,11 +154,13 @@ function DuelInfo({ scene, viewer, hit }: { scene: DuelScene; viewer: Side; hit:
   const list = [scene.own, scene.foe].sort((a, b) => Number(b.side === viewer) - Number(a.side === viewer));
   const { own, foe } = scene.clash;
   const force = (l: Loss) => (l === scene.own ? own : foe);
-  // Из чего сложилась сила: «Як-9 — прочность 3, своя земля +1».
-  const why = (l: Loss) =>
-    `${l.title} — ${airForce(scene.before, scene.before.units.find((u) => u.id === l.id)!, scene.at)
-      .map((p, i) => `${p.label} ${i ? '+' : ''}${p.value}`)
-      .join(', ')}`;
+  // Сила — это прочность; надбавку командующего называем отдельно.
+
+  const why = list.flatMap((l) =>
+    airForce(scene.before, scene.before.units.find((u) => u.id === l.id)!)
+      .slice(1)
+      .map((p) => `, у ${l.title} ${p.label} +${p.value}`),
+  );
   const [winner, loser] = own > foe ? [scene.own, scene.foe] : [scene.foe, scene.own];
   const verdict =
     own === foe
@@ -182,7 +184,7 @@ function DuelInfo({ scene, viewer, hit }: { scene: DuelScene; viewer: Side; hit:
           </li>
         ))}
       </ul>
-      <p className="film__why">{hit ? verdict : `Силы ${list.map((l) => `${force(l)}`).join(' против ')}. ${list.map(why).join('. ')}.`}</p>
+      <p className="film__why">{hit ? verdict : `Силы ${list.map((l) => `${force(l)}`).join(' против ')}: считается прочность${why.join('')}.`}</p>
     </>
   );
 }

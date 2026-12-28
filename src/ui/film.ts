@@ -513,7 +513,8 @@ function marchOf(frames: Frame[], viewer: Side): MarchScene | null {
       const old = before.get(u.id);
       if (old && old.at === u.at) {
         const p = u.patrol;
-        if (p && f.action.type === 'patrol' && f.action.unitId === u.id)
+        const flown = (f.action.type === 'patrol' && !!p) || f.action.type === 'land';
+        if (flown && 'unitId' in f.action && f.action.unitId === u.id)
           items.set(u.id, {
             id: u.id,
             side: u.side,
@@ -521,7 +522,7 @@ function marchOf(frames: Frame[], viewer: Side): MarchScene | null {
             art: unitArt(f.next, u),
             from: null,
             to: null,
-            text: `патруль: ${patrolName(p)}`,
+            text: p ? `патруль: ${patrolName(p)}` : 'сел на аэродром',
           });
         continue;
       }

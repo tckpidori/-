@@ -149,17 +149,16 @@ describe('командующий-лётчик: хозяин неба', () => {
     }
   });
 
-  it('в воздушном бою его истребители сильнее на 1 — и нападая, и обороняясь', () => {
+  it('в воздушном бою его истребитель сильнее на 1, когда нападает', () => {
     const fight = (s: GameState) => {
       const own = place(s, 'attacker', 'fighter', 'E1', { hp: 3 });
       place(s, 'defender', 'fighter', 'E8', { hp: 3, patrol: { at: 'E5' } });
       const { own: a, foe: b } = applyAction(s, { type: 'patrol', unitId: own, at: 'E4' }).dogfights![0].clash;
       return [a, b];
     };
-    // Над E5 земля Обороны: у неё ещё +1.
-    expect(fight(field())).toEqual([3, 4]);
-    expect(fight(field('air'))).toEqual([4, 4]);
-    expect(fight(field(undefined, 'air'))).toEqual([3, 5]);
+    expect(fight(field())).toEqual([3, 3]);
+    expect(fight(field('air'))).toEqual([4, 3]);
+    expect(fight(field(undefined, 'air'))).toEqual([3, 3]);
   });
 });
 

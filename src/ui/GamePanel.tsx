@@ -26,6 +26,7 @@ import {
   rebaseTargets,
   airForce,
   clashOf,
+  canLand,
   patrolRivals,
   sortieCost,
   volleyBonus,
@@ -109,6 +110,8 @@ export interface GamePanelProps {
   onFire: () => void;
   onSortie: () => void;
   onRebase: (to: string) => void;
+  /** Посадить патруль на ремонт. */
+  onLand: (unitId: string) => void;
   /** Выбранный истребитель: ставит зону патруля (false) или летит на штурмовку. */
   strafing: boolean;
   onStrafing: (on: boolean) => void;
@@ -358,7 +361,7 @@ function isPlane(view: PlayerView, u: ViewUnit): boolean {
 }
 
 function TileBlock(props: GamePanelProps & { tileKey: string }) {
-  const { game, view, tileKey, unsupplied, picked, moveCount, attackCount, onToggleUnit, onRebase, strafing, onStrafing, onEngineer, onClear } = props;
+  const { game, view, tileKey, unsupplied, picked, moveCount, attackCount, onToggleUnit, onRebase, onLand, strafing, onStrafing, onEngineer, onClear } = props;
   const { row, col } = keyToCoord(tileKey);
   const tile = view.map.tiles[row * 8 + col];
   const def = TERRAIN[tile.terrain];
@@ -487,7 +490,15 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
             <ul className="gpanel__units">
               {planes.map((u) => {
                 const own = u.side === view.active;
-                const patrol = isFighterV(view, u) ? (u.away ? 'на штурмовке' : u.patrol ? `патруль: ${patrolName(u.patrol)}` : 'зона не назначена') : null;
+                const patrol = isFighterV(view, u)
+                  ? u.away
+                    ? 'на штурмовке'
+                    : u.patrol
+                      ? `патруль: ${patrolName(u.patrol)}`
+                      : (u.hp ?? 0) < unitDef(view, { side: u.side, role: u.role! }).hp
+                        ? 'на ремонте'
+                        : 'зона не назначена'
+                  : null;
                 const note = !own
                   ? (patrol ?? 'противник')
                   : patrol
@@ -502,6 +513,15 @@ function TileBlock(props: GamePanelProps & { tileKey: string }) {
                 );
               })}
             </ul>
+          )}
+          {fighter && canLand(game, fighter.id) && (
+            <div className="gpanel__rebase">
+              <button className="btn" onClick={() => onLand(fighter.id)}>
+                {(fighter.hp ?? 0) < unitDef(game, { side: fighter.side, role: fighter.role! }).hp
+                  ? 'Посадить на ремонт · +1 прочность за раунд'
+                  : 'Посадить на аэродром'}
+              </button>
+            </div>
           )}
           {rebase.length > 0 && (
             <div className="gpanel__rebase">
@@ -1114,7 +1134,7 @@ function DuelBlock({ game, view, target, picked, onSortie, onCancelAttack }: Gam
   const foe = patrolRivals(game, view.active, target)[0];
   if (!own || !foe) return null;
   const at = foe.patrol!.at;
-  const c = clashOf(game, own, foe, at);
+  const c = clashOf(game, own, foe);
   const [ours, theirs] = [unitDef(game, own).title, unitDef(game, foe).title];
   const [tone, verdict] =
     c.own > c.foe
@@ -1122,7 +1142,7 @@ function DuelBlock({ game, view, target, picked, onSortie, onCancelAttack }: Gam
       : c.own < c.foe
         ? ['repelled', own.hp <= c.ownLoss ? `Поражение: ${ours} сбит` : `Поражение: ${ours} теряет ${c.ownLoss} и садится`]
         : ['broken', 'Силы равны: оба теряют 1'];
-  const parts = (u: typeof own) => airForce(game, u, at).map((p, i) => ({ ...p, unit: i === 0 }));
+  const parts = (u: typeof own) => airForce(game, u).map((p, i) => ({ ...p, unit: i === 0 }));
   return (
     <section className="gpanel__attack">
       <h2 className="panel__title">Воздушный бой над {at}</h2>
@@ -1135,7 +1155,9 @@ function DuelBlock({ game, view, target, picked, onSortie, onCancelAttack }: Gam
         <p className="forecast__note">
           {c.own > c.foe
             ? `Наш останется цел, его зона встанет вокруг ${target}. Ваши налёты этот перехватчик уже не встретит.`
-            : 'Проигравший теряет разницу сил, но не больше 2. Ослабьте его, поднимите напарника или заставьте драться над вашей землёй.'}
+            : c.own === c.foe
+              ? 'Оба останутся в небе, но в этот ход уже никого не перехватят: путь вашим налётам открыт, а второй истребитель может добить ослабленного.'
+              : 'Проигравший теряет разницу сил, но не больше 2. Пошлите самолёт целее, а этот посадите на ремонт.'}
         </p>
       </div>
       <div className="gpanel__actions">

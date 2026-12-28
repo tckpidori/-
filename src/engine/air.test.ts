@@ -201,45 +201,57 @@ describe('вылеты', () => {
     s = applyAction(s, { type: 'patrol', unitId: yak, at: 'E1' }); // чужой самолёт над F5 в эту зону не попал
     expect(s.dogfights).toBeUndefined();
     s = applyAction(s, { type: 'sortie', unitIds: [il2], target: 'F3' });
-    // Над целью чужая земля: 3 против 3 + 1.
+    // Силы равны: оба теряют по 1.
     expect(unit(s, yak)!.hp).toBe(2);
-    expect(unit(s, bf)!.hp).toBe(3);
+    expect(unit(s, bf)!.hp).toBe(2);
     expect(unit(s, il2)!.hp).toBe(2);
     expect(unit(s, rifle)!.hp).toBe(1);
     // Кто дрался, тот в этот ход занят: зону уже не перенести.
     expect(patrolTargets(s, yak).size).toBe(0);
   });
 
-  it('воздушный бой: слабый теряет разницу сил и садится, сильный остаётся в небе цел', () => {
+  it('воздушный бой: равные самолёты бьются на равных, кто бы ни взлетел первым', () => {
+    // Чужих двое, они уже в небе и над своей землёй, наш взлетает один: раньше это было 3 против 5.
     const s = empty();
     const yak = place(s, 'attacker', 'fighter', 'E1', 3);
+    const second = place(s, 'attacker', 'fighter', 'E1', 3);
     const bf = place(s, 'defender', 'fighter', 'F8', 3, { patrol: { at: 'F5' } });
-    // Над чужой землёй нападающий слабее: 3 против 3 + 1.
+    place(s, 'defender', 'fighter', 'F8', 3, { patrol: { at: 'H8' } });
+    const tie = applyAction(s, { type: 'patrol', unitId: yak, at: 'E3' });
+    expect(tie.dogfights).toEqual([{ own: yak, foe: bf, at: 'F5', clash: { own: 3, foe: 3, ownLoss: 1, foeLoss: 1 } }]);
+    expect([unit(tie, yak)!.hp, unit(tie, bf)!.hp]).toEqual([2, 2]);
+    expect([unit(tie, yak)!.patrol, unit(tie, bf)!.patrol]).toEqual([{ at: 'E3' }, { at: 'F5' }]);
+    // Связанный боем налётов не перехватывает, а второй истребитель добивает ослабленного.
+    expect(interceptors(tie, 'defender', 'F3')).toHaveLength(0);
+    const won = applyAction(tie, { type: 'patrol', unitId: second, at: 'E3' });
+    expect(won.dogfights![0].clash).toEqual({ own: 3, foe: 2, ownLoss: 0, foeLoss: 1 });
+    expect([unit(won, second)!.hp, unit(won, bf)!.hp, unit(won, bf)!.patrol]).toEqual([3, 1, null]);
+  });
+
+  it('воздушный бой: слабый теряет разницу сил и садится, сильный остаётся в небе цел', () => {
+    const s = empty();
+    const yak = place(s, 'attacker', 'fighter', 'E1', 2);
+    const bf = place(s, 'defender', 'fighter', 'F8', 3, { patrol: { at: 'F5' } });
     const lost = applyAction(s, { type: 'patrol', unitId: yak, at: 'E3' });
-    expect(lost.dogfights).toEqual([{ own: yak, foe: bf, at: 'F5', clash: { own: 3, foe: 4, ownLoss: 1, foeLoss: 0 } }]);
-    expect([unit(lost, yak)!.hp, unit(lost, yak)!.patrol, unit(lost, bf)!.hp]).toEqual([2, null, 3]);
+    expect([unit(lost, yak)!.hp, unit(lost, yak)!.patrol, unit(lost, bf)!.hp]).toEqual([1, null, 3]);
     expect(patrolTargets(lost, yak).size).toBe(0);
     // Победитель свободен: налёт в тот же ход он перехватит.
     expect(interceptors(lost, 'defender', 'F3')).toHaveLength(1);
-    // Над своей землёй и против подбитого — наоборот, а подбитый с последней прочностью сбит.
-    tileOf(s, 'F5').owner = 'attacker';
-    unit(s, bf)!.hp = 2;
+    unit(s, bf)!.hp = 1;
     const won = applyAction(s, { type: 'patrol', unitId: yak, at: 'E3' });
-    expect([unit(won, yak)!.hp, unit(won, yak)!.patrol, unit(won, bf)]).toEqual([3, { at: 'E3' }, undefined]);
+    expect([unit(won, yak)!.hp, unit(won, yak)!.patrol, unit(won, bf)]).toEqual([2, { at: 'E3' }, undefined]);
     // Самолёт — не рота: дух за него не падает.
     expect([won.stats.lost.defender, won.morale.defender]).toEqual([1, s.morale.defender]);
   });
 
-  it('воздушный бой: напарник в небе прибавляет 1, при равных силах оба теряют по 1 и остаются', () => {
-    const s = empty();
-    const yak = place(s, 'attacker', 'fighter', 'E1', 3);
-    place(s, 'attacker', 'fighter', 'E1', 3, { patrol: { at: 'A1' } });
-    const bf = place(s, 'defender', 'fighter', 'F8', 3, { patrol: { at: 'F5' } });
-    const next = applyAction(s, { type: 'patrol', unitId: yak, at: 'E3' });
-    expect(next.dogfights![0].clash).toEqual({ own: 4, foe: 4, ownLoss: 1, foeLoss: 1 });
-    expect([unit(next, yak)!.hp, unit(next, bf)!.hp]).toEqual([2, 2]);
-    expect([unit(next, yak)!.patrol, unit(next, bf)!.patrol]).toEqual([{ at: 'E3' }, { at: 'F5' }]);
-    expect(interceptors(next, 'defender', 'F3')).toHaveLength(0);
+  it('патруль можно посадить: он чинится, но зону не держит и в этот ход уже не взлетит', () => {
+    let s = empty();
+    const yak = place(s, 'attacker', 'fighter', 'E1', 1, { patrol: { at: 'E3' } });
+    s = applyAction(s, { type: 'land', unitId: yak });
+    expect([unit(s, yak)!.patrol, patrolTargets(s, yak).size, interceptors(s, 'attacker', 'E3').length]).toEqual([null, 0, 0]);
+    expect(() => applyAction(s, { type: 'land', unitId: yak })).toThrow();
+    s = applyAction(applyAction(s, { type: 'endTurn' }), { type: 'endTurn' });
+    expect(unit(s, yak)!.hp).toBe(2);
   });
 
   it('ремонт: +1 за раунд тем, кто стоит на аэродроме', () => {
@@ -302,7 +314,7 @@ describe('вылеты', () => {
     s = applyAction(s, { type: 'sortie', unitIds: [il2, yak], target: 'F3' });
     expect(unit(s, il2)!.hp).toBe(2);
     expect(unit(s, yak)!.hp).toBe(2);
-    expect(unit(s, bf)!.hp).toBe(3);
+    expect(unit(s, bf)!.hp).toBe(2);
     expect(unit(s, a)!.hp + unit(s, b)!.hp).toBe(3);
   });
 

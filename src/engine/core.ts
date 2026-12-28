@@ -248,6 +248,8 @@ export type Action =
   | { type: 'rebase'; unitIds: string[]; to: string }
   /** Истребитель прикрывает зону вокруг клетки. Приказов не стоит, точку можно менять. */
   | { type: 'patrol'; unitId: string; at: string }
+  /** Посадить патруль: на аэродроме истребитель чинится. */
+  | { type: 'land'; unitId: string }
   | { type: 'deploy'; uid: string; at: string }
   | AttackAction
   /** Тактика из руки; target — клетка, если карта требует цель. */

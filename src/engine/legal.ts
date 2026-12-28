@@ -19,6 +19,7 @@ import {
   reactionOptions,
   rebaseTargets,
   patrolTargets,
+  canLand,
   sortieTargets,
   tacticBlock,
   tacticTargets,
@@ -120,6 +121,7 @@ export function getLegalActions(state: GameState, side: Side): Action[] {
     fields.set(u.at, [...(fields.get(u.at) ?? []), u.id]);
     if (unitDef(state, u).airRole === 'fighter') {
       for (const at of patrolTargets(state, u.id)) if (at !== u.patrol?.at) out.push({ type: 'patrol', unitId: u.id, at });
+      if (u.hp < unitDef(state, u).hp && canLand(state, u.id)) out.push({ type: 'land', unitId: u.id });
       for (const target of sortieTargets(state, [u.id], visible)) out.push({ type: 'sortie', unitIds: [u.id], target });
     } else {
       strike.set(u.at, [...(strike.get(u.at) ?? []), u.id]);

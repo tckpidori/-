@@ -15,10 +15,12 @@ import {
   flakOver,
   INFRASTRUCTURE,
   inPatrolZone,
+  isAircraft,
   isNight,
   assaultDamage,
   outcomeOf,
   patrolRivals,
+  patrolsOf,
   STRAFE_DAMAGE,
   supportUnits,
   tacticArea,
@@ -29,6 +31,7 @@ import {
   type AttackAction,
   type GameState,
   type Patrol,
+  type Unit,
 } from '../engine/game';
 import { getLegalActions } from '../engine/legal';
 import { coordToKey, distance, keyToCoord, neighbors } from '../engine/map';
@@ -429,15 +432,22 @@ function scorePatrol(ctx: Ctx, unitId: string, p: Patrol): number {
   const cur = ctx.state.units.find((u) => u.id === unitId)?.patrol;
   const now = cur ? patrolValue(ctx, cur, unitId) : 0;
   const gain = patrolValue(ctx, p, unitId) - now;
-  // В зоне чужой патруль — будет бой, и его исход известен заранее: вступаем, только если сильнее.
   const u = ctx.state.units.find((o) => o.id === unitId)!;
   // Подбитому лучше постоять на ремонте: следующий бой его собьёт.
   if (u.hp < 2) return 0;
+  // В зоне чужой патруль — будет бой, и его исход известен заранее.
   const rival = patrolRivals(ctx.state, ctx.side, p.at)[0];
   if (rival) {
-    const c = clashOf(ctx.state, u, rival, rival.patrol!.at);
-    if (c.ownLoss >= c.foeLoss) return 0;
-    return 1.3 + c.foeLoss * 0.4 + (rival.hp <= c.foeLoss ? 1 : 0) + Math.max(-1, gain * 0.05);
+    const c = clashOf(ctx.state, u, rival);
+    if (c.ownLoss > c.foeLoss) return 0;
+    const ready = ctx.state.units.filter((o) => o.side === ctx.side && o.id !== u.id && isAircraft(ctx.state, o) && !o.acted);
+    const fighter = (o: Unit) => unitDef(ctx.state, o).airRole === 'fighter';
+    // Связанный боем или сбитый патруль в этот ход никого не перехватит: чистить небо надо до налёта.
+    const cleared = rival.airFight === ctx.state.turn ? 0 : Math.min(2, ready.filter((o) => !fighter(o)).length) * 1.5;
+    // Поровну — если второй истребитель сразу добьёт ослабленного или целый самолёт откроет дорогу налёту.
+    if (c.ownLoss === c.foeLoss && !(cleared && u.hp > 2) && !ready.some((o) => fighter(o) && o.hp >= rival.hp)) return 0;
+    const won = c.foeLoss > c.ownLoss ? 1 + c.foeLoss * 0.4 : 0;
+    return 1.3 + won + (rival.hp <= c.foeLoss ? 1 : 0) + cleared + Math.max(-1, gain * 0.05);
   }
   // Переносить зону — только ради заметной прибавки, иначе истребитель мечется каждый ход.
   return gain > Math.max(2, now * 0.25) ? 0.7 + gain * 0.1 : 0;
@@ -589,6 +599,11 @@ export function scoreAction(ctx: Ctx, action: Action, legal: Action[]): number {
       return scoreSortie(ctx, action.unitIds, action.target);
     case 'patrol':
       return scorePatrol(ctx, action.unitId, { at: action.at });
+    case 'land': {
+      // Чужой патруль целее нашего: на земле наш недосягаем и к следующему раунду подлечится.
+      const u = ctx.state.units.find((o) => o.id === action.unitId)!;
+      return u.hp < 2 || patrolsOf(ctx.state, ctx.enemy).some((o) => o.hp > u.hp) ? 0.8 : 0;
+    }
     case 'deploy': {
       const card = ctx.view.hand.find((c) => c.uid === action.uid)!;
       const role = CARDS[card.cardId].unitId!;

@@ -1420,14 +1420,11 @@ export function sortieCost(state: Pick<GameState, 'sides'>, side: Side): number 
   return state.sides[side].commander === 'air' ? 0 : 1;
 }
 
-/** Из чего складывается сила истребителя в бою над этой клеткой. Всё это видят обе стороны. */
-export function airForce(state: GameState, u: Unit, at: string): { label: string; value: number }[] {
-  const mates = patrolsOf(state, u.side).some((x) => x.id !== u.id);
+/** Сила истребителя в воздушном бою. Кто взлетел раньше и над чьей землёй бой, не важно: иначе выигрывает тот, кто первым поднял патруль. */
+export function airForce(state: GameState, u: Unit): { label: string; value: number }[] {
   return [
     { label: 'прочность', value: u.hp },
-    ...(tileOf(state, at).owner === u.side ? [{ label: 'своя земля', value: 1 }] : []),
-    ...(mates ? [{ label: 'напарник в небе', value: 1 }] : []),
-    ...(state.sides[u.side].commander === 'air' ? [{ label: 'командующий', value: ACE_FORCE }] : []),
+    ...(state.sides[u.side].commander === 'air' && u.side === state.active ? [{ label: 'командующий', value: ACE_FORCE }] : []),
   ];
 }
 
@@ -1435,8 +1432,8 @@ export function airForce(state: GameState, u: Unit, at: string): { label: string
 const MAX_AIR_LOSS = 2;
 
 /** Воздушный бой: слабый теряет разницу сил и садится, сильный остаётся в небе цел. Поровну — оба теряют по 1. */
-export function clashOf(state: GameState, own: Unit, foe: Unit, at: string): Clash {
-  const force = (u: Unit) => airForce(state, u, at).reduce((sum, p) => sum + p.value, 0);
+export function clashOf(state: GameState, own: Unit, foe: Unit): Clash {
+  const force = (u: Unit) => airForce(state, u).reduce((sum, p) => sum + p.value, 0);
   const [a, b] = [force(own), force(foe)];
   const loss = (gap: number) => (gap === 0 ? 1 : Math.max(0, Math.min(MAX_AIR_LOSS, gap)));
   return { own: a, foe: b, ownLoss: loss(b - a), foeLoss: loss(a - b) };
@@ -1519,7 +1516,7 @@ export function patrolRivals(state: GameState, side: Side, at: string): Unit[] {
 /** Истребитель занял зону, где уже кружит чужой: воздушный бой. */
 function dogfight(state: GameState, own: Unit, foe: Unit) {
   const at = foe.patrol!.at;
-  const c = clashOf(state, own, foe, at);
+  const c = clashOf(state, own, foe);
   (state.dogfights ??= []).push({ own: own.id, foe: foe.id, at, clash: c });
   resolveClash(state, own, foe, at, c);
   own.acted = true;
@@ -1557,6 +1554,20 @@ export function patrolTargets(state: GameState, unitId: string): Set<string> {
   return out;
 }
 
+/** Можно ли сейчас посадить патруль: на земле истребитель чинится, но до следующего взлёта никого не прикрывает. */
+export function canLand(state: GameState, unitId: string): boolean {
+  const u = state.units.find((x) => x.id === unitId);
+  return !!u && !!u.patrol && !u.acted && u.side === state.active && patrolsOf(state, u.side).includes(u);
+}
+
+function resolveLand(state: GameState, unitId: string) {
+  if (!canLand(state, unitId)) throw new Error('Этот истребитель сейчас не посадить');
+  const u = findUnit(state, unitId);
+  u.patrol = null;
+  u.acted = true;
+  log(state, `${unitDef(state, u).title} сел на ${u.at}.`, u.side);
+}
+
 function resolvePatrol(state: GameState, unitId: string, at: string) {
   const u = findUnit(state, unitId);
   if (u.side !== state.active) throw new Error('Это не ваш самолёт');
@@ -1585,7 +1596,7 @@ export function airBattle(state: GameState, group: Unit[], target: string): AirB
   const escorts = [...interceptors(state, side, target).filter((u) => !group.some((g) => g.id === u.id)), ...group.filter(fighter)].sort(strong);
   const prey = group.filter((u) => !fighter(u)).sort((a, b) => unitDef(state, b).cost - unitDef(state, a).cost);
   return {
-    duels: foes.slice(0, escorts.length).map((foe, i) => ({ foe, escort: escorts[i], clash: clashOf(state, escorts[i], foe, target) })),
+    duels: foes.slice(0, escorts.length).map((foe, i) => ({ foe, escort: escorts[i], clash: clashOf(state, escorts[i], foe) })),
     turned: foes.slice(escorts.length, escorts.length + prey.length).map((foe, i) => ({ foe, plane: prey[i] })),
   };
 }
@@ -2426,6 +2437,10 @@ export function applyAction(prev: GameState, action: Action): GameState {
 
     case 'patrol':
       resolvePatrol(state, action.unitId, action.at);
+      break;
+
+    case 'land':
+      resolveLand(state, action.unitId);
       break;
 
     case 'endTurn': {
