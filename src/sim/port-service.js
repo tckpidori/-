@@ -263,7 +263,7 @@ export class PortService {
     return !f ? own.cost : f.lvl >= 3 ? null : Math.round(own.cost * (f.lvl === 1 ? 1.4 : 2.4));
   }
   factoryRate(pid) { const own = PORT_BY_ID[pid].own, f = this.factory(pid); return own.rate * [0, 1, 2, 3.4][f ? f.lvl : 1] * (1 + this.g.captain.factory); }
-  factoryCap(pid) { const own = PORT_BY_ID[pid].own, f = this.factory(pid); return Math.round(own.rate * [0, 6, 12, 20][f ? f.lvl : 1]); }
+  factoryCap(pid) { const own = PORT_BY_ID[pid].own, f = this.factory(pid); return Math.round(own.rate * [0, 4, 8, 14][f ? f.lvl : 1]); }
   factoryBuy(pid) {
     const c = this.factoryCost(pid), g = this.g;
     if (c == null) return no('Фактория уже на пределе');

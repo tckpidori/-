@@ -194,7 +194,7 @@ export class Hud {
     if (g.grapple) $('.bar i', q.grap).style.transform = `scaleX(${clamp01(g.grapple.t / 5)})`;
     // Цель или задание
     const t = g.target; this.set('foe', !!t, (v) => { q.foe.hidden = !v; });
-    const info = g.quests.trackedInfo(), m = g.quests.marker(), showGoal = !!info && !g.quests.tut && !(t && (innerWidth < 760 || innerHeight < 420));
+    const info = g.quests.trackedInfo(), m = g.quests.marker(), showGoal = !!info && !g.quests.tut && !(t && (innerWidth < 1100 || innerHeight < 420));
     this.set('goalv', showGoal, (v) => { q.goal.hidden = !v; });
     if (showGoal) { this.set('g1', info.title, (v) => { $('b', q.goal).textContent = v; }); this.set('g2', [info.sub, m ? `${num(dist(s.x, s.z, m.x, m.z))} м` : ''].filter(Boolean).join(' · '), (v) => { $('small', q.goal).textContent = v; }); }
     if (t) {

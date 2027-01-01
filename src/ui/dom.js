@@ -11,3 +11,4 @@ export const store = {
   del(k) { try { localStorage.removeItem(k); } catch { /* хранилище недоступно */ } },
 };
 export const vibrate = (p) => { try { navigator.vibrate && navigator.vibrate(p); } catch { /* нет вибрации */ } };
+export const coins = (n) => plural(Math.round(n), 'монета', 'монеты', 'монет');

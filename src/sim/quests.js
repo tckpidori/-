@@ -46,7 +46,7 @@ export class Quests {
     if (type === 'deliver') {
       const good = rng.pick(p.prod.concat(portGoods(p))), cap = Math.max(20, g.player.stats.cargo), qty = clamp(Math.round(cap * rng.range(0.25, 0.55) / 5) * 5, 10, 160);
       const rw = r10(d * 0.55 + qty * GOODS[good].base * 0.38 + 120);
-      return { ...base, to: q.id, good, qty, reward: rw, xp: r10(rw * 0.16), days: Math.ceil(d / 380) + 2, title: `Доставить: ${GOODS[good].name.toLowerCase()}, ${qty}`, text: `Груз уже на причале. Отвезите его в ${q.name}. Место в трюме: ${qty}.` };
+      return { ...base, to: q.id, good, qty, reward: rw, xp: r10(rw * 0.16), days: Math.ceil(d / 380) + 2, title: `Доставить: ${GOODS[good].name.toLowerCase()}, ${qty}`, text: `Груз уже на причале. Отвезите его в порт ${q.name}. Место в трюме: ${qty}.` };
     }
     if (type === 'bring') {
       const pool = p.need.concat(p.need, portGoods(p)).filter((x) => !p.prod.includes(x)), good = rng.pick(pool), cap = Math.max(20, g.player.stats.cargo);

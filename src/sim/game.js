@@ -601,7 +601,7 @@ export class Game extends Emitter {
       return 'Он показывает рукой вперёд: бочки ещё на плаву. Вы подбираете и его самого, разумеется.';
     }
     if (kind === 'wreck') {
-      if (opt === 'search') { if (rng.chance(0.68)) return `В каюте капитана — сундучок: +${gold(150, 420)} монет.`; const d = Math.round(s.stats.hull * 0.08); this.combat.damage(s, d, 0, 2, null); return `Тлевший фитиль дошёл до пороха. Корпус −${d}.`; }
+      if (opt === 'search') { if (rng.chance(0.68)) return `В каюте капитана — сундучок. Монет в нём: ${gold(150, 420)}.`; const d = Math.round(s.stats.hull * 0.08); this.combat.damage(s, d, 0, 2, null); return `Тлевший фитиль дошёл до пороха. Корпус −${d}.`; }
       if (opt === 'crew') { const n = Math.min(rng.int(3, 9), Math.floor(s.stats.crew - s.crew)); if (n <= 0) { this.addXp(50); return 'Выжившие есть, но места нет. Вы оставляете им шлюпку и воду.'; } s.crew += n; refreshShip(s); return `Из трюма выбираются моряки: +${n} к команде.`; }
       return 'Огонёк гаснет за кормой.';
     }
@@ -610,7 +610,7 @@ export class Game extends Emitter {
       if (opt === 'ammo') { p.ammo.chain = Math.min(120, p.ammo.chain + 20); p.ammo.grape = Math.min(120, p.ammo.grape + 20); this.emit('items'); return 'Погреб заметно потяжелел.'; }
       return 'Купец машет шляпой и отстаёт.';
     }
-    if (kind === 'bottle') { if (p.maps.length < 3 && rng.chance(0.6)) { this.addTreasureMap(); return 'Это карта клада! Крестик появился на вашей карте.'; } return `«…прощай, Марта, деньги в бутылке». И правда: +${gold(60, 160)} монет.`; }
+    if (kind === 'bottle') { if (p.maps.length < 3 && rng.chance(0.6)) { this.addTreasureMap(); return 'Это карта клада! Крестик появился на вашей карте.'; } return `«…прощай, Марта, деньги в бутылке». И правда, монет там ${gold(60, 160)}.`; }
     if (kind === 'whales') {
       if (opt === 'watch') { this.addXp(70 + 20 * t); s.boostT = 25; return 'Команда молчит и улыбается. Киты идут рядом, и корабль будто легче скользит: +15% хода на время.'; }
       if (rng.chance(0.45)) return `Удача: ворвань ушла за ${gold(260, 520)} монет.`;
