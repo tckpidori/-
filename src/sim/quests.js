@@ -325,7 +325,7 @@ export class Quests {
   #stepTutorial(dt) {
     const g = this.g, t = this.tut, pl = g.player;
     t.t += dt;
-    if (t.step === 'steer' && g.steered > 0.7 && t.t > 1) this.#tutNext();
+    if (t.step === 'steer' && g.steered > 0.35 && t.t > 1) this.#tutNext();
     else if (t.step === 'sails' && pl.sailTarget >= 0.99) this.#tutNext();
     else if (t.step === 'buoy' && dist(pl.x, pl.z, t.x, t.z) < 24) this.#tutNext();
     else if (t.step === 'target' && (!t.dummy || t.dummy.state === 'gone' || t.dummy.state === 'sinking')) this.#tutNext();

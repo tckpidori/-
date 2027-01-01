@@ -88,7 +88,12 @@ export class View {
     // — Камера —
     const P = ip(pl, this._pp || (this._pp = {})), T0 = this.target, t = g.target;
     let tx = P.x + pl.vx * 0.9, tz = P.z + pl.vz * 0.9, zA = 1 + clamp((pl.cls.L - 18) / 75, 0, 0.55);
-    if (t && (t.state === 'ok' || t.hp > 0) && g.inCombat) { const d = Math.hypot(t.x - P.x, t.z - P.z), k = 0.42 * clamp01(1 - (d - 120) / 90); tx += (t.x - P.x) * k; tz += (t.z - P.z) * k; zA *= 1 + 0.3 * clamp01((d - 35) / 90); }
+    if (t && (t.state === 'ok' || t.hp > 0) && g.inCombat) {
+      // Держим в кадре оба корабля: в портрете отъезжаем, если враг сбоку, в ландшафте — если сверху или снизу
+      const dx = t.x - P.x, dz = t.z - P.z, d = Math.hypot(dx, dz), near = clamp01(1 - (d - 130) / 70), k = 0.46 * near, tv = Math.tan((this.cam.fov * Math.PI) / 360) * this.baseDist * this.zoom, far = 1 - k, pad = pl.cls.L * 0.5 + 9;
+      const need = Math.max((Math.abs(dx) * far + pad) / (tv * this.cam.aspect * 0.94), (Math.abs(dz) * far + pad + 8) / ((tv / Math.sin(PITCH)) * 0.72));
+      tx += dx * k; tz += dz * k; zA = Math.max(zA, lerp(zA, clamp(need, zA, 2.1), near));
+    }
     else if (!g.inCombat) zA *= 1 + 0.1 * clamp01(pl.speed / 14);
     const S = this.snap; this.snap = false;
     T0.x = S ? tx : damp(T0.x, tx, 2.6, dt); T0.z = S ? tz : damp(T0.z, tz, 2.6, dt); this.zoomAuto = S ? zA : damp(this.zoomAuto, zA, 1.4, dt);

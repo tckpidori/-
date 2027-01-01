@@ -381,24 +381,24 @@ export class Game extends Emitter {
       if (off > SIDE_ARC + 0.12) return 'arc';
       if (d > R * 1.12) return 'far';
       if (s.reload[side] > 0) return 'reload';
-      this.#spendAmmo(s);
       this.combat.fireSide(s, side, { target: t, dx, dz }, tight);
+      this.#spendAmmo(s);
       return 'fired';
     }
     let any = false;
     if (dx || dz) { // ручное наведение без цели
       const x = s.x + dx, z = s.z + dz, { side } = sideFor(s, x, z);
       if (s.reload[side] > 0) return 'reload';
-      this.#spendAmmo(s); this.combat.fireSide(s, side, { x, z }, tight); return 'fired';
+      this.combat.fireSide(s, side, { x, z }, tight); this.#spendAmmo(s); return 'fired';
     }
-    for (let k = 0; k < 2; k++) if (s.reload[k] <= 0) { this.#spendAmmo(s); any = this.combat.fireSide(s, k, null, tight) || any; }
+    for (let k = 0; k < 2; k++) if (s.reload[k] <= 0) { any = this.combat.fireSide(s, k, null, tight) || any; this.#spendAmmo(s); }
     return any ? 'fired' : 'reload';
   }
   #spendAmmo(s) {
     if (s.ammo === 'round') return;
     const n = Math.ceil(s.stats.guns / 4), a = this.profile.ammo;
     a[s.ammo] = Math.max(0, (a[s.ammo] || 0) - n);
-    if (a[s.ammo] <= 0) { const nm = AMMO[s.ammo].name; queueMicrotask(() => { s.ammo = 'round'; this.toast(`${nm}: запас вышел`, 'bad'); this.emit('ammo', 'round'); }); }
+    if (a[s.ammo] <= 0) { this.toast(`${AMMO[s.ammo].name}: запас вышел`, 'bad'); s.ammo = 'round'; this.emit('ammo', 'round'); }
     this.emit('items');
   }
   useRepair() {
@@ -562,7 +562,7 @@ export class Game extends Emitter {
       for (let d = isl.r * 0.5; d < isl.r * 2.5; d += 4) { const x = isl.x + Math.sin(a) * d, z = isl.z + Math.cos(a) * d; if (this.world.depth(x, z) > 6.5) { if (this.world.navOk(x, z)) spot = { x, z }; break; } }
     }
     if (!spot) return null;
-    const m = { island: isl.id, x: Math.round(spot.x), z: Math.round(spot.z), tier: this.threatTier() };
+    const m = { island: isl.id, x: spot.x, z: spot.z, tier: this.threatTier() };
     this.profile.maps.push(m); this.emit('map', m); return m;
   }
   diggable() { const s = this.player; return this.profile.maps.find((m) => dist(s.x, s.z, m.x, m.z) < 34) || null; }

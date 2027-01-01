@@ -193,6 +193,7 @@ body.screen #toasts{top:auto;bottom:calc(18px + var(--sb))}
 .vs .rw{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:36px}.vs .ln{display:grid;grid-template-columns:62px 1fr;gap:8px;align-items:center;margin-top:5px}.vs .ln .bar{margin:0}
 .dlg.two .cl{min-width:0}
 @media (orientation:landscape) and (max-height:500px){
+  #tut{top:calc(8px + var(--st));width:min(460px,calc(100vw - 330px - var(--sl) - var(--sr)))}#tut p{font-size:15.5px;line-height:1.22}
   .brd{padding:12px 16px}.brd .vs{margin:8px 0}.brd .vs .side{padding:6px 12px 9px}.brd .tell{padding:8px;margin:0 0 8px}.brd .st3 button{min-height:84px}.brd .btns{margin-top:8px}.brd .btn{min-height:44px}
 }
 @media (orientation:portrait){.vs .ln{grid-template-columns:1fr;gap:3px}.vs .side b{font-size:16px}}

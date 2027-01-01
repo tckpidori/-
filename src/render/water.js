@@ -38,11 +38,11 @@ export class Water {
       fragmentShader: /* glsl */ `
         uniform vec3 uSun, uSunC, uAmb, uDeep, uMid, uShal, uFoamC, uCam; uniform float uTime, uSea; uniform vec2 uWind;
         varying vec3 vP; varying vec2 vD; varying float vG; varying float vH;
-        float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+        float h21(vec2 p) { p = mod(p, 289.0); p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
         float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
         void main() {
-          vec2 p = mod(vP.xz, 512.0);
+          vec2 p = vP.xz;
           float r1 = vn(p * 0.55 + uTime * vec2(0.35, 0.22)), r2 = vn(p * 0.34 - uTime * vec2(0.2, 0.31));
           vec2 rip = vec2(r1 - 0.5, r2 - 0.5) * (0.22 + 0.3 * uSea);
           vec3 N = normalize(vec3(-vD.x * 1.9 - rip.x, 1.0, -vD.y * 1.9 - rip.y));

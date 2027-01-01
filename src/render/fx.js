@@ -38,10 +38,14 @@ export class FX {
     this.q = quality; this.light = { value: new T.Color(1, 1, 1) };
     const foamMat = new T.ShaderMaterial({
       transparent: true, depthWrite: false, uniforms: { ...waveU.u, uLight: this.light },
-      vertexShader: `attribute vec4 iA, iB; varying vec2 vQ; varying vec4 vC; ${WAVE_GLSL}
-        void main() { vQ = position.xz; vC = iB; vec2 w = iA.xz + position.xz * iA.w, d; float h = waveAt(w - uFocus, d) * shoalOf(groundAt(w));
+      vertexShader: `attribute vec4 iA, iB; varying vec2 vQ, vW; varying vec4 vC; ${WAVE_GLSL}
+        void main() { vQ = position.xz; vC = iB; vec2 w = iA.xz + position.xz * iA.w, d; vW = w; float h = waveAt(w - uFocus, d) * shoalOf(groundAt(w));
         gl_Position = projectionMatrix * viewMatrix * vec4(w.x, h + 0.12, w.y, 1.0); }`,
-      fragmentShader: `uniform vec3 uLight; varying vec2 vQ; varying vec4 vC; void main() { float r = length(vQ); float a = smoothstep(1.0, 0.72, r) * (0.55 + 0.45 * smoothstep(0.35, 0.9, r)); if (a * vC.a < 0.01) discard; gl_FragColor = vec4(vC.rgb * uLight, a * vC.a);
+      fragmentShader: `uniform vec3 uLight; varying vec2 vQ, vW; varying vec4 vC;
+        float h21(vec2 p) { p = mod(p, 289.0); p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+        float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
+        // Пена не бледнеет кругом, а рвётся на хлопья
+        void main() { float r = length(vQ); if (r > 1.0) discard; float n = vn(vW * 1.15) * 0.65 + vn(vW * 2.7) * 0.35, m = (1.0 - r * r) * vC.a * 1.9; float a = smoothstep(n - 0.06, n + 0.3, m) * min(1.0, vC.a * 1.5) * 0.9; if (a < 0.01) discard; gl_FragColor = vec4(vC.rgb * uLight, a);
         #include <colorspace_fragment>
       }`,
     });
@@ -114,13 +118,13 @@ export class FX {
     const sp = Math.hypot(s.vx, s.vz), L = s.cls.L, B = s.cls.B;
     if (near && dt) {
       let t = (this.wakeT.get(s.id) || 0) + dt * sp;
-      const every = Math.max(2.2, L * 0.085) * (this.q > 0 ? 1 : 1.7), fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
+      const every = Math.max(1.5, L * 0.055) * (this.q > 0 ? 1 : 1.5), fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
       if (t > every) {
         t = Math.min(t - every, every);
         if (sp > 2 && s.state !== 'sinking') {
           const k = clamp(sp / 14, 0.25, 1.1);
-          for (const q of [1, -1]) this.foam.add({ x: v.x + fx * L * 0.4 + fz * q * B * 0.28, z: v.z + fz * L * 0.4 - fx * q * B * 0.28, vx: fz * q * 2.5 * k + s.vx * 0.12, vz: -fx * q * 2.5 * k + s.vz * 0.12, s0: 0.5 + B * 0.05, s1: 1 + B * 0.17, life: 1.3 + L * 0.02, a: 0.55 * k });
-          this.foam.add({ x: v.x - fx * L * 0.47 + (Math.random() - 0.5) * B * 0.3, z: v.z - fz * L * 0.47 + (Math.random() - 0.5) * B * 0.3, s0: B * 0.2, s1: B * 0.48, life: 2.4 + L * 0.03, a: 0.5 * k });
+          for (const q of [1, -1]) this.foam.add({ x: v.x + fx * L * 0.4 + fz * q * B * 0.28, z: v.z + fz * L * 0.4 - fx * q * B * 0.28, vx: fz * q * 2.5 * k + s.vx * 0.12, vz: -fx * q * 2.5 * k + s.vz * 0.12, s0: 0.6 + B * 0.08, s1: 1.2 + B * 0.26, life: 1.5 + L * 0.02, a: 0.6 * k });
+          this.foam.add({ x: v.x - fx * L * 0.47 + (Math.random() - 0.5) * B * 0.3, z: v.z - fz * L * 0.47 + (Math.random() - 0.5) * B * 0.3, s0: B * 0.3, s1: 0.6 + B * 0.62, life: 3.4 + L * 0.04, a: 0.62 * k });
           if (s.bowDip > s.cls.H * 0.32 && sp > 6 && Math.random() < 0.7) for (let i = 0; i < 4; i++) this.puff.add({ x: v.x + fx * L * 0.5, y: v.y + 1, z: v.z + fz * L * 0.5, vx: s.vx * 0.5 + (Math.random() - 0.5) * 6, vy: 3 + Math.random() * 4, vz: s.vz * 0.5 + (Math.random() - 0.5) * 6, g: 14, s0: 0.4, s1: 0.9, life: 0.7, r: 0.96, gr: 0.99, b: 1, a: 0.7 });
         }
       }
