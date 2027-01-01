@@ -198,7 +198,7 @@ export class Hud {
     this.set('goalv', showGoal, (v) => { q.goal.hidden = !v; });
     if (showGoal) { this.set('g1', info.title, (v) => { $('b', q.goal).textContent = v; }); this.set('g2', [info.sub, m ? `${num(dist(s.x, s.z, m.x, m.z))} м` : ''].filter(Boolean).join(' · '), (v) => { $('small', q.goal).textContent = v; }); }
     if (t) {
-      const ship = !!t.cls, d = dist(s.x, s.z, t.x, t.z); this.set('fn', ship ? (t.elite ? t.captain : `«${t.name}»`) : 'Форт', (v) => { $('b', q.foe).textContent = v; });
+      const ship = !!t.cls, d = dist(s.x, s.z, t.x, t.z); this.set('fo', ship, (v) => q.foe.classList.toggle('fort', !v)); this.set('fn', ship ? (t.elite ? t.captain : `«${t.name}»`) : 'Форт', (v) => { $('b', q.foe).textContent = v; });
       const r = ship ? g.powerRatio(t) : 2, hos = ship ? g.hostile(s, t) : t.mad || g.nationHostile(t.nation), th = !hos ? ['мирный', 'good'] : r < 0.65 ? ['слабее вас', 'good'] : r < 1.25 ? ['на равных', 'au'] : r < 2 ? ['сильнее вас', 'bad'] : ['смертельно опасен', 'bad'];
       this.set('ft', th[0], () => { const e = $('.th', q.foe); e.textContent = t.state === 'surrendered' ? 'сдался' : th[0]; e.className = 'th ' + th[1]; });
       this.set('fk', `${ship ? t.cls.name : 'Береговая батарея'} · ${NATIONS[t.nation].name}`, (v) => { $('.kd', q.foe).textContent = v; }); this.set('fd', `${num(d)} м`, (v) => { $('.ds', q.foe).textContent = v; });

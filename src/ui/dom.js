@@ -8,6 +8,7 @@ export const plural = (n, a, b, c) => { const m = Math.abs(n) % 100, d = m % 10;
 export const store = {
   get(k, d = null) { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } },
+  get ok() { const k = 'porokh-probe'; if (!this.set(k, '1')) return false; this.del(k); return true; },
   del(k) { try { localStorage.removeItem(k); } catch { /* хранилище недоступно */ } },
 };
 export const vibrate = (p) => { try { navigator.vibrate && navigator.vibrate(p); } catch { /* нет вибрации */ } };

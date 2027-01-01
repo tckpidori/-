@@ -564,11 +564,17 @@ export class Game extends Emitter {
   // ————— Клады —————
   addTreasureMap() {
     const taken = new Set(this.profile.maps.map((m) => m.island)), s = this.player;
-    const isl = this.rng.pick(this.world.wild.filter((i) => !taken.has(i.id)).sort((a, b) => dist(a.x, a.z, s.x, s.z) - dist(b.x, b.z, s.x, s.z)).slice(0, 14));
-    let spot = null;
-    for (let k = 0; k < 40 && !spot; k++) {
-      const a = this.rng.range(0, 6.28);
-      for (let d = isl.r * 0.5; d < isl.r * 2.5; d += 4) { const x = isl.x + Math.sin(a) * d, z = isl.z + Math.cos(a) * d; if (this.world.depth(x, z) > 6.5) { if (this.world.navOk(x, z)) spot = { x, z }; break; } }
+    const near = this.world.wild.filter((i) => !taken.has(i.id)).sort((a, b) => dist(a.x, a.z, s.x, s.z) - dist(b.x, b.z, s.x, s.z));
+    let spot = null, isl = null;
+    // Сначала случайный из ближних островов; если к нему не подойти, берём следующий
+    for (let pool = near.slice(0, 14), rest = near.slice(14); !spot && (pool.length || rest.length);) {
+      if (!pool.length) pool = rest.splice(0, 14);
+      isl = pool.splice(this.rng.int(0, pool.length - 1), 1)[0];
+      const a0 = this.rng.range(0, 6.28);
+      for (let k = 0; k < 24 && !spot; k++) {
+        const a = a0 + k * 0.2618;
+        for (let d = isl.r * 0.5; d < isl.r * 2.5; d += 4) { const x = isl.x + Math.sin(a) * d, z = isl.z + Math.cos(a) * d; if (this.world.depth(x, z) > 6.5 && this.world.navOk(x, z)) { spot = { x, z }; break; } }
+      }
     }
     if (!spot) return null;
     const m = { island: isl.id, x: spot.x, z: spot.z, tier: this.threatTier() };

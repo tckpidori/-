@@ -150,8 +150,8 @@ export function stepAI(g, s, dt) {
   const e = angleDiff(s.heading, s.yaw);
   s.rudderCmd = clamp(e * 2.4 - s.r * 1.5, -1, 1);
   if (Math.abs(e) > 1.9 && s.speed > s.stats.vmax * 0.6 && s.cls.tier > 3) s.sailTarget = Math.min(s.sailTarget, 0.7);
-  if (ai.target) gunnery(g, s, ai, dt);
-  else if (s.squad && g.fortTarget) gunnery(g, s, ai, dt);
+  // Эскадра стреляет и без своей цели: в строю бьёт по тому, кто сам попал в сектор
+  if (ai.target || s.squad) gunnery(g, s, ai, dt);
 }
 
 function think(g, s, ai) {

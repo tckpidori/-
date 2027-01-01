@@ -34,3 +34,7 @@ test('абордаж всегда кончается, верный ответ в
   const s = rate(true), r = rate(false); assert.ok(s > r + 0.2, `умный ${s}, случайный ${r}`); assert.ok(r > 0.25 && r < 0.7, `случайный ${r}`); assert.ok(s < 0.995, `умный ${s}`);
 });
 test('форт можно подавить и порт разграбить', () => { const g = makeGame(); calm(g); const f = g.forts[0], port = g.world.portById[f.port]; g.profile.rep[port.nation] = -60; f.hp = 1; g.hitFort(f, { x: f.x, y: f.y, z: f.z, dmg: 50, ammo: 'round', owner: g.player }); assert.ok(f.hp <= 0); for (const q of g.forts) if (q.port === f.port) { q.hp = 0; q.downUntil = g.now + 1.5; } assert.equal(g.portStatus(port), 'raid'); const r = g.raidPort(port); assert.ok(r.gold > 0); assert.equal(g.portStatus(port), 'closed'); });
+test('эскадра в строю отстреливается, а форт по приказу обстреливает', () => {
+  const { g, s, f } = duel({ foe: 'brig' }); const a = createShip('brig', { nation: 'england', role: 'player', capFx: g.captainFxRaw, crewCount: 90, guns: { kind: 'cannon', cal: 12 } }); a.squad = true; g.addToSquad(a); g.squadHold = true;
+  initBody(a, f.x - 50 * Math.cos(f.yaw), f.z + 50 * Math.sin(f.yaw), f.yaw); let n = 0; g.on('muzzle', (x, y, z, m) => { if (m.s === a) n++; }); g.selectTarget(null); run(g, 12); assert.ok(n > 0, 'молчит'); void s;
+});

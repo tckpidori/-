@@ -32,3 +32,7 @@ test('обучение проходится целиком', () => {
   assert.equal(g.quests.tut, null, `застряли на ${g.quests.tut && g.quests.tut.step}, прошли ${seen}`); assert.ok(g.profile.story >= 1);
 });
 test('клады: карта ведёт к месту, где можно копать', () => { const g = makeGame(); calm(g); for (let i = 0; i < 12; i++) { g.addTreasureMap(); const m = g.profile.maps[g.profile.maps.length - 1]; assert.ok(m); assert.ok(g.world.navOk(m.x, m.z), 'клад на берегу'); } const m = g.profile.maps[0]; g.player.x = m.x; g.player.z = m.z; assert.equal(g.diggable(), m); const r = g.dig(m); assert.ok(r.gold > 0); assert.ok(!g.profile.maps.includes(m)); });
+test('карта клада находится всегда, пока есть свободные острова', () => {
+  const g = makeGame(); calm(g); const n = g.world.wild.length;
+  for (let r = 0; r < 12; r++) { g.profile.maps = []; for (let i = 0; i < Math.min(n, 30); i++) { const m = g.addTreasureMap(); assert.ok(m, `круг ${r}, карта ${i}`); const s = g.world.wild.find((w) => w.id === m.island); assert.ok(Math.hypot(m.x - s.x, m.z - s.z) < s.r * 2.5); } }
+});

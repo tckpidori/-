@@ -92,7 +92,7 @@ export class UI {
 
   // ————— Титул и новая игра —————
   title({ hasSave, onContinue, onNew }) {
-    const node = el(`<div id="title"><div><h1>Порох<br>и Соль</h1><p class="sub">Архипелаг, четыре короны и один пират, который мешает всем. Паруса, пушки и торговля.</p></div><div class="acts">${hasSave ? '<button class="btn" data-a="cont">Продолжить плавание</button><button class="btn alt" data-a="new">Новая игра</button>' : '<button class="btn" data-a="new">Выйти в море</button>'}<button class="btn alt" data-a="set">${icon('gear')}Настройки</button></div></div>`);
+    const node = el(`<div id="title"><div><h1>Порох<br>и Соль</h1><p class="sub">Архипелаг, четыре короны и один пират, который мешает всем. Паруса, пушки и торговля.</p>${store.ok ? '' : '<p class="sub au">Браузер не даёт сохранять игру. Код сохранения есть в настройках, скопируйте его перед выходом.</p>'}</div><div class="acts">${hasSave ? '<button class="btn" data-a="cont">Продолжить плавание</button><button class="btn alt" data-a="new">Новая игра</button>' : '<button class="btn" data-a="new">Выйти в море</button>'}<button class="btn alt" data-a="set">${icon('gear')}Настройки</button></div></div>`);
     const s = { node, sticky: true, act: (a) => { if (a === 'cont') { this.close(s); onContinue(); } else if (a === 'set') this.settings(); else this.newGame((o) => { this.close(s); onNew(o); }, hasSave); } };
     this.push(s);
   }

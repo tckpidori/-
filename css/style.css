@@ -53,6 +53,7 @@ p{margin:0}
 #foe .hd{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
 #foe b{font:800 17px/1.1 var(--title);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#foe .th{font-size:14px;font-weight:700;white-space:nowrap}
 #foe small{display:flex;justify-content:space-between;color:var(--dim);font-size:14px;line-height:1.2}
+#title .au{color:var(--gold)}#foe.fort .s,#foe.fort .c{display:none}#foe.fort .two{grid-template-columns:1fr!important}
 #foe .two{display:grid;grid-template-columns:2fr 1fr 1fr;gap:5px}
 #zone{position:absolute;left:0;bottom:0;width:52%;height:62%;pointer-events:auto;touch-action:none}
 #stick{position:absolute;width:124px;height:124px;margin:-62px 0 0 -62px;border-radius:50%;border:2px solid rgba(247,238,218,.42);background:rgba(12,42,51,.34);display:grid;place-items:center;color:rgba(247,238,218,.5);transition:opacity .2s}
@@ -174,7 +175,7 @@ input[type=text],textarea{font:inherit;font-size:18px;width:100%;min-height:48px
   #title{flex-direction:row;align-items:flex-end;gap:20px}#title h1{font-size:64px}#title .sub{max-width:15em}#title>div:first-child{align-self:flex-start}
   #tut{top:calc(64px + var(--st))}#toasts{top:calc(66px + var(--st))}
   .dlg{padding:14px 16px}.vs{margin:8px 0}.st3 button{padding:8px 6px}
-  #squad{top:calc(96px + var(--st))}
+  #squad{top:calc(96px + var(--st));flex-direction:row}#squad button{max-width:128px;padding-right:8px}
 }
 @media(prefers-reduced-motion:reduce){.hl,.toast{animation:none}}
 
