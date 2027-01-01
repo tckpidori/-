@@ -27,7 +27,7 @@ p{margin:0}
 #c,#ov,#veil{position:fixed;inset:0;width:100%;height:100%;display:block}
 #ov,#veil{pointer-events:none}
 #boot{position:fixed;inset:0;display:grid;place-content:center;text-align:center;gap:10px;background:linear-gradient(#1b7f8f,#0c2a33);z-index:90;transition:opacity .5s}
-#boot h1{font-size:44px}#boot.off{opacity:0;pointer-events:none}
+#boot h1{font-size:44px}#boot.off{opacity:0;pointer-events:none}#boot.off>*{visibility:hidden}
 
 /* ————— HUD ————— */
 #hud{position:fixed;inset:0;pointer-events:none;font-size:15px}
@@ -163,7 +163,7 @@ input[type=text],textarea{font:inherit;font-size:18px;width:100%;min-height:48px
   #goal{left:calc(8px + var(--sl));top:calc(100px + var(--st));max-width:calc(100vw - 132px)}
   #foe{left:calc(8px + var(--sl));top:calc(100px + var(--st));transform:none;width:calc(100vw - 132px)}
   #squad{top:calc(168px + var(--st))}
-  #toasts{top:calc(172px + var(--st))}#tut{top:calc(160px + var(--st))}
+  #toasts{top:calc(172px + var(--st))}#tut{top:calc(178px + var(--st))}
   #ctx{bottom:calc(226px + var(--sb))}
   .scr>header h2{font-size:22px}
 }

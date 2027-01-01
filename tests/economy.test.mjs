@@ -36,3 +36,13 @@ test('фактория копит товар, склад ограничен, з�
 test('во всех портах известные услуги и товары', () => {
   for (const p of PORTS) { const s = servicesOf(p); assert.ok(typeof s.workshop === 'boolean' || s.workshop === undefined || s.workshop); for (const x of [...p.prod, ...p.need]) assert.ok(GOODS[x], x); } assert.equal(GOOD_LIST.length, 16); assert.ok(Object.values(SHIPS).every((c) => c.price > 0));
 });
+test('на каждый товар родного порта есть известный покупатель', () => {
+  for (const nation of ['england', 'france', 'spain', 'holland']) {
+    const g = makeGame({ nation }), h = g.world.portById[g.profile.home];
+    for (const good of h.prod) assert.ok(g.buyersOf(good, h.dockX, h.dockZ, h.id).length, `${nation}: некому продать ${good}`);
+  }
+});
+test('тонущий корабль не может спрятаться в порту', () => {
+  const g = makeGame(), h = g.world.portById[g.profile.home]; g.player.x = h.dockX; g.player.z = h.dockZ;
+  assert.equal(g.dockable(), h); g.player.state = 'sinking'; assert.equal(g.dockable(), null);
+});

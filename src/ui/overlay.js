@@ -7,7 +7,7 @@ import { num } from './dom.js';
 const o = {}, o2 = {}, L = {};
 export class Overlay {
   constructor(canvas, view, game) {
-    this.c = canvas; this.x = canvas.getContext('2d'); this.v = view; this.g = game; this.pops = []; this.aim = null;
+    this.c = canvas; this.x = canvas.getContext('2d'); this.v = view; this.g = game; this.pops = []; this.aim = null; this.top = 64; // ниже верхних плашек: сюда прижимаются указатели
     game.on('hit', (x, y, z, h) => {
       if (!(h.by && h.by.squad) && !(h.s && h.s.squad)) return;
       const key = h.s, last = this.pops.find((p) => p.key === key && p.t < 0.5 && p.zone === h.zone);
@@ -114,7 +114,7 @@ export class Overlay {
     for (const p of g.world.ports) { const d = dist(p.dockX, p.dockZ, pl.x, pl.z); if (d > 340 || !g.profile.known[p.id]) continue; this.v.project(p.x, 34, p.z, o); if (o.x > 30 && o.x < this.v.w - 30 && o.y > 20 && o.y < this.v.h) { this.text(p.name, o.x, o.y, 19, NATIONS[p.nation].id === 'pirates' ? '#e9e4d8' : '#fff7e2'); } }
   }
   #edgePos(x, z) {
-    const v = this.v, mx = 34, my0 = v.w < 620 ? 172 : 64, my1 = v.w < 620 ? 236 : 40; v.project(x, 2, z, o);
+    const v = this.v, mx = 34, my0 = this.top, my1 = v.w < 620 ? 236 : 40; v.project(x, 2, z, o);
     const inside = !o.behind && o.x > mx && o.x < v.w - mx && o.y > my0 && o.y < v.h - my1;
     if (inside) return null;
     const pl = this.g.player, cx = v.w / 2, cy = (my0 + v.h - my1) / 2, a = Math.atan2((z - pl.z) * 0.77, x - pl.x), dx = Math.cos(a), dy = Math.sin(a), k = Math.min((v.w / 2 - mx) / Math.abs(dx || 1e-6), ((v.h - my1 - my0) / 2) / Math.abs(dy || 1e-6));

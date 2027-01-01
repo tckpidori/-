@@ -258,6 +258,7 @@ export class Quests {
       const t = this.tut;
       if (t.step === 'buoy') return { x: t.x, z: t.z, label: 'Буй' };
       if (t.step === 'target' && t.dummy) return { x: t.dummy.x, z: t.dummy.z, label: 'Мишень' };
+      if (t.step === 'loot') { const f = g.floats.filter((x) => x.type === 'loot').sort((a, b) => dist(a.x, a.z, g.player.x, g.player.z) - dist(b.x, b.z, g.player.x, g.player.z))[0]; return f ? { x: f.x, z: f.z, label: 'Бочки' } : null; }
       if (t.step === 'dock') { const h = W[this.p.home]; return { x: h.dockX, z: h.dockZ, label: h.name }; }
       return null;
     }
@@ -272,7 +273,8 @@ export class Quests {
     if (st?.elite) { const e = ELITES[st.elite], s = this.live.elite; return s && s.state === 'ok' ? { x: s.x, z: s.z, label: e.captain } : { x: e.x, z: e.z, label: e.captain, r: 110 }; }
     if (st && ['upgrade', 'officer', 'trade', 'bigger'].includes(st.id)) {
       const need = (p) => !g.nationHostile(p.nation) && g.profile.known[p.id] && (st.id === 'officer' ? p.kind !== 'factory' : st.id === 'bigger' ? p.yard >= 3 : st.id === 'upgrade' ? p.kind !== 'factory' : true);
-      const p = st.id === 'trade' ? null : g.world.nearestPort(g.player.x, g.player.z, need);
+      // В торговом задании ведём к ближнему покупателю того, что лежит в трюме
+      const p = st.id === 'trade' ? Object.keys(g.squadCargo()).map((c) => g.buyersOf(c, g.player.x, g.player.z)[0]).filter(Boolean).sort((a, b) => dist(a.dockX, a.dockZ, g.player.x, g.player.z) - dist(b.dockX, b.dockZ, g.player.x, g.player.z))[0] : g.world.nearestPort(g.player.x, g.player.z, need);
       return p ? { x: p.dockX, z: p.dockZ, label: p.name } : null;
     }
     return null;

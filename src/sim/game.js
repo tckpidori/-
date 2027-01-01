@@ -39,6 +39,11 @@ export function newProfile(o = {}) {
   for (const p of PORTS) if (p.nation === nation) known[p.id] = true;
   PORTS.filter((p) => p.kind === 'factory').sort((a, b) => dist(a.x, a.z, home.x, home.z) - dist(b.x, b.z, home.x, home.z)).slice(0, 2).forEach((p) => { known[p.id] = true; });
   const foe = { england: 'spain', spain: 'england', france: 'holland', holland: 'france' };
+  // На каждый товар родного порта капитан с первого дня знает хотя бы одного покупателя
+  for (const good of home.prod) {
+    const buyers = PORTS.filter((p) => p.need.includes(good) && p.nation !== foe[nation] && p.nation !== 'pirates').sort((a, b) => dist(a.x, a.z, home.x, home.z) - dist(b.x, b.z, home.x, home.z));
+    if (buyers.length && !buyers.some((p) => known[p.id])) known[buyers[0].id] = true;
+  }
   return {
     v: 1, name: o.name || 'Капитан', nation, home: home.id, difficulty: o.difficulty || 'normal', gold: 900, xp: 0, level: 1, points: 0,
     perks: [], officers: {}, relics: [], relicsOn: [], rep, items: { repair: 2, keg: 1 }, ammo: { chain: 20, grape: 20, fire: 0 },
@@ -498,7 +503,7 @@ export class Game extends Emitter {
 
   // ————— Порт —————
   dockable() {
-    const s = this.player;
+    const s = this.player; if (s.state !== 'ok') return null;
     for (const p of this.world.ports) {
       const d = dist(s.x, s.z, p.dockX, p.dockZ);
       if (d < 52 + s.cls.L * 0.3) return p;
@@ -544,6 +549,10 @@ export class Game extends Emitter {
     const f = this.forts.find((x) => x.port === p.id); if (f) { f.hp = f.hpMax * 0.35; f.mad = true; f.t = 25; }
     return { gold: loot, goods: got, crew: Math.round(crew - this.player.crew) };
   }
+  // Кому из известных портов нужен товар: ближние первыми
+  buyersOf(good, x, z, exceptId) {
+    return this.world.ports.filter((p) => p.id !== exceptId && p.need.includes(good) && this.profile.known[p.id] && !this.nationHostile(p.nation)).sort((a, b) => dist(a.dockX, a.dockZ, x, z) - dist(b.dockX, b.dockZ, x, z));
+  }
   discover(pid, silent) {
     const p = this.profile;
     if (p.known[pid]) return;
@@ -565,7 +574,7 @@ export class Game extends Emitter {
     const m = { island: isl.id, x: spot.x, z: spot.z, tier: this.threatTier() };
     this.profile.maps.push(m); this.emit('map', m); return m;
   }
-  diggable() { const s = this.player; return this.profile.maps.find((m) => dist(s.x, s.z, m.x, m.z) < 34) || null; }
+  diggable() { const s = this.player; if (s.state !== 'ok') return null; return this.profile.maps.find((m) => dist(s.x, s.z, m.x, m.z) < 34) || null; }
   dig(m) {
     const p = this.profile, rng = this.rng, out = { gold: Math.round((700 + 520 * Math.pow(m.tier, 1.6)) * rng.range(0.8, 1.35)), goods: {}, relic: null };
     p.maps = p.maps.filter((x) => x !== m); p.stats.treasure++;

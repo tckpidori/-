@@ -162,6 +162,12 @@ export class Hud {
     const x = TUTORIAL_TEXT[t.step]; q.tut.innerHTML = `<h3>${x.title}</h3><p>${x.text}</p><button>Пропустить</button>`;
     if (x.hl && q[x.hl]) q[x.hl].classList.add('hl');
   }
+  // Указатели у края экрана не должны прятаться под верхними плашками
+  insets() {
+    const q = this.q, narrow = innerWidth < 620; let b = 0;
+    for (const e of narrow ? [q.ship, q.mini, q.foe, q.goal, q.tut] : [q.foe, q.goal, q.tut]) if (!e.hidden) b = Math.max(b, e.getBoundingClientRect().bottom);
+    this.ov.top = Math.max(narrow ? 130 : 64, b + 26);
+  }
 
   // ————— Покадрово: только дешёвые вещи —————
   frame(dt) {
@@ -207,6 +213,7 @@ export class Hud {
     this.set('ctx', h, (v) => { q.ctx.innerHTML = v; });
     this.#mini(s);
     const e = g.env; this.set('wl', `${windKnots(e.wind)} уз · ${seaName(g.waves.sea)}`, (v) => { $('.lbl', q.mini).textContent = v; });
+    this.set('ins', `${!q.tut.hidden && g.quests.tut?.step}|${q.foe.hidden}|${q.goal.hidden}|${innerWidth}|${innerHeight}`, () => this.insets());
     this.ui.veil(e);
   }
   #mini(s) {
