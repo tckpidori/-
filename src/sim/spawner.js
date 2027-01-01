@@ -58,7 +58,7 @@ export class Spawner {
       const cls = rng.pick(NAVY[clamp(this.#tier(rng, tier + 0.5), 1, 7)]);
       g.spawn(cls, { nation, role: 'patrol', x: w.x, z: w.z, yaw, skill: rng.range(0.4, 0.65) + g.difficulty.skill, crew: rng.range(0.65, 0.9) }, makeAI('patrol', { aggr: rng.range(0.4, 0.8), rangeK: rng.range(0.4, 0.6) }));
     } else {
-      const t = clamp(this.#tier(rng, tier - 0.2), 1, Math.min(6, tier + 1)), cls = rng.pick(PIRATE[t]);
+      const best = Math.max(...g.squad.map((x) => x.cls.tier)), t = clamp(this.#tier(rng, tier - 0.2), 1, Math.min(6, tier + 1, best + 1)), cls = rng.pick(PIRATE[t]);
       const s = g.spawn(cls, { nation: 'pirates', role: 'pirate', x: w.x, z: w.z, yaw, skill: rng.range(0.25, 0.55) + g.difficulty.skill, crew: rng.range(0.55, 0.85), sailColor: rng.pick(PSAIL), hullColor: rng.chance(0.5) ? 'dark' : 'oak', guns: { kind: rng.weighted([['cannon', 5], ['carronade', 2], ['culverin', 1]]), cal: this.cal(cls) } }, makeAI('hunt', { aggr: rng.range(0.35, 0.9), rangeK: rng.range(0.32, 0.55) }));
       this.fillCargo(s, rng.range(0.1, 0.35), near);
       if (tier >= 2 && rng.chance(0.28)) g.spawnPack(s, [rng.pick(PIRATE[clamp(t - 1, 1, 4)])]);

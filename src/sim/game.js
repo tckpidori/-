@@ -142,7 +142,8 @@ export class Game extends Emitter {
   // Сложность мира подстраивается под уровень и флагман
   threatTier() {
     const t = Math.max(...this.squad.map((s) => s.cls.tier));
-    return clamp(Math.round(t * 0.62 + this.profile.level * 0.24 + 0.1), 1, 6);
+    // Опыт капитана поднимает ставки, но не больше чем на класс выше его лучшего корабля
+    return clamp(Math.round(t * 0.62 + this.profile.level * 0.24 + 0.1), 1, Math.min(6, t + 1));
   }
   toast(text, kind = '') { this.emit('toast', text, kind); }
 
@@ -816,8 +817,8 @@ export class Game extends Emitter {
 
   // ————— Сохранение —————
   save() {
-    const p = this.profile;
-    return JSON.stringify({ v: 1, profile: p, squad: this.squad.filter((s) => s.state === 'ok').map(serializeShip), active: Math.max(0, this.squad.indexOf(this.player)), day: this.env.day, clock: +this.env.clock.toFixed(4), wind: +this.env.windDir.toFixed(2), eco: this.eco.serialize(), docked: this.docked ? this.docked.id : null });
+    const p = this.profile, afloat = this.squad.filter((s) => s.state === 'ok');
+    return JSON.stringify({ v: 1, profile: p, squad: afloat.map(serializeShip), active: Math.max(0, afloat.indexOf(this.player)), day: this.env.day, clock: +this.env.clock.toFixed(4), wind: +this.env.windDir.toFixed(2), eco: this.eco.serialize(), docked: this.docked ? this.docked.id : null });
   }
   load(json) {
     const d = typeof json === 'string' ? JSON.parse(json) : json;
