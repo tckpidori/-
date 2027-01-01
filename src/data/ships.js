@@ -5,7 +5,7 @@
 //   tau      — инерция разгона, с;  grip — сопротивление дрейфу, 1/с
 //   guns     — орудий на борт;  maxCal — предельный калибр
 export const SHIPS = {
-  tartane: { id: 'tartane', name: 'Тартана', tier: 1, L: 15, B: 4.8, D: 1.3, H: 1.9, masts: 1, rig: 'fore', vmax: 13.5, turn: 36, tau: 2.8, grip: 1.9, hull: 260, sails: 120, crewMin: 5, crewMax: 26, cargo: 32, guns: 3, maxCal: 6, reload: 5.4, price: 2400,
+  tartane: { id: 'tartane', name: 'Тартана', tier: 1, L: 15, B: 4.8, D: 1.3, H: 1.9, masts: 1, rig: 'fore', vmax: 13.5, turn: 36, tau: 2.8, grip: 1.9, hull: 260, sails: 120, crewMin: 5, crewMax: 26, cargo: 32, guns: 4, maxCal: 6, reload: 5.4, price: 2400,
     desc: 'Рыбацкая лодка, возомнившая себя кораблём. Вёрткая и дешёвая.' },
   sloop: { id: 'sloop', name: 'Шлюп', tier: 1, L: 19, B: 5.8, D: 1.6, H: 2.3, masts: 1, rig: 'fore', vmax: 14.8, turn: 33, tau: 3.2, grip: 1.8, hull: 440, sails: 170, crewMin: 9, crewMax: 45, cargo: 52, guns: 5, maxCal: 8, reload: 5.8, price: 7000,
     desc: 'Любимец контрабандистов: быстрый, послушный, держится круто к ветру.' },

@@ -42,13 +42,15 @@ function boot() {
     // Под экранами мир стоит: перерисовываем редко и бережём батарею
     if (paused && (idle += dt) < 0.25) return; idle = 0;
     const alpha = paused ? 1 : game.update(dt), sdt = paused ? 0 : Math.min(dt, 0.1) * game.warp;
+    // Смена разрешения очищает холст, поэтому только до отрисовки
+    if (!paused) view.adapt(dt);
     view.render(paused ? 0 : dt, alpha, sdt);
-    if (!paused) { overlay.render(dt, alpha); if (!demo) hud.frame(dt); view.adapt(dt); if (!demo) ui.pump(); audio.frame(dt); } else { audio.frame(dt); ui.pump(); }
+    if (!paused) { overlay.render(dt, alpha); if (!demo) hud.frame(dt); if (!demo) ui.pump(); audio.frame(dt); } else { audio.frame(dt); ui.pump(); }
     if (!demo && (saveT -= dt) <= 0) { saveT = 20; if (!game.inCombat) ui.save(); }
   };
   requestAnimationFrame(loop);
 
-  const resize = () => { view.resize(); overlay.resize(); hud.home(); };
+  const resize = () => { view.resize(); overlay.resize(); hud.home(); idle = 1; };
   addEventListener('resize', resize); addEventListener('orientationchange', () => setTimeout(resize, 250));
   addEventListener('pagehide', ui.save); document.addEventListener('visibilitychange', () => { if (document.hidden) { ui.save(); audio.suspend(); } else { last = performance.now(); audio.resume(); } });
   for (const t of ['contextmenu', 'gesturestart', 'dblclick']) document.addEventListener(t, (e) => { if (!/INPUT|TEXTAREA/.test(e.target.tagName)) e.preventDefault(); }, { passive: false });
