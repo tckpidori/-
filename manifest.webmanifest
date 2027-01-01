@@ -1,0 +1,1 @@
+{ "name": "Порох и Соль", "short_name": "Порох и Соль", "start_url": "./index.html", "display": "fullscreen", "background_color": "#0c2a33", "theme_color": "#0c2a33", "lang": "ru", "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }] }
