@@ -201,7 +201,7 @@ export class Game extends Emitter {
   }
   #wire(s) {
     s.onGround = (v) => {
-      if (this.env.time - (s.groundT || -9) < 0.9) return;
+      if (this.env.time - (s.groundT ?? -9) < 0.9) return;
       s.groundT = this.env.time;
       const d = s.stats.hull * 0.0021 * v * v * 0.55 * s.stats.ground;
       this.combat.damage(s, Math.min(d, s.stats.hull * 0.16), 0, 0, null);
@@ -669,7 +669,7 @@ export class Game extends Emitter {
 
   #crash(a, b, v) {
     const t = this.env.time;
-    if (t - (a.crashT || -9) < 1.1 && a.crashW === b.id) return;
+    if (t - (a.crashT ?? -9) < 1.1 && a.crashW === b.id) return;
     a.crashT = b.crashT = t; a.crashW = b.id; b.crashW = a.id;
     const E = v * v * 0.5, c = lastContact, im = (a.mass * b.mass) / (a.mass + b.mass);
     const bow = (s) => ((c.cx - s.x) * Math.sin(s.yaw) + (c.cz - s.z) * Math.cos(s.yaw)) / s.cls.L > 0.3;

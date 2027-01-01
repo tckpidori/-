@@ -8,7 +8,7 @@ import { Boarding } from '../src/sim/boarding.js';
 import { RNG } from '../src/core/rng.js';
 
 function duel({ me = 'brig', foe = 'brig', nation = 'pirates', d = 55, ang = 0, yaw = 0 } = {}) {
-  const g = makeGame(); calm(g); g.env.step = () => Object.assign(g.env, { windDir: 0, wind: 8, wx: 0, wz: 1, storm: 0, fog: 0 }); g.env.step(0);
+  const g = makeGame(); calm(g); g.env.step = () => Object.assign(g.env, { windDir: 0, wind: 0.8, wx: 0, wz: 1, storm: 0, fog: 0 }); g.env.step(0);
   const s = createShip(me, { nation: 'england', role: 'player', capFx: g.captainFxRaw, crewCount: 999 }); g.replaceShip(g.player, s);
   const at = openSpot(g, 220);
   initBody(s, at.x, at.z, 0); s.heading = 0; const a = Math.PI / 2 + ang;
