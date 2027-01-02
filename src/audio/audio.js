@@ -68,7 +68,7 @@ export class Audio {
     on('quest', (w) => { if (w === 'fail' || w === 'abandon') this.ui('deny'); else if (w === 'accept') this.ui('tick'); }); on('prize', () => this.ui('coin')); on('relic', () => this.ui('level')); on('ignite', (s) => s === this.game.player && this.burst({ dur: 0.8, type: 'bandpass', f0: 700, f1: 1800, v: 0.3, att: 0.1 }));
   }
   frame() {
-    const c = this.ctx, g = this.game; if (!c || c.state !== 'running' || !g.player) return; const t = c.currentTime, p = g.player, e = g.env, map = g.mode === 'map', calm = g.docked ? 0.35 : map ? 0.6 : 1, sp = map ? (g.map.moving && g.map.rate > 0 ? g.map.knots() * 0.5 : 0) : Math.hypot(p.vx ?? 0, p.vz ?? 0), sw = 0.75 + 0.25 * Math.sin(t * 0.7) * Math.sin(t * 0.31 + 1);
+    const c = this.ctx, g = this.game; if (!c || c.state !== 'running' || !g.player) return; const t = c.currentTime, p = g.player, e = g.env, map = g.mode === 'map', calm = g.docked ? 0.35 : map ? 0.6 : 1, sp = (map ? (g.map.moving && g.map.rate > 0 ? g.map.knots() * 0.5 : 0) : Math.hypot(p.vx ?? 0, p.vz ?? 0)) || 0, sw = 0.75 + 0.25 * Math.sin(t * 0.7) * Math.sin(t * 0.31 + 1);
     this.sea.g.gain.setTargetAtTime((0.16 + 0.22 * e.storm) * sw * calm, t, 0.3); this.wash.g.gain.setTargetAtTime(clamp(sp / 14, 0, 1) * 0.085 * sw * calm, t, 0.3); this.wind.g.gain.setTargetAtTime((0.015 + 0.17 * e.storm + 0.02 * (sw - 0.6)) * calm, t, 0.5); this.wind.b.frequency.setTargetAtTime(420 + 260 * sw + 380 * e.storm, t, 0.6); this.rain.g.gain.setTargetAtTime(Math.max(0, e.storm - 0.25) * 0.09 * calm, t, 0.5);
     this.#music(t);
   }

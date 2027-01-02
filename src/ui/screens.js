@@ -1,6 +1,6 @@
 // Экраны: каркас (стопка экранов, диалоги, всплывающие строки), титул, настройки и всё, что случается в море.
 // Каюта, порт и абордаж живут в соседних файлах и подмешиваются в класс.
-import { $, el, esc, num, plural, coins, store, vibrate } from './dom.js';
+import { $, el, esc, num, plural, coins, vibrate } from './dom.js';
 import { icon } from './icons.js';
 import { flag, gold, goodsLine, days, shipSil } from './widgets.js';
 import { SHIPS } from '../data/ships.js';
@@ -59,7 +59,7 @@ export class UI {
   // Диалоги не должны перекрывать бой или друг друга
   queue(f) { this.q.push(f); }
   pump() { if (!this.q.length || this.game.defeatT > 0) return; const top = this.stack[this.stack.length - 1]; if (top && top.modal) return; this.q.shift()(); }
-  push(s) { const now = performance.now(); for (const t of [...this.toasts.children]) if (now - t.born > 500) t.remove(); s.node.dataset.scr = '1'; this.stack.push(s); this.root.append(s.node); document.body.classList.add('screen'); this.overlay.aim = null; s.node.tabIndex = -1; s.node.focus({ preventScroll: true }); return s; }
+  push(s) { const now = performance.now(); for (const t of [...this.toasts.children]) if (now - t.born > 500) t.remove(); s.node.dataset.scr = '1'; this.stack.push(s); this.root.append(s.node); document.body.classList.add('screen'); this.overlay.aim = null; s.node.tabIndex = -1; const ua = navigator.userActivation; if (!ua || ua.hasBeenActive) s.node.focus({ preventScroll: true }); return s; }
   #idle() { if (this.stack.length) return; document.body.classList.remove('screen'); if (this.hud) this.hud.refresh(); if (this.chart) { this.chart.dirty = true; this.chart.slow(); if (this.chart.sel) this.chart.card(); } }
   close(s) { const i = this.stack.indexOf(s); if (i < 0) return; this.stack.splice(i, 1); s.node.remove(); s.onClose && s.onClose(); const t = this.stack[this.stack.length - 1]; if (t && t.refresh) t.refresh(); this.#idle(); }
   back() { const t = this.stack[this.stack.length - 1]; if (t && !t.sticky) this.close(t); }
@@ -104,10 +104,27 @@ export class UI {
   }
 
   // ————— Титул и новая игра —————
-  title({ hasSave, onContinue, onNew }) {
-    const node = el(`<div id="title"><div><h1>Порох<br>и Соль</h1><p class="sub">Архипелаг, четыре короны и один пират, который мешает всем. Ведите эскадру по карте, торгуйте, нанимайте офицеров и принимайте бой под парусами.</p>${store.ok ? '' : '<p class="sub au">Браузер не даёт сохранять игру. Код сохранения есть в настройках, скопируйте его перед выходом.</p>'}</div><div class="acts">${hasSave ? '<button class="btn" data-a="cont">Продолжить плавание</button><button class="btn alt" data-a="new">Новая игра</button>' : '<button class="btn" data-a="new">Выйти в море</button>'}<button class="btn alt" data-a="set">${icon('gear')}Настройки</button></div></div>`);
-    const s = { node, sticky: true, act: (a) => { if (a === 'cont') { this.close(s); onContinue(); } else if (a === 'set') this.settings(); else this.newGame((o) => { this.close(s); onNew(o); }, hasSave); } };
-    this.push(s);
+  title({ onContinue, onNew }) {
+    const sv = this.saves, node = el('<div id="title"><div><h1>Порох<br>и Соль</h1><p class="sub">Архипелаг, четыре короны и один пират, который мешает всем. Ведите эскадру по карте, торгуйте, нанимайте офицеров и принимайте бой под парусами.</p><p class="sub note" hidden></p></div><div class="acts"></div></div>');
+    const note = $('.note', node), acts = $('.acts', node); let key = null;
+    const s = { node, sticky: true, saves: true,
+      // Сохранение может найтись в облаке уже после показа титула: кнопки перерисовываем, только если они изменились
+      refresh: () => {
+        const i = sv.info, st = sv.status, msg = st === 'none' ? 'Браузер не даёт сохранять игру. Код сохранения есть в настройках, скопируйте его перед выходом.' : st === 'wait' && !i ? 'Ищем ваше сохранение в облаке…' : '';
+        const html = `${i ? `<button class="btn" data-a="cont"><span>Продолжить плавание<small>${esc(i.name)} · день ${i.day}</small></span></button><button class="btn alt" data-a="new">Новая игра</button>` : '<button class="btn" data-a="new">Выйти в море</button>'}<button class="btn alt" data-a="set">${icon('gear')}Настройки</button>`;
+        if (html + msg === key) return; key = html + msg;
+        acts.innerHTML = html; note.textContent = msg; note.hidden = !msg; note.classList.toggle('au', st === 'none');
+      },
+      act: (a) => { if (a === 'cont') { if (!sv.json) return s.refresh(); this.close(s); onContinue(); } else if (a === 'set') this.settings(); else this.newGame((o) => { this.close(s); onNew(o); }, !!sv.json); } };
+    s.refresh(); this.push(s);
+  }
+  // Сохранение или его место изменились: обновляем экраны, которые об этом рассказывают
+  savesChanged() { for (const s of this.stack) if (s.saves && s.refresh) s.refresh(); }
+  // В облаке оказалась другая игра. Выбирает игрок: молча здесь ничего не заменяется
+  cloudAsk({ remote, local, onTake, onKeep }) {
+    const line = (i) => `<b>${esc(i.name)}</b>, день ${i.day}`;
+    return this.dialog({ title: 'Два сохранения', text: `<p>В облаке лежит другая игра: ${line(remote)}. Её записали с другого устройства.</p>${local ? `<p>Здесь: ${line(local)}.</p>` : ''}<p class="sub">Выбранная заменит вторую.</p>`, sticky: true, col: true,
+      opts: [{ label: 'Взять облачную', note: `День ${remote.day}`, cls: 'btn', fn: onTake }, { label: 'Оставить здешнюю', note: local ? `День ${local.day}` : '', cls: 'btn alt', fn: onKeep }] });
   }
   newGame(cb, hasSave) {
     const st = { nation: 'england', difficulty: 'normal', name: '' };
@@ -118,10 +135,12 @@ export class UI {
     paint(); this.push(s);
   }
   settings() {
-    const o = this.opts, g = this.g, live = g.ready && !this.demo, row = (k, name, vals) => `<div><h3>${name}</h3><div class="seg">${vals.map(([v, t]) => `<button data-a="s:${k}:${v}" class="${String(o[k]) === String(v) ? 'on' : ''}">${t}</button>`).join('')}</div></div>`;
-    const draw = () => `${row('sound', 'Звук', [[0, 'Выкл'], [0.5, 'Тише'], [1, 'Громко']])}${row('music', 'Музыка', [[0, 'Выкл'], [0.5, 'Тише'], [1, 'Громко']])}${row('quality', 'Графика боя', [[0, 'Быстро'], [1, 'Обычно'], [2, 'С тенями']])}${row('shake', 'Тряска камеры', [[0, 'Выкл'], [1, 'Вкл']])}<div class="btns">${live ? '<button class="btn alt" data-a="exp">Код сохранения</button>' : ''}<button class="btn alt" data-a="imp">Загрузить код</button>${live ? '<button class="btn alt" data-a="menu">Сохранить и в меню</button>' : ''}</div><button class="btn wide" data-a="close" style="margin-top:10px">Готово</button>`;
-    const node = el('<div class="modal"><div class="dlg two"><h2>Настройки</h2><div class="in"></div></div></div>'), paint = () => { $('.in', node).innerHTML = draw(); };
-    const s = { node, modal: true, act: (a, r) => { if (a === 's') { o[r[0]] = +r[1]; this.applyOpts(r[0]); } else if (a === 'exp') this.exportSave(); else if (a === 'imp') this.importSave(); else if (a === 'menu') { if (g.mode !== 'map') return this.toast('Посреди боя не сохраниться. Сначала завершите его', 'bad'); this.save(); location.reload(); return; } paint(); } };
+    const o = this.opts, g = this.g, sv = this.saves, live = g.ready && !this.demo, row = (k, name, vals) => `<div><h3>${name}</h3><div class="seg">${vals.map(([v, t]) => `<button data-a="s:${k}:${v}" class="${String(o[k]) === String(v) ? 'on' : ''}">${t}</button>`).join('')}</div></div>`;
+    const where = { cloud: 'Игра сохраняется в облаке и в этом браузере: продолжить можно на другом устройстве.', wait: 'Игра сохраняется в этом браузере. Ждём ответа облака…', local: 'Игра сохраняется только в этом браузере. Перенести её на другое устройство поможет код сохранения.', none: 'Браузер не даёт сохранять игру. Скопируйте код сохранения перед выходом.' };
+    const draw = () => `${row('sound', 'Звук', [[0, 'Выкл'], [0.5, 'Тише'], [1, 'Громко']])}${row('music', 'Музыка', [[0, 'Выкл'], [0.5, 'Тише'], [1, 'Громко']])}${row('quality', 'Графика боя', [[0, 'Быстро'], [1, 'Обычно'], [2, 'С тенями']])}${row('shake', 'Тряска камеры', [[0, 'Выкл'], [1, 'Вкл']])}<p class="sub where ${sv.status === 'none' ? 'au' : ''}">${where[sv.status]}</p><div class="btns">${live ? '<button class="btn alt" data-a="exp">Код сохранения</button>' : ''}<button class="btn alt" data-a="imp">Загрузить код</button>${live ? '<button class="btn alt" data-a="menu">Сохранить и в меню</button>' : ''}<button class="btn done" data-a="close">Готово</button></div>`;
+    // Кнопки просмотрщика живут вне перерисовываемой части: он сам показывает их, когда есть чем делиться
+    const node = el('<div class="modal"><div class="dlg two"><div class="hd"><h2>Настройки</h2><claude-share hidden><button class="pl" type="button">Поделиться</button></claude-share><claude-comment hidden><button class="pl" type="button">Отзыв</button></claude-comment></div><div class="in"></div></div></div>'), paint = () => { $('.in', node).innerHTML = draw(); };
+    const s = { node, modal: true, saves: true, refresh: paint, act: (a, r) => { if (a === 's') { o[r[0]] = +r[1]; this.applyOpts(r[0]); } else if (a === 'exp') this.exportSave(); else if (a === 'imp') this.importSave(); else if (a === 'menu') { if (g.mode !== 'map') return this.toast('Посреди боя не сохраниться. Сначала завершите его', 'bad'); this.save(true); this.saves.flush(); this.toMenu(); return; } paint(); } };
     paint(); this.push(s);
   }
   exportSave() {
@@ -131,8 +150,9 @@ export class UI {
     this.push({ node, modal: true, act: async () => { try { await navigator.clipboard.writeText(code); this.toast('Скопировано', 'good'); } catch { ta.select(); this.toast('Выделено — скопируйте вручную'); } } });
   }
   importSave() {
-    const node = el('<div class="modal"><div class="dlg"><h2>Загрузить код</h2><textarea rows="5" id="impcode" style="margin:10px 0" placeholder="Вставьте код сюда"></textarea><div class="btns"><button class="btn" data-a="go">Загрузить</button><button class="btn alt" data-a="close">Отмена</button></div></div></div>');
-    this.push({ node, modal: true, act: () => { try { const j = decodeURIComponent(escape(atob($('textarea', node).value.trim()))), d = JSON.parse(j); if (!d.squad || !d.profile) throw 0; store.set(this.saveKey, j); this.noSave = true; location.reload(); } catch { this.toast('Код повреждён', 'bad'); } } });
+    const node = el('<div class="modal"><div class="dlg"><h2>Загрузить код</h2><textarea rows="5" id="impcode" style="margin:10px 0" placeholder="Вставьте код сюда"></textarea><p class="sub au" hidden>Код не подходит. Скопируйте его целиком и вставьте ещё раз.</p><div class="btns"><button class="btn" data-a="go">Загрузить</button><button class="btn alt" data-a="close">Отмена</button></div></div></div>');
+    // Ошибку пишем в самом окне: на титуле всплывающие строки молчат
+    this.push({ node, modal: true, act: () => { try { const j = decodeURIComponent(escape(atob($('textarea', node).value.trim()))), d = JSON.parse(j); if (!d.squad || !d.squad.length || !d.profile) throw 0; this.noSave = true; this.saves.write(j, true); this.toMenu(); } catch { this.noSave = false; $('p', node).hidden = false; this.audio.ui('deny'); } } });
   }
 
   // ————— Встречи в море —————

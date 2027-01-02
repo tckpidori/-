@@ -255,3 +255,12 @@ svg.sil{width:100%;height:100%;display:block}svg.sil .sl{fill:currentColor;opaci
 @media(max-width:350px){#stick:not(.on){transform:scale(.8)}}
 /* Планшет в портрете и узкое окно: восемь вкладок в строку с подписью под значком */
 @media (min-width:621px) and (max-width:940px) and (min-height:521px){.tabs button{flex:1 0 auto;flex-direction:column;gap:3px;padding:6px 4px;font-size:14px;line-height:1.1;min-height:56px}}
+/* Сохранения: подсказка на титуле, строка в настройках, кнопки просмотрщика */
+#title .note{font-size:15px;opacity:.82}#title .note.au{font-size:18px;opacity:1}
+.dlg .sub.au{color:var(--gold)}.dlg .where{margin:2px 0 0}.dlg.two .in>.where{grid-column:1/-1}
+.btns .done{flex-basis:100%}
+.dlg .hd{display:flex;align-items:center;gap:8px;margin-bottom:8px}.dlg .hd h2{flex:1;margin:0}
+.dlg .hd>:not(h2):not([hidden]){display:flex}
+.pl{min-height:38px;padding:6px 12px;border-radius:10px;background:var(--ink3);color:var(--paper);font-weight:700;font-size:14.5px;white-space:nowrap}.pl:active{filter:brightness(.9)}
+@media (orientation:landscape) and (max-height:500px){.btns .done{flex-basis:130px}}
+@media (orientation:landscape) and (max-height:345px){.dlg.two{padding:10px 14px}.dlg.two h2{font-size:24px}.dlg.two .hd{margin-bottom:4px}.dlg.two .seg{margin-bottom:6px}.dlg.two .seg button{min-height:34px}.dlg.two .btns{margin-top:8px}.dlg.two .btn{min-height:42px}}
