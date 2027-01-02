@@ -187,7 +187,7 @@ export class Hud {
     // Цель или задание
     const t = g.target; this.set('foe', !!t, (v) => { q.foe.hidden = !v; });
     // Что происходит в бою: вместо цели задания
-    const fort = bt.kind === 'siege' && bt.port ? g.fortOf(bt.port) : null, showGoal = bt.kind !== 'sandbox' && !(t && (innerWidth < 1100 || innerHeight < 420));
+    const fort = bt.kind === 'siege' && bt.port ? g.fortOf(bt.port) : null, showGoal = bt.kind !== 'sandbox' && (bt.had || bt.t > 0.6) && !(t && (innerWidth < 1100 || innerHeight < 420)); // в первый миг боя враг ещё не посчитан
     this.set('goalv', showGoal, (v) => { q.goal.hidden = !v; });
     if (showGoal) {
       const a = fort ? `Штурм: ${bt.port.name}` : bt.foes ? `Противников: ${bt.foes}` : bt.prizes ? 'Противник сдался' : 'Море чистое';

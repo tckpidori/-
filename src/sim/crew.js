@@ -27,7 +27,8 @@ export class Crew {
   foodCap() { let n = 0; for (const s of this.g.squad) n += Math.ceil((s.stats.crew / MEN_PER_FOOD) * FOOD_DAYS_MAX); return n; }
   lead() { let a = 0, n = 0; for (const s of this.g.squad) { a += s.stats.lead * s.crew; n += s.crew; } return n ? a / n : 0; }
   // К чему стремится настрой, если команда сыта и ей платят
-  moraleTarget() { const sea = this.p.atSea || 0; return clamp(58 + this.lead() * 10 - (sea > 25 ? (sea - 25) * 0.7 : 0), 20, 100); }
+  // К чему настрой тянется сам собой. Выше 92 его поднимают только победы, клады и пирушки
+  moraleTarget() { const sea = this.p.atSea || 0; return clamp(58 + this.lead() * 10 - (sea > 25 ? (sea - 25) * 0.7 : 0), 20, 92); }
   moraleName(m = this.p.morale) { return m >= 80 ? 'рвётся в бой' : m >= 55 ? 'довольна' : m >= 35 ? 'ворчит' : m >= 15 ? 'ропщет' : 'на грани бунта'; }
   drillName(d = this.p.drill) { return d >= 80 ? 'морские волки' : d >= 55 ? 'бывалые' : d >= 30 ? 'обученные' : 'новички'; }
   addMorale(n) { const p = this.p, was = p.morale; p.morale = clamp(p.morale + n, 0, 100); if (this.#band(was) !== this.#band(p.morale)) this.g.refreshCaptain(); this.g.emit('crew'); }
@@ -49,7 +50,7 @@ export class Crew {
     if (p.food >= need) p.food -= need;
     else {
       p.food = 0; out.hungry = true;
-      for (const s of g.squad) { const k = Math.min(Math.max(0, Math.round(s.crew) - 1), Math.ceil(s.crew * 0.025)); s.crew -= k; out.lost += k; refreshShip(s); }
+      for (const s of g.squad) { const k = Math.min(Math.max(0, Math.floor(s.crew) - 1), Math.ceil(s.crew * 0.025)); s.crew -= k; out.lost += k; refreshShip(s); }
     }
     const was = p.morale;
     if (out.unpaid) p.morale -= 4;
@@ -75,7 +76,7 @@ export class Crew {
     const g = this.g, p = this.p, mate = staffOfficer(p, 'mate'), k = mate ? Math.max(0.3, 1 - mate.level * 0.18) : 1;
     const gold = Math.round(p.gold * 0.2 * k); let men = 0;
     g.addGold(-gold);
-    for (const s of g.squad) { const n = Math.min(Math.max(0, Math.round(s.crew) - Math.ceil(s.stats.crewMin)), Math.round(s.crew * 0.15 * k)); s.crew -= n; men += n; refreshShip(s); }
+    for (const s of g.squad) { const n = Math.min(Math.max(0, Math.floor(s.crew) - Math.ceil(s.stats.crewMin)), Math.round(s.crew * 0.15 * k)); s.crew -= n; men += n; refreshShip(s); }
     p.morale = 42; g.refreshCaptain();
     g.emit('mutiny', { gold, men, mate: mate ? mate.name : null });
   }
@@ -87,7 +88,7 @@ export class Crew {
   // Заход в порт: отдых, а при дурном настрое — побеги
   ashore(port, tavern) {
     const g = this.g, p = this.p; let fled = 0;
-    if (p.morale < 35 && (p.atSea || 0) > 0) for (const s of g.squad) { const n = Math.min(Math.max(0, Math.round(s.crew) - Math.ceil(s.stats.crewMin)), Math.round(s.crew * g.rng.range(0.03, 0.08))); s.crew -= n; fled += n; refreshShip(s); }
+    if (p.morale < 35 && (p.atSea || 0) > 0) for (const s of g.squad) { const n = Math.min(Math.max(0, Math.floor(s.crew) - Math.ceil(s.stats.crewMin)), Math.round(s.crew * g.rng.range(0.03, 0.08))); s.crew -= n; fled += n; refreshShip(s); }
     if (tavern && (p.atSea || 0) >= 2) p.morale = clamp(p.morale + Math.min(8, 2 + p.atSea * 0.5), 0, Math.max(p.morale, 78));
     if (tavern && p.wounded > 0) this.heal(Math.ceil(p.wounded * 0.25));
     p.atSea = 0; g.refreshCaptain(); g.emit('crew');
@@ -97,7 +98,8 @@ export class Crew {
   // Итог боя: раненые, настрой, выучка, опыт офицеров
   afterBattle(sum) {
     const p = this.p; let lost = 0;
-    for (const s of this.g.squad) if (s.crew0 != null) { lost += Math.max(0, s.crew0 - Math.round(s.crew)); s.crew0 = null; }
+    // В бою потери считаются дробно; после боя в строю остаются целые люди
+    for (const s of this.g.squad) { const now = Math.max(1, Math.round(s.crew)); if (s.crew0 != null) { lost += Math.max(0, s.crew0 - now); s.crew0 = null; } if (now !== s.crew) { s.crew = now; refreshShip(s); } }
     const w = Math.round(lost * 0.35); p.wounded = (p.wounded || 0) + w; sum.crewLost = lost; sum.wounded = w;
     const n = (sum.sunk || 0) + (sum.captured || 0);
     let m = 0;

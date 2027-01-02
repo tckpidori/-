@@ -31,7 +31,7 @@ export const NATION_TRAITS = {
 export const RANKS = [
   { rep: -100, name: 'Враг короны', discount: 0 },
   { rep: -30, name: 'Нежеланный гость', discount: 0 },
-  { rep: -5, name: 'Чужестранец', discount: 0 },
+  { rep: -5, name: 'Вольный шкипер', discount: 0 },
   { rep: 15, name: 'Приятель', discount: 0.02 },
   { rep: 30, name: 'Капер', discount: 0.04 },
   { rep: 50, name: 'Капитан флота', discount: 0.07 },

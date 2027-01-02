@@ -82,7 +82,7 @@ test('из боя можно уйти, только оторвавшись; уц
   const sum = g.leaveBattle(); assert.equal(sum.result, 'fled'); assert.ok(g.map.tokens.includes(t)); assert.ok(Math.abs(t.ships[0].hp - 0.5) < 0.05, 'повреждения врага забыты'); assert.ok(t.cd >= 2 && !g.map.wantsFleet(t), 'враг сразу нападает снова'); assert.ok(sum.morale <= 0);
 });
 test('бой на карте не теряет времени суток и погоды; сохранение во время встречи безопасно', () => {
-  const g = makeGame(); quiet(g); const t = token(g, 'pirate'); g.map.hold = { token: t, forced: true }; const h = new Game(1717); h.load(g.save()); assert.equal(h.mode, 'map'); assert.equal(h.map.hold, null); assert.equal(h.map.tokens.length, 1); h.map.wait(true); h.map.advance(1); assert.equal(h.player.state, 'ok');
+  const g = makeGame(); quiet(g); const t = token(g, 'pirate'); g.map.hold = { token: t, forced: true }; const h = new Game(1717, 99); h.load(g.save()); assert.equal(h.mode, 'map'); assert.equal(h.map.hold, null); assert.equal(h.map.tokens.length, 1); h.map.wait(true); h.map.advance(1); assert.equal(h.player.state, 'ok');
 });
 test('враждебный порт закрыт: штурм, форт, гарнизон, захват меняет флаг и переживает сохранение', () => {
   const g = makeGame({ nation: 'england' }); quiet(g); g.profile.wars = ['england|spain']; g.profile.rep.spain = -60; const p = g.world.ports.find((x) => x.nation === 'spain' && x.kind === 'colony'); g.profile.known[p.id] = true;
@@ -91,8 +91,8 @@ test('враждебный порт закрыт: штурм, форт, гарн
   const gar = g.ships.filter((s) => !s.squad); assert.ok(gar.length >= 1, 'нет гарнизона'); assert.ok(dist(g.player.x, g.player.z, f.x, f.z) > f.range, 'штурм начинается под огнём форта'); run(g, 1); assert.equal(g.battle.canLeave, false);
   f.hp = 1; g.hitFort(f, { x: f.x, y: f.y, z: f.z, dmg: 80, ammo: 'round', owner: g.player }); let won = 0; g.on('battleWon', () => won++); sweep(g); assert.equal(won, 1); const sum = g.leaveBattle(); assert.equal(sum.siege, p.id); assert.equal(g.portStatus(p), 'raid');
   const gold = g.profile.gold, r = g.capturePort(p); assert.ok(r && r.gold > 0 && r.was === 'spain'); assert.equal(p.nation, 'england'); assert.equal(f.nation, 'england'); assert.ok(g.profile.gold > gold); assert.equal(g.profile.stats.ports, 1); assert.ok(f.hp > 0); assert.equal(g.portStatus(p), 'open');
-  g.enterPort(p); assert.equal(g.port.governor(p.id).nation, 'england'); assert.ok(g.port.yardStock(p.id).every((o) => o.cls.yards === 'all' || o.cls.yards.includes('england'))); const h = new Game(1717); h.load(g.save()); assert.equal(h.world.portById[p.id].nation, 'england');
-  const fresh = new Game(1717); fresh.newGame({ nation: 'england' }); assert.equal(fresh.world.portById[p.id].nation, 'spain', 'захват протёк в новую игру');
+  g.enterPort(p); assert.equal(g.port.governor(p.id).nation, 'england'); assert.ok(g.port.yardStock(p.id).every((o) => o.cls.yards === 'all' || o.cls.yards.includes('england'))); const h = new Game(1717, 99); h.load(g.save()); assert.equal(h.world.portById[p.id].nation, 'england');
+  const fresh = new Game(1717, 99); fresh.newGame({ nation: 'england' }); assert.equal(fresh.world.portById[p.id].nation, 'spain', 'захват протёк в новую игру');
 });
 test('войны идут сами: эскадры вторжения берут чужие порты', () => {
   const g = makeGame(); quiet(g); g.profile.wars = ['france|holland']; const p = g.world.ports.find((x) => x.nation === 'holland' && x.kind === 'colony'); const t = g.map.spawnInvasion('france', p); assert.ok(t && t.kind === 'invasion' && t.ships.length === 3); assert.ok(g.map.visible(t), 'о вторжении должно быть известно');

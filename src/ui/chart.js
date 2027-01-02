@@ -43,6 +43,11 @@ export class SeaChart {
     this.k = clamp(this.k, this.kmin, 1.3); this.dirty = true;
   }
   center() { this.follow = true; this.snap = true; this.dirty = true; this.wantFit = true; }
+  // Карту не утащить за край мира; на самом мелком масштабе архипелаг стоит по центру экрана
+  bound() {
+    const pad = 12 + 120 * clamp01((this.k - this.kmin) / this.kmin), lim = (v) => Math.max(0, WORLD_HALF - (v / 2 - pad) / this.k), lx = lim(this.w), lz = lim(this.h);
+    this.cx = clamp(this.cx, -lx, lx); this.cz = clamp(this.cz, -lz, lz);
+  }
   // Показать сразу несколько точек в свободной от плашек части экрана
   fit(pts) {
     const r = (id) => { const e = id === 'tut' ? this.ui.tutEl : $('#' + id, this.root); return e && !e.hidden ? e.getBoundingClientRect() : null; };
@@ -88,7 +93,7 @@ export class SeaChart {
     const k0 = this.k, k1 = clamp(k0 * f, this.kmin, 1.3); if (k1 === k0) return;
     const [wx, wz] = this.U(sx, sy); this.k = k1;
     if (!this.follow) { this.cx = wx - (sx - this.w / 2) / k1; this.cz = wz - (sy - this.h / 2) / k1; }
-    this.dirty = true;
+    this.bound(); this.dirty = true;
   }
   tap(sx, sy) {
     const g = this.g, m = g.map, f = m.fleet, p = g.profile, [x, z] = this.U(sx, sy), R = 26 / this.k; let best = null, bd = R;
@@ -116,7 +121,7 @@ export class SeaChart {
     let h = '';
     if (s.type === 'port') {
       const p = s.ref, st = g.portStatus(p), eco = g.eco.ports[p.id], here = f.at === p.id || dist(f.x, f.z, p.dockX, p.dockZ) < 6;
-      const state = { hostile: '<span class="bad">враждебен</span>', raid: '<span class="au">форт подавлен</span>', closed: `<span class="bad">закрыт ещё ${Math.max(1, Math.ceil(eco.closed - g.now))} дн.</span>` }[st];
+      const state = { hostile: '<span class="bad">враждебен</span>', raid: '<span class="au">форт подавлен</span>', closed: `<span class="bad">закрыт ещё ${Math.max(1, Math.round(eco.closed - g.now))} дн.</span>` }[st];
       const svc = [p.yard ? `верфь до ${p.yard}-го класса` : '', p.shop ? `мастерская ${p.shop}-го уровня` : '', ...(p.svc || []).filter((k) => eco.seen || (k !== 'fence' && k !== 'black')).map((k) => SVC_NAMES[k].toLowerCase()), p.own ? (p.own && g.profile.factories[p.id] ? 'ваша фактория' : 'можно открыть факторию') : ''].filter(Boolean);
       const price = (k) => (eco.seen && eco.seen.sell && eco.seen.sell[k] ? ` ${eco.seen.sell[k]}` : '');
       h = `<div class="rowx">${flag(p.nation)}<div class="grow"><b class="ttl">${p.name}</b><small>${KIND_NAMES[p.kind]} · ${NATIONS[p.nation].name}${state ? ` · ${state}` : ''}</small></div>${x}</div>
@@ -187,6 +192,7 @@ export class SeaChart {
     m.rate = this.paused ? 0 : this.rate; this.pulse += dt;
     if (this.wantFit) { this.wantFit = false; const t = g.quests.tut; if (t && t.step === 'course' && !f.dest) { const h = g.world.portById[g.profile.home]; this.fit([[f.x, f.z], [h.dockX, h.dockZ]]); } }
     if (this.follow) { const r = this.snap ? 1 : 1 - Math.exp(-5 * dt); this.cx += (f.x - this.cx) * r; this.cz += (f.z - this.cz) * r; this.snap = false; }
+    this.bound();
     this.t -= dt; if (this.t <= 0) { this.t = 0.2; this.slow(); }
     const live = m.moving || this.dirty || this.sel || g.quests.tut;
     if (!live && (this.idle += dt) < 0.25) return;

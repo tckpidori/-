@@ -8,6 +8,7 @@ import { createShipView } from './ship-models.js';
 import { clamp, clamp01, damp, lerp, lerpAngle, smoothstep } from '../core/math.js';
 
 const PITCH = (50 * Math.PI) / 180;
+const SINP = Math.sin(PITCH), COSP = Math.cos(PITCH);
 
 export class View {
   constructor(canvas, game, { quality = 1 } = {}) {
@@ -62,6 +63,8 @@ export class View {
     const a = w / h; this.cam.aspect = a; this.cam.fov = a < 1 ? 36 : 29; this.cam.updateProjectionMatrix();
     const tv = Math.tan((this.cam.fov * Math.PI) / 360), th = tv * a;
     this.baseDist = Math.max(78 / (2 * tv), (a < 1 ? 80 : 132) / (2 * th));
+    // Доля высоты кадра, свободная от плашек сверху и кнопок снизу: корабли держим в ней. На низком экране камере разрешено отъехать дальше
+    const narrow = w < 620; this.safeT = clamp(1 - (2 * (narrow ? 190 : 106)) / h, 0.3, 0.8); this.safeB = clamp(1 - (2 * (narrow ? 200 : 60)) / h, 0.3, 0.8); this.zoomMax = h < 520 ? 2.4 : 2.1;
   }
   // Держим кадр: если устройство не тянет, снижаем разрешение
   adapt(dt) {
@@ -89,10 +92,14 @@ export class View {
     const P = ip(pl, this._pp || (this._pp = {})), T0 = this.target, t = g.target;
     let tx = P.x + pl.vx * 0.9, tz = P.z + pl.vz * 0.9, zA = 1 + clamp((pl.cls.L - 18) / 75, 0, 0.55);
     if (t && (t.state === 'ok' || t.hp > 0) && g.inCombat) {
-      // Держим в кадре оба корабля: в портрете отъезжаем, если враг сбоку, в ландшафте — если сверху или снизу
-      const dx = t.x - P.x, dz = t.z - P.z, d = Math.hypot(dx, dz), near = clamp01(1 - (d - 130) / 70), k = 0.46 * near, tv = Math.tan((this.cam.fov * Math.PI) / 360) * this.baseDist * this.zoom, far = 1 - k, pad = pl.cls.L * 0.5 + 9;
-      const need = Math.max((Math.abs(dx) * far + pad) / (tv * this.cam.aspect * 0.94), (Math.abs(dz) * far + pad + 8) / ((tv / Math.sin(PITCH)) * 0.72));
-      tx += dx * k; tz += dz * k; zA = Math.max(zA, lerp(zA, clamp(need, zA, 2.1), near));
+      // Держим в кадре оба корабля. Ближняя к камере половина кадра вмещает меньше моря, чем дальняя,
+      // поэтому центр кадра сдвигаем к тому из двоих, кто южнее: иначе цель «под нами» уходит за нижний край
+      const dx = t.x - P.x, dz = t.z - P.z, az = Math.abs(dz), d = Math.hypot(dx, dz), near = clamp01(1 - (d - 150) / 60), tv = Math.tan((this.cam.fov * Math.PI) / 360), pad = pl.cls.L * 0.5 + 9;
+      const aB = SINP / (this.safeB * tv) + COSP, aT = SINP / (this.safeT * tv) - COSP; // метров отъезда камеры на метр моря к югу и к северу от центра кадра
+      const kS = clamp((az * aB + pad * (aB - aT)) / (Math.max(1, az) * (aB + aT)), 0.3, 0.7), kz = (dz > 0 ? kS : 1 - kS) * near, kx = 0.5 * near;
+      const south = (dz > 0 ? 1 - kz : kz) * az, north = az - south;
+      const need = Math.max((south + pad) * aB, (north + pad) * aT, (Math.abs(dx) * (1 - kx) + pad) / (0.9 * tv * this.cam.aspect) + south * COSP) / (this.baseDist * this.zoom);
+      tx += dx * kx; tz += dz * kz; zA = Math.max(zA, lerp(zA, clamp(need, zA, this.zoomMax), near));
     }
     else if (!g.inCombat) zA *= 1 + 0.1 * clamp01(pl.speed / 14);
     const S = this.snap; this.snap = false;

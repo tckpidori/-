@@ -7,7 +7,9 @@ import { Boarding } from '../src/sim/boarding.js';
 import { RNG } from '../src/core/rng.js';
 import { AMMO, AMMO_LIST, GUN_KINDS } from '../src/data/ships.js';
 
-function duel({ me = 'brig', cls = 'brig', guns, ...o } = {}) { const g = makeGame(), s = arena(g, { me, guns }); const f = foe(g, cls, o); return { g, s, f }; }
+// Каждая дуэль — со своим зерном: иначе все залпы в серии были бы копиями одного
+let duels = 0;
+function duel({ me = 'brig', cls = 'brig', guns, ...o } = {}) { const g = makeGame({ rng: 1 + duels++ * 31 }), s = arena(g, { me, guns }); const f = foe(g, cls, o); return { g, s, f }; }
 const volley = (o, ammo) => { const { g, f } = duel(o); g.selectTarget(f); if (ammo) { g.profile.ammo[ammo] = 50; g.setAmmo(ammo); } const h = [f.hull, f.sails, f.crew]; const r = g.fire({ tight: 0.4 }); run(g, 5); return { r, hull: h[0] - f.hull, sails: h[1] - f.sails, crew: h[2] - f.crew, fire: f.fire > 0 }; };
 const avg = (o, a, n = 5) => { const t = { hull: 0, sails: 0, crew: 0, fire: 0 }; for (let i = 0; i < n; i++) { const v = volley(o, a); for (const k in t) t[k] += v[k] / n; } return t; };
 

@@ -16,15 +16,25 @@ test('сохранение переживает загрузку без поте
   assert.ok(g.port.buyShip(p.id, 'brig', 'squad').ok); assert.ok(g.port.upgrade(p.id, g.player, 'hull').ok); assert.ok(g.port.hireOfficer(p.id, 0).ok); assert.ok(g.port.hireOfficer(p.id, 0).ok);
   const o = g.profile.officers[1]; assert.ok(g.crew.assign(o.id, g.squad[1].uid).ok); const q = g.quests.board(p.id).find((c) => c.type !== 'escort'); assert.ok(g.quests.accept(q).ok); assert.ok(g.port.buy(p.id, p.prod[0], 5).ok); assert.ok(g.port.deposit(p.id, 1000).ok); g.port.buyTech(p.id, 'powder');
   g.leavePort(); token(g, 'merchant'); token(g, 'pirate'); const other = g.world.ports.find((x) => x.nation === 'spain' && x.kind === 'colony'); g.setOwner(other, 'france'); g.map.advance(1.3);
-  const a = g.save(), h = new Game(1717); h.load(a); const b = h.save(), A = JSON.parse(a), B = JSON.parse(b);
+  const a = g.save(), h = new Game(1717, 99); h.load(a); const b = h.save(), A = JSON.parse(a), B = JSON.parse(b);
   assert.deepEqual(B.profile, A.profile); assert.equal(B.squad.length, A.squad.length); assert.equal(h.player.name, g.player.name); assert.equal(h.cargoCount(p.prod[0]), g.cargoCount(p.prod[0])); assert.deepEqual(B.map.fleet, A.map.fleet); assert.equal(B.map.tokens.length, A.map.tokens.length);
   assert.equal(h.world.portById[other.id].nation, 'france', 'захваченный порт вернулся прежнему хозяину'); assert.equal(h.fortOf(other).nation, 'france'); assert.equal(h.crew.captainOf(h.squad[1]).id, o.id); assert.equal(h.mode, 'map'); assert.equal(h.day, g.day);
   assert.deepEqual(h.squad.map((s) => Math.round(s.stats.hull)), g.squad.map((s) => Math.round(s.stats.hull))); h.map.advance(2); assert.equal(h.player.state, 'ok');
 });
-test('сохранение в порту возвращает в порт', () => { const g = makeGame(); quiet(g); const p = capital(g); g.enterPort(p); const h = new Game(1717); let port = null; h.on('port', (x) => { port = x; }); h.load(g.save()); assert.equal(h.docked.id, p.id); assert.equal(port.id, p.id); });
-test('повреждённое сохранение бросает ошибку, а не портит игру молча', () => { const g = new Game(1717); assert.throws(() => g.load('{"v":2')); assert.throws(() => g.load('{}')); assert.throws(() => g.load('{"v":7,"squad":[{}],"profile":{}}')); });
+test('перезагрузка не перетасовывает порт: те же офицеры в таверне, те же контракты, та же осада', () => {
+  const g = makeGame(); quiet(g); const p = capital(g); g.enterPort(p);
+  const tav = g.port.tavern(p.id), board = g.quests.board(p.id); assert.ok(tav.officers.length && board.length); g.port.rumor(p.id);
+  const other = g.world.ports.find((x) => x.kind === 'colony' && x.nation === 'spain'); g.eco.ports[other.id].closed = g.now + 9;
+  const h = new Game(1717, 5); h.load(g.save());
+  assert.deepEqual(h.port.tavern(p.id).officers.map((o) => o.name + o.role + o.level), tav.officers.map((o) => o.name + o.role + o.level));
+  assert.equal(h.port.tavern(p.id).rumor, false, 'слух можно купить заново');
+  assert.deepEqual(h.quests.board(p.id).map((c) => c.id), board.map((c) => c.id));
+  assert.equal(h.portStatus(other), 'closed');
+});
+test('сохранение в порту возвращает в порт', () => { const g = makeGame(); quiet(g); const p = capital(g); g.enterPort(p); const h = new Game(1717, 99); let port = null; h.on('port', (x) => { port = x; }); h.load(g.save()); assert.equal(h.docked.id, p.id); assert.equal(port.id, p.id); });
+test('повреждённое сохранение бросает ошибку, а не портит игру молча', () => { const g = new Game(1717, 99); assert.throws(() => g.load('{"v":2')); assert.throws(() => g.load('{}')); assert.throws(() => g.load('{"v":7,"squad":[{}],"profile":{}}')); });
 test('сохранение первой версии загружается: корабли, деньги, сюжет, офицеры и груз на месте', () => {
-  const raw = fs.readFileSync(new URL('./fixtures/save-v1.json', import.meta.url), 'utf8'), d = JSON.parse(raw), g = new Game(1717); g.load(raw); const p = g.profile;
+  const raw = fs.readFileSync(new URL('./fixtures/save-v1.json', import.meta.url), 'utf8'), d = JSON.parse(raw), g = new Game(1717, 99); g.load(raw); const p = g.profile;
   assert.equal(p.v, 2); assert.equal(g.mode, 'map'); assert.ok(p.gold >= d.profile.gold); assert.ok(p.story >= d.profile.story); assert.deepEqual(g.squad.map((s) => s.cls.id), d.squad.map((s) => s.cls)); assert.equal(g.player.mods.hull, 1);
   assert.ok(Array.isArray(p.officers) && p.officers.length === Object.keys(d.profile.officers).length); for (const o of p.officers) { assert.ok(OFFICERS[o.role] && o.id && o.post === 'staff' && o.trait, JSON.stringify(o)); }
   assert.ok(p.contracts.every((q) => ['deliver', 'bring', 'hunt'].includes(q.type) && q.deadline > g.now)); assert.ok(p.food > 0 && p.morale > 0 && Array.isArray(p.convoy) && p.tech && p.letters);

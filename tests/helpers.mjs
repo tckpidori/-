@@ -4,7 +4,8 @@ import { makeAI } from '../src/sim/ai.js';
 import { initBody } from '../src/sim/physics.js';
 
 export function makeGame(o = {}) {
-  const g = new Game(1717);
+  // rng — зерно случайностей партии; статистическим тестам нужны разные, остальным хватает одного
+  const g = new Game(1717, (+process.env.SEED || 99) + (o.rng || 0));
   g.newGame({ nation: 'england', ...o });
   if (!o.tutorial) g.quests.skipTutorial();
   return g;

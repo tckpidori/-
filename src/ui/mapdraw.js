@@ -15,7 +15,7 @@ export class MapArt {
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const k = j * n + i, v = h[k], q = k * 4; let r, g, b;
       if (v > 0) { const e = i > 0 ? (v - h[k - 1]) * 5 * res : 0, s = Math.max(-26, Math.min(26, e)), t = clamp01(v / 34); r = 190 - t * 46 + s; g = 158 - t * 48 + s; b = 102 - t * 36 + s; }
-      else { const t = clamp01(-v / 20), w = v > -3 ? 1 : 0; r = 176 + t * 54 - w * 8; g = 196 + t * 19 - w * 10; b = 172 + t * 6 - w * 14; }
+      else { const t = clamp01(-v / 20), w = v > -3 ? 1 : 0; r = 176 + t * 36 - w * 8; g = 196 + t * 17 - w * 10; b = 172 + t * 18 - w * 14; }
       // Чернильный контур берега
       if (v > 0 && i > 0 && j > 0 && i < n - 1 && j < n - 1 && (h[k - 1] <= 0 || h[k + 1] <= 0 || h[k - n] <= 0 || h[k + n] <= 0)) { r = 72; g = 50; b = 34; }
       d[q] = r; d[q + 1] = g; d[q + 2] = b; d[q + 3] = 255;
@@ -25,8 +25,14 @@ export class MapArt {
   }
   // Неразведанное закрыто пергаментом
   updateMask(explored) {
-    const x = this.mask.getContext('2d'), im = x.createImageData(EXN, EXN), d = im.data;
-    for (let i = 0; i < EXN * EXN; i++) { d[i * 4] = 222; d[i * 4 + 1] = 203; d[i * 4 + 2] = 160; d[i * 4 + 3] = explored[i] === '1' ? 0 : 255; }
+    const x = this.mask.getContext('2d'), im = x.createImageData(EXN, EXN), d = im.data, a = new Float32Array(EXN * EXN);
+    for (let i = 0; i < EXN * EXN; i++) a[i] = explored[i] === '1' ? 0 : 1;
+    // Край тумана размыт по соседним клеткам: иначе разведанное выглядит лесенкой из квадратов
+    for (let j = 0; j < EXN; j++) for (let i = 0; i < EXN; i++) {
+      let sum = 0, n = 0;
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const ii = i + di, jj = j + dj, w = di && dj ? 1 : di || dj ? 2 : 4; sum += (ii < 0 || jj < 0 || ii >= EXN || jj >= EXN ? 1 : a[jj * EXN + ii]) * w; n += w; }
+      const k = (j * EXN + i) * 4, v = sum / n; d[k] = 222; d[k + 1] = 203; d[k + 2] = 160; d[k + 3] = Math.round(255 * (a[j * EXN + i] ? 0.55 + 0.45 * v : v * 0.5));
+    }
     x.putImageData(im, 0, 0);
   }
   // cx, cz — центр в мире; scale — пикселей на метр

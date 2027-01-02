@@ -167,7 +167,7 @@ input[type=text],textarea{font:inherit;font-size:18px;width:100%;min-height:48px
 @media(orientation:landscape) and (max-height:520px){
   .scr{display:grid;grid-template:auto 1fr/196px minmax(0,1fr)}.scr>header{grid-column:1/-1;padding-block:5px}
   .scr>.tabs{flex-direction:column;overflow:hidden auto;padding:8px;touch-action:pan-y}.scr>.tabs button{flex:none;justify-content:flex-start}
-  .scr.notabs{display:flex}.scr>header small{display:none}
+  .scr.notabs{display:flex}.scr>header small{display:inline;margin-left:12px}
   #title{flex-direction:row;align-items:flex-end;gap:20px}#title h1{font-size:64px}#title .sub{max-width:15em}#title>div:first-child{align-self:flex-start}
   #tut{top:calc(64px + var(--st))}#toasts{top:calc(66px + var(--st))}
   .dlg{padding:14px 16px}.vs{margin:8px 0}.st3 button{padding:8px 6px}

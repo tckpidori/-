@@ -61,14 +61,16 @@ export function newProfile(o = {}) {
 }
 
 export class Game extends Emitter {
-  constructor(seed = 1717) {
+  // seed задаёт архипелаг; rngSeed — случайности партии (без него берётся время, а тестам нужна повторяемость)
+  constructor(seed = 1717, rngSeed) {
     super();
+    this.rngSeed = rngSeed;
     this.world = new World(seed);
     this.ready = false;
   }
   #boot(profile) {
     this.profile = profile;
-    this.rng = new RNG((Date.now() ^ 0x5bd1e995) >>> 0);
+    this.rng = new RNG(this.rngSeed ?? ((Date.now() ^ 0x5bd1e995) >>> 0));
     this.waves = new WaveField(this.world);
     this.env = new Env(this.world, this.waves, this.rng);
     this.eco = new Economy(this.rng);
@@ -358,6 +360,7 @@ export class Game extends Emitter {
     });
     this.profile.convoy.forEach((e, i) => this.#spawnConvoy(e, i));
     b.had = this.ships.some((s) => !s.squad && s.state === 'ok' && this.hostile(this.player, s));
+    b.foes = this.ships.filter((s) => !s.squad && s.state === 'ok' && s.role !== 'dummy' && this.hostile(this.player, s)).length; // до первого осмотра моря, чтобы плашка боя не врала
     if (text) this.toast(text, 'bad');
     return b;
   }
@@ -909,7 +912,7 @@ export class Game extends Emitter {
     if (kind === 'bottle') { if (p.maps.length < 3 && rng.chance(0.6) && this.addTreasureMap()) return 'Это карта клада! Крестик появился на вашей карте.'; return `«…прощай, Марта, деньги в бутылке». И правда, монет там ${gold(60, 160)}.`; }
     if (kind === 'whales') {
       if (opt === 'watch') { this.addXp(70 + 20 * t); p.tail = this.now + 2; c.addMorale(3); return 'Команда молчит и улыбается. Киты идут рядом, и эскадра будто легче скользит: +15% хода на двое суток.'; }
-      if (rng.chance(0.45)) return `Удача: ворвань ушла за ${gold(260, 520)} монет.`;
+      if (rng.chance(0.45)) return `Удача: за ворвань выручено монет: ${gold(260, 520)}.`;
       const d = Math.round(s.stats.hull * 0.12); s.hull = Math.max(1, s.hull - d); return `Хвост размером с грот бьёт в борт. Корпус флагмана −${d}.`;
     }
     if (kind === 'flotsam') {
@@ -956,7 +959,7 @@ export class Game extends Emitter {
         const want = (clamp01((0.5 - s.hull / s.stats.hull) / 0.5) * 0.42 * s.stats.flood) / s.stats.repair;
         s.flood += (want - s.flood) * dt * 0.25;
         if (this.env.storm > 0.45 && s.sailSet > 0.72 && !s.stats.storm && s.squad) s.sails = Math.max(s.stats.sails * 0.12, s.sails - s.stats.sails * 0.006 * dt * this.env.storm);
-        if (s.squad && s.stats.regen && this.env.time - s.lastHit > 7) { const cap = 0.55 + 0.15 * s.stats.regen; if (s.hull < s.stats.hull * cap) s.hull += s.stats.hull * 0.0022 * s.stats.regen * dt; if (s.sails < s.stats.sails * cap) s.sails += s.stats.sails * 0.004 * s.stats.regen * dt; }
+        if (s.squad && s.stats.regen && this.env.time - s.lastHit > 7) { const cap = Math.min(0.95, 0.55 + 0.15 * s.stats.regen), hm = s.stats.hull * cap, sm = s.stats.sails * cap; if (s.hull < hm) s.hull = Math.min(hm, s.hull + s.stats.hull * 0.0022 * s.stats.regen * dt); if (s.sails < sm) s.sails = Math.min(sm, s.sails + s.stats.sails * 0.004 * s.stats.regen * dt); }
       } else if (s.state === 'sinking') {
         s.sinkT += dt; s.flood = Math.min(1, s.flood + dt * 0.16);
         if (s.sinkT > 13 || s.y < -s.cls.L * 0.9 - 6) { if (s !== pl) { s.state = 'gone'; this.removeShip(s); continue; } }

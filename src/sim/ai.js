@@ -51,8 +51,10 @@ export function followPath(g, s, ai, arrive = 26, wind = 0.25) {
   return false;
 }
 
+// Капитаны думают не в один кадр: у каждого свой сдвиг
+let stagger = 0;
 export function makeAI(mode, o = {}) {
-  return { mode, t: Math.random() * 0.25, target: null, path: null, pi: 0, orbit: 0, wait: [0.5, 0.8], rangeK: 0.5, aggr: 0.5, mem: 0, ...o };
+  return { mode, t: ((stagger = (stagger + 1) % 8) / 8) * 0.25, target: null, path: null, pi: 0, orbit: 0, wait: [0.5, 0.8], rangeK: 0.5, aggr: 0.5, mem: 0, ...o };
 }
 
 function nearestHostile(g, s, R, pred) {

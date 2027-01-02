@@ -59,7 +59,7 @@ export class Quests {
     const legal = (x) => !GOODS[x].illegal;
     if (type === 'deliver') {
       const t = pick(dests()); if (!t) return null;
-      const good = rng.pick(p.prod.concat(portGoods(p)).filter(legal)), cap = Math.max(20, g.player.stats.cargo), qty = clamp(Math.round((cap * rng.range(0.25, 0.55)) / 5) * 5, 10, 160);
+      const good = rng.pick(p.prod.concat(portGoods(p)).filter(legal)), cap = Math.max(20, g.squad.reduce((n, x) => n + x.stats.cargo, 0)), qty = clamp(Math.round((cap * rng.range(0.25, 0.55)) / 5) * 5, 10, 320);
       const rw = r10(t.len * 0.5 + qty * GOODS[good].base * 0.38 + 120);
       return { ...base, to: t.q.id, good, qty, reward: rw, xp: r10(rw * 0.16), days: Math.ceil(t.len / 110) + 3, title: `Доставить: ${GOODS[good].name.toLowerCase()}, ${qty}`, text: `Груз уже на причале. Отвезите его в порт ${t.q.name}. Место в трюме: ${qty}.` };
     }

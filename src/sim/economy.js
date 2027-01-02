@@ -2,7 +2,9 @@
 import { GOODS, GOOD_LIST, LEGAL_GOODS } from '../data/goods.js';
 import { PORTS, PORT_BY_ID } from '../data/ports.js';
 
-const SIZE = { capital: 1.7, colony: 1.05, factory: 1.15, pirate: 1, free: 1.5, cove: 0.5, village: 0.6, mission: 0.4 };
+// Глубина рынка: в столицах и вольных городах торгуют оптом, в деревнях — с лодки
+const SIZE = { capital: 2.4, colony: 1.15, factory: 1.25, pirate: 1.1, free: 2.1, cove: 0.5, village: 0.6, mission: 0.4 };
+const DEPTH = 1500;
 const RECOVER = 0.1; // доля отклонения запаса, уходящая за сутки
 const ZONE_PROD = 0.6, ZONE_NEED = 1.6, ELAST = 0.42, MARGIN = 0.12;
 
@@ -22,7 +24,7 @@ export class Economy {
   }
   // Равновесный запас товара
   eq(p, g) {
-    const T = (SIZE[p.kind] * 900) / Math.pow(GOODS[g].base, 0.62), z = portZone(p, g);
+    const T = (SIZE[p.kind] * DEPTH) / Math.pow(GOODS[g].base, 0.62), z = portZone(p, g);
     return T * (z === 'prod' ? 1.6 : z === 'need' ? 0.55 : 1);
   }
   mid(pid, g, stock) {
@@ -84,7 +86,13 @@ export class Economy {
   }
   serialize() {
     const o = {};
-    for (const id in this.ports) { const p = this.ports[id], s = {}; for (const g in p.stock) s[g] = Math.round(p.stock[g]); o[id] = { stock: s, ev: p.ev, seen: p.seen }; }
+    // Вместе с запасами хранится всё, что игрок уже видел в порту: таверна, доска контрактов, подпольные лавки, осадное положение.
+    // Иначе перезагрузка перетасовывала бы офицеров и заказы
+    for (const id in this.ports) {
+      const p = this.ports[id], s = {}; for (const g in p.stock) s[g] = Math.round(p.stock[g]);
+      const rec = (o[id] = { stock: s, ev: p.ev, seen: p.seen });
+      for (const k of ['closed', 'tav', 'board', 'blk', 'fen']) if (p[k]) rec[k] = p[k];
+    }
     return { ports: o, news: this.news };
   }
   load(d) { for (const id in d.ports) if (this.ports[id]) Object.assign(this.ports[id], d.ports[id]); this.news = d.news || []; }
