@@ -261,7 +261,7 @@ export class SeaChart {
       if (f.dest && f.dest.kind !== 'port' && f.dest.kind !== 'token') { c.beginPath(); c.moveTo(x - 6, y - 6); c.lineTo(x + 6, y + 6); c.moveTo(x + 6, y - 6); c.lineTo(x - 6, y + 6); c.stroke(); }
     }
     // Порты
-    const sel = this.sel, big = k > 0.19;
+    const sel = this.sel, big = k > 0.19, names = [];
     for (const q of g.world.ports) {
       if (!p.known[q.id]) continue;
       const [x, y] = P(q.shoreX, q.shoreZ); if (!on(x, y)) continue;
@@ -270,8 +270,10 @@ export class SeaChart {
       MapArt.port(c, x, y, q, r);
       if (st !== 'open') { c.beginPath(); c.arc(x, y, r + 3.5, 0, 7); c.strokeStyle = st === 'raid' ? GOLD : '#d8321a'; c.lineWidth = 2.5; c.setLineDash(st === 'closed' ? [4, 4] : []); c.stroke(); c.setLineDash([]); }
       if (p.factories[q.id]) { c.fillStyle = GOLD; c.beginPath(); c.arc(x + r * 0.9, y - r * 0.9, 4.5, 0, 7); c.fill(); c.strokeStyle = INK; c.lineWidth = 1.5; c.stroke(); }
-      if (big || cap || (sel && sel.ref === q)) this.txt(q.name, x, y + r + 15, cap ? 16 : 14);
+      if (big || cap || (sel && sel.ref === q)) names.push([q.name, x, y + r + 15, cap ? 16 : 14]);
     }
+    // Подписи поверх всех значков: соседний порт не должен закрывать буквы
+    for (const n of names) this.txt(...n);
     // Клады и находки
     for (const q of p.maps) { const [x, y] = P(q.x, q.z); if (!on(x, y)) continue; c.strokeStyle = '#c22a12'; c.lineWidth = 4.5; c.lineCap = 'round'; c.beginPath(); c.moveTo(x - 8, y - 8); c.lineTo(x + 8, y + 8); c.moveTo(x + 8, y - 8); c.lineTo(x - 8, y + 8); c.stroke(); if (sel && sel.ref === q) { c.beginPath(); c.arc(x, y, 16, 0, 7); c.lineWidth = 2.5; c.strokeStyle = RED; c.stroke(); } }
     for (const q of m.pois) { if (!this.#seen(q)) continue; const [x, y] = P(q.x, q.z); if (!on(x, y)) continue; c.beginPath(); c.arc(x, y, 8 + (sel && sel.ref === q ? 2 : 0), 0, 7); c.fillStyle = '#fff7e2'; c.strokeStyle = sel && sel.ref === q ? RED : INK; c.lineWidth = 2; c.fill(); c.stroke(); c.fillStyle = INK; c.font = '800 13px "Alegreya Sans",sans-serif'; c.textAlign = 'center'; c.fillText('?', x, y + 4.5); }
