@@ -238,7 +238,8 @@ export class Game extends Emitter {
       if (this.env.time - (s.groundT ?? -9) < 0.9) return;
       s.groundT = this.env.time;
       const d = s.stats.hull * 0.0021 * v * v * 0.55 * s.stats.ground;
-      this.combat.damage(s, Math.min(d, s.stats.hull * 0.16), 0, 0, null);
+      // На учебном выходе мель только тормозит: новичок не должен разбить корабль, пока учится рулить
+      if (!this.quests.tut) this.combat.damage(s, Math.min(d, s.stats.hull * 0.16), 0, 0, null);
       this.emit('ground', s, v);
     };
   }

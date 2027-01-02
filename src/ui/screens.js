@@ -172,7 +172,7 @@ export class UI {
     const dull = !sum.fought && !sum.sunk && !sum.captured && !sum.shipsLost && !sum.gold && !Object.keys(sum.goods || {}).length;
     if (sum.result === 'tutorial' || dull) return next();
     const title = sum.result === 'won' ? (port ? 'Форт пал' : 'Победа') : sum.result === 'fled' ? 'Ушли от боя' : 'Бой окончен', rows = [];
-    if (sum.sunk) rows.push(['Потоплено', sum.sunk]); if (sum.captured) rows.push(['Взято на абордаж', sum.captured]); if (sum.escaped) rows.push(['Ушло за горизонт', sum.escaped]);
+    if (sum.sunk) rows.push(['Потоплено', sum.sunk]); if (sum.captured) rows.push(['Захвачено', sum.captured]); if (sum.escaped) rows.push(['Ушло за горизонт', sum.escaped]);
     if (sum.gold) rows.push([sum.gold > 0 ? 'Добыча, монет' : 'Потрачено, монет', `<span class="${sum.gold > 0 ? 'au' : 'bad'}">${num(Math.abs(sum.gold))}</span>`]);
     if (sum.shipsLost) rows.push(['Потеряно кораблей', `<span class="bad">${sum.shipsLost}</span>`]);
     if (sum.crewLost) rows.push(['Выбыло из команды', `${sum.crewLost}${sum.wounded ? `, раненых ${sum.wounded}` : ''}`]);

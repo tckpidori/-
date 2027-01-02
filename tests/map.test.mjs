@@ -120,8 +120,9 @@ test('«Сдавайтесь!»: слабый купец спускает фла
   const E = g.meet, weak = token(g, 'merchant', { nation: 'france', ships: g.map.fleetOf('fisher', 'traders', 1).map((e) => ({ ...e, role: 'merchant' })) });
   weak.cargo = { sugar: 20 };
   const ch = E.yieldChance(weak); assert.ok(ch > 0.6 && ch <= 0.92, `шанс ${ch}`);
-  assert.equal(E.yieldChance(token(g, 'patrol', { nation: 'france' })), 0, 'военные без боя не сдаются');
+  const guard = token(g, 'patrol', { nation: 'france' }); assert.equal(E.yieldChance(guard), 0, 'военные без боя не сдаются');
   const big = token(g, 'merchant', { nation: 'spain', ships: g.map.fleetOf('convoy', 'spain', 5) }); assert.equal(E.yieldChance(big), 0, 'кто сильнее — не сдаётся');
+  g.map.remove(guard); g.map.remove(big); // дальше нужен один купец: соседи, оказавшись рядом, вступились бы за него
   // Вариант есть в диалоге; при удаче бой начинается уже со спущенным флагом
   const h = { token: weak, forced: false }; g.map.hold = h;
   const opt = E.info(h).options.find((o) => o.id === 'demand'); assert.ok(opt && /Шанс \d+%/.test(opt.note) && /нападением/.test(opt.note), opt && opt.note);

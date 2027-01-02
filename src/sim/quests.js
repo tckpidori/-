@@ -8,6 +8,7 @@ import { dist, clamp } from '../core/math.js';
 import { portGoods } from './economy.js';
 import { makeAI } from './ai.js';
 import { pickClass } from './seamap.js';
+import { WORLD_HALF } from './world.js';
 
 const r10 = (v) => Math.round(v / 10) * 10;
 const no = (msg) => ({ ok: false, msg });
@@ -344,8 +345,23 @@ export class Quests {
 
   // ————— Обучение: сначала полигон в 3D, потом карта —————
   startTutorial() {
-    const g = this.g, h = g.world.portById[this.p.home];
-    g.enterBattle(h.dockX + h.dx * 300, h.dockZ + h.dz * 300, { kind: 'sandbox', locked: true, yaw: h.dir, spread: 60 });
+    const g = this.g, W = g.world, h = W.portById[this.p.home];
+    // Полигон ставим на самой чистой воде около порта: первые минуты за штурвалом не должны кончаться на камнях
+    let at = { x: h.dockX + h.dx * 300, z: h.dockZ + h.dz * 300 }, best = -Infinity;
+    for (let r = 220; r <= 520; r += 50) for (let k = 0; k < 40; k++) {
+      const a = h.dir + k * 0.157, x = h.dockX + Math.sin(a) * r, z = h.dockZ + Math.cos(a) * r;
+      if (Math.abs(x) > WORLD_HALF - 260 || Math.abs(z) > WORLD_HALF - 260 || !W.navOk(x, z)) continue;
+      let free = 0;
+      for (let rr = 25; rr <= 225; rr += 25) {
+        let ok = true;
+        for (let i = 0; i < 18 && ok; i++) ok = W.depth(x + Math.sin(i * 0.349 + rr) * rr, z + Math.cos(i * 0.349 + rr) * rr) > 8;
+        if (!ok) break;
+        free = rr;
+      }
+      const score = free - Math.min(k, 40 - k) * 0.6 - r * 0.02;
+      if (score > best) { best = score; at = { x, z }; }
+    }
+    g.enterBattle(at.x, at.z, { kind: 'sandbox', locked: true, yaw: h.dir, spread: 12 });
     this.tut = { step: 'steer', t: 0 };
     g.emit('tutorial', this.tut);
   }
@@ -375,13 +391,26 @@ export class Quests {
     else if (t.step === 'course') { t.dummy = null; if (g.mode === 'battle') g.leaveBattle('tutorial'); }
     g.emit('tutorial', t);
   }
+  // Точка впереди по курсу для буя и мишени. Из подходящих берём ту, вокруг которой больше чистой воды:
+  // следующий шаг обучения начнётся от неё, и ему тоже нужно место
   #ahead(a, b) {
-    const g = this.g, pl = g.player;
-    for (let i = 0; i < 60; i++) {
-      const y = pl.yaw + g.rng.range(-1, 1) * (0.3 + i * 0.05), d = g.rng.range(a, b), x = pl.x + Math.sin(y) * d, z = pl.z + Math.cos(y) * d;
-      if (g.world.depth(x, z) > 8 && g.world.navOk(x, z) && g.world.clearLine(pl.x, pl.z, x, z)) return { x, z };
+    const g = this.g, W = g.world, pl = g.player;
+    let best = null, top = -Infinity;
+    for (let i = 0; i < 40; i++) {
+      const off = g.rng.range(-1, 1) * (0.3 + i * 0.07), y = pl.yaw + off, d = g.rng.range(a, b), x = pl.x + Math.sin(y) * d, z = pl.z + Math.cos(y) * d;
+      if (!(W.depth(x, z) > 8 && W.navOk(x, z) && W.clearLine(pl.x, pl.z, x, z))) continue;
+      let room = 0;
+      for (let rr = 30; rr <= 150; rr += 30) {
+        let ok = true;
+        for (let k = 0; k < 12 && ok; k++) ok = W.depth(x + Math.sin(k * 0.5236) * rr, z + Math.cos(k * 0.5236) * rr) > 6;
+        if (!ok) break;
+        room = rr;
+      }
+      const score = room - Math.abs(off) * 40;
+      if (score > top) { top = score; best = { x, z }; }
+      if (room >= 150 && Math.abs(off) < 0.5) break;
     }
-    return g.world.openWater(g.rng, pl.x, pl.z, 60, 200) || { x: pl.x + 80, z: pl.z };
+    return best || W.openWater(g.rng, pl.x, pl.z, 60, 200) || { x: pl.x + 80, z: pl.z };
   }
   #stepTutorial(dt) {
     const g = this.g, t = this.tut, pl = g.player;

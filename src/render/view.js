@@ -64,7 +64,12 @@ export class View {
     const tv = Math.tan((this.cam.fov * Math.PI) / 360), th = tv * a;
     this.baseDist = Math.max(78 / (2 * tv), (a < 1 ? 80 : 132) / (2 * th));
     // Доля высоты кадра, свободная от плашек сверху и кнопок снизу: корабли держим в ней. На низком экране камере разрешено отъехать дальше
-    const narrow = w < 620; this.safeT = clamp(1 - (2 * (narrow ? 190 : 106)) / h, 0.3, 0.8); this.safeB = clamp(1 - (2 * (narrow ? 200 : 60)) / h, 0.3, 0.8); this.zoomMax = h < 520 ? 2.4 : 2.1;
+    this.zoomMax = h < 520 ? 2.4 : 2.1; this.setTop(this.topPx);
+  }
+  // Высота, занятая верхними плашками (её сообщает HUD): корабли держим ниже
+  setTop(px) {
+    const narrow = this.w < 620; this.topPx = px || 0;
+    this.safeT = clamp(1 - (2 * Math.max(this.topPx, narrow ? 190 : 106)) / this.h, 0.3, 0.8); this.safeB = clamp(1 - (2 * (narrow ? 200 : 60)) / this.h, 0.3, 0.8);
   }
   // Держим кадр: если устройство не тянет, снижаем разрешение
   adapt(dt) {
@@ -91,7 +96,8 @@ export class View {
     // — Камера —
     const P = ip(pl, this._pp || (this._pp = {})), T0 = this.target, t = g.target;
     let tx = P.x + pl.vx * 0.9, tz = P.z + pl.vz * 0.9, zA = 1 + clamp((pl.cls.L - 18) / 75, 0, 0.55);
-    if (t && (t.state === 'ok' || t.hp > 0) && g.inCombat) {
+    // Сдавшийся тоже остаётся в кадре: к нему ещё идти за призом
+    if (t && (t.state === 'surrendered' || ((t.state === 'ok' || t.hp > 0) && (g.inCombat || t.role === 'dummy')))) {
       // Держим в кадре оба корабля. Ближняя к камере половина кадра вмещает меньше моря, чем дальняя,
       // поэтому центр кадра сдвигаем к тому из двоих, кто южнее: иначе цель «под нами» уходит за нижний край
       const dx = t.x - P.x, dz = t.z - P.z, az = Math.abs(dz), d = Math.hypot(dx, dz), near = clamp01(1 - (d - 150) / 60), tv = Math.tan((this.cam.fov * Math.PI) / 360), pad = pl.cls.L * 0.5 + 9;

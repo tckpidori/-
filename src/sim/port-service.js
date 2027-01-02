@@ -53,7 +53,7 @@ export class PortService {
     return portGoods(p).map((good) => {
       const have = this.#free(good);
       return { good, name: GOODS[good].name, stock: Math.floor(st.stock[good]), have, buy: Math.ceil(e.buyPrice(pid, good, this.trade)), sell: Math.floor(e.sellPrice(pid, good, this.trade) * k),
-        base: GOODS[good].base, zone: portZone(p, good), illegal: !!GOODS[good].illegal, ev: st.ev && st.ev.good === good ? st.ev : null, cost: have > 0 ? this.p.costs[good] || 0 : 0 };
+        base: GOODS[good].base, lvl: e.mid(pid, good, st.stock[good]) / GOODS[good].base, zone: portZone(p, good), illegal: !!GOODS[good].illegal, ev: st.ev && st.ev.good === good ? st.ev : null, cost: have > 0 ? this.p.costs[good] || 0 : 0 };
     });
   }
   maxBuy(pid, good) {

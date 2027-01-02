@@ -159,6 +159,8 @@ export class Hud {
     const q = this.q, narrow = innerWidth < 620; let b = 0;
     for (const e of narrow ? [q.ship, q.mini, q.foe, q.goal, this.ui.tutEl] : [q.foe, q.goal, this.ui.tutEl]) if (!e.hidden) b = Math.max(b, e.getBoundingClientRect().bottom);
     this.ov.top = Math.max(narrow ? 130 : 64, b + 26);
+    // Камере тоже надо знать, сколько кадра занято сверху: иначе свой корабль уезжает под подсказку обучения
+    this.v.setTop(this.ov.top);
   }
 
   // ————— Покадрово: только дешёвые вещи —————
@@ -203,8 +205,9 @@ export class Hud {
     }
     // Контекстные кнопки
     const b = g.boardable(); let h = '';
-    if (b) h += `<button class="cta red" data-c="board">${icon(b.state === 'surrendered' ? 'chest' : 'sabre')}${b.state === 'surrendered' ? 'Забрать добычу' : 'На абордаж'}</button>`;
-    if (bt.canLeave) h += bt.foes ? `<button class="cta dim" data-c="leave">${icon('sail')}Уйти из боя</button>` : `<button class="cta" data-c="leave">${icon('map')}${bt.sum.sunk + bt.sum.captured > 0 || bt.prizes ? 'Завершить бой' : 'На карту'}</button>`;
+    // Добыча со сдавшегося — мирное и желанное дело, поэтому кнопка золотая; красная остаётся для абордажа с боем
+    if (b) h += `<button class="cta ${b.state === 'surrendered' ? '' : 'red'}" data-c="board">${icon(b.state === 'surrendered' ? 'chest' : 'sabre')}${b.state === 'surrendered' ? 'Забрать добычу' : 'На абордаж'}</button>`;
+    if (bt.canLeave) h += bt.foes ? `<button class="cta dim" data-c="leave">${icon('sail')}Уйти из боя</button>` : `<button class="cta ${bt.prizes ? 'dim' : ''}" data-c="leave">${icon('map')}${bt.sum.sunk + bt.sum.captured > 0 || bt.prizes ? 'Завершить бой' : 'На карту'}</button>`;
     this.set('ctx', h, (v) => { q.ctx.innerHTML = v; });
     this.#mini(s);
     const e = g.env; this.set('wl', `${windKnots(e.wind)} уз · ${seaName(g.waves.sea)}`, (v) => { $('.lbl', q.mini).textContent = v; });

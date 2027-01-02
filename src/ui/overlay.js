@@ -80,7 +80,7 @@ export class Overlay {
   }
   #arcs(c) {
     const g = this.g, s = g.player, t = g.target, aim = this.aim;
-    if (s.state !== 'ok' || (!aim && !(t && g.inCombat))) return;
+    if (s.state !== 'ok' || (!aim && !(t && (g.inCombat || t.role === 'dummy')))) return;
     const R = g.combat.maxRange(s), v = this.v;
     let side = -1, inArc = true;
     if (t) { const f = sideFor(s, t.x + (aim ? aim.dx : 0), t.z + (aim ? aim.dz : 0)); side = f.side; inArc = f.off <= SIDE_ARC + 0.1 && dist(s.x, s.z, t.x, t.z) < R * 1.1; }

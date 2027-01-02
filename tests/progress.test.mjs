@@ -110,6 +110,18 @@ test('обучение проходится целиком: бой, потом �
   const home = g.world.portById[g.profile.home], m = g.quests.marker(); assert.equal(m.port, home.id); assert.ok(g.map.courseToPort(home)); g.map.advance(0.05); assert.equal(g.quests.tut.step, 'dock'); g.map.advance(20);
   assert.equal(g.quests.tut, null, `застряли на ${g.quests.tut && g.quests.tut.step}`); assert.equal(g.docked.id, home.id); assert.ok(g.profile.story >= 1); assert.deepEqual(seen, ['sails', 'buoy', 'target', 'loot', 'course', 'dock']);
 });
+test('учебный полигон стоит на чистой воде, а мель на обучении не портит корпус', () => {
+  for (const nation of CROWNS) for (const rng of [0, 1]) {
+    const g = makeGame({ tutorial: true, nation, rng }), W = g.world, s = g.player; assert.equal(g.battle.kind, 'sandbox');
+    let free = 0; for (let r = 20; r <= 300; r += 20) { let ok = true; for (let i = 0; i < 24 && ok; i++) ok = W.depth(s.x + Math.sin(i * 0.2618) * r, s.z + Math.cos(i * 0.2618) * r) > 6; if (!ok) break; free = r; }
+    assert.ok(free >= 120, `${nation}: вокруг старта всего ${free} м чистой воды`);
+    // Буй и мишень тоже не жмутся к берегу
+    g.steered = 1; run(g, 1.5); g.setSails(1); run(g, 0.2); const t = g.quests.tut; assert.equal(t.step, 'buoy'); assert.ok(W.depth(t.x, t.z) > 8 && W.clearLine(s.x, s.z, t.x, t.z), `${nation}: буй за берегом`);
+  }
+  const g = makeGame({ tutorial: true }), s = g.player; let hits = 0; g.on('ground', () => hits++);
+  s.onGround(12); assert.equal(hits, 1); assert.equal(s.hull, s.stats.hull, 'мель на обучении ранит');
+  g.quests.skipTutorial(); g.enterBattle(s.x, s.z, { kind: 'attack' }); g.env.time += 5; g.player.onGround(12); assert.ok(g.player.hull < g.player.stats.hull, 'вне обучения мель должна ранить');
+});
 test('клады: карта ведёт к месту, где можно копать', () => {
   const g = makeGame(); quiet(g); for (let i = 0; i < 3; i++) { const m = g.addTreasureMap(); assert.ok(m); assert.ok(g.world.navOk(m.x, m.z), 'клад на берегу'); } const m = g.profile.maps[0];
   let site = null; g.on('digSite', (x) => { site = x; }); assert.ok(sailTo(g, m.x, m.z, { kind: 'dig', x: m.x, z: m.z })); assert.equal(site, m, 'не дошли до клада'); assert.equal(g.diggable(), m); const r = g.dig(m); assert.ok(r.gold > 0); assert.ok(!g.profile.maps.includes(m)); assert.equal(g.profile.stats.treasure, 1);
