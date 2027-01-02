@@ -276,7 +276,9 @@ export class PortService {
       for (const k in cargo) g.loadCargo(k, cargo[k]);
     } else { s.crew = Math.ceil(s.stats.crewMin); g.crew.recruits(s.crew); g.addToSquad(s); }
     g.quests.recheck(); g.refreshCaptain();
-    return yes(`«${s.name}» — ваш. ${o.cls.name}, класс ${o.cls.tier}`);
+    // Новый корабль приходит с перегонной командой: подсказываем, что людей надо добрать
+    const thin = s.crew < s.stats.crewOpt ? `. На борту ${Math.round(s.crew)} из ${s.stats.crewOpt} нужных моряков: доберите людей в таверне` : '';
+    return yes(`«${s.name}» — ваш. ${o.cls.name}, класс ${o.cls.tier}${thin}`);
   }
   #freshName() {
     const g = this.g, all = SHIP_NAMES[this.p.nation], used = new Set([...g.squad.map((s) => s.name), ...this.p.docked.map((d) => d.name)]), free = all.filter((n) => !used.has(n));
@@ -538,7 +540,7 @@ export class PortService {
   factory(pid) { return this.p.factories[pid] || null; }
   factoryCost(pid) {
     const own = this.port(pid).own, f = this.factory(pid), k = 1 - this.g.captain.factoryCost;
-    if (!own) return null; // представительства открывают только в факториях
+    if (!own) return null; // свои фактории открывают только в вольных торговых поселениях
     return !f ? r50(own.cost * k) : f.lvl >= 3 ? null : r50(own.cost * (f.lvl === 1 ? 1.4 : 2.4) * k);
   }
   // Единиц товара в сутки
@@ -546,12 +548,12 @@ export class PortService {
   factoryCap(pid) { const own = this.port(pid).own, f = this.factory(pid); return Math.round(own.rate * [0, 4, 8, 14][f ? f.lvl : 1]); }
   factoryBuy(pid) {
     const c = this.factoryCost(pid), g = this.g;
-    if (!this.port(pid).own) return no('Здесь нет места под представительство');
+    if (!this.port(pid).own) return no('Здесь нет места под факторию');
     if (c == null) return no('Фактория уже на пределе');
     if (!this.#pay(c)) return no('Не хватает денег');
     const f = (this.p.factories[pid] ||= { lvl: 0, stock: 0 });
     f.lvl++; g.addXp(Math.round(c * 0.03)); g.emit('factory', pid);
-    return yes(f.lvl === 1 ? 'Представительство открыто. Товар будет копиться на складе' : `Фактория расширена до уровня ${f.lvl}`);
+    return yes(f.lvl === 1 ? 'Фактория открыта. Товар будет копиться на складе, пока вы в море' : `Фактория расширена до уровня ${f.lvl}`);
   }
   factoryCollect(pid) {
     const f = this.factory(pid), own = this.port(pid).own, n = clamp(Math.floor(f ? f.stock : 0), 0, Math.floor(this.g.squadFree()));

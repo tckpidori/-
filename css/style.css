@@ -46,6 +46,8 @@ body.mode-map #c,body.mode-map #ov,body.mode-map #veil,body.mode-battle #chart{v
 #squad{position:absolute;left:calc(8px + var(--sl));top:calc(98px + var(--st));display:flex;flex-direction:column;gap:6px}
 #squad button{display:flex;align-items:center;gap:7px;padding:6px 10px 6px 7px;font-weight:700;font-size:14px;min-height:38px;max-width:176px}
 #squad .bar{width:46px;margin:0}
+#squad button span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:104px;text-align:left}
+#squad [data-i=hold] small{display:block;font-size:12px;line-height:1;font-weight:600;color:var(--dim);letter-spacing:.04em;text-transform:uppercase}
 #mini{position:absolute;right:calc(8px + var(--sr));top:calc(8px + var(--st));width:104px;height:104px;border-radius:50%;background:#e6d7b2;box-shadow:0 0 0 3px rgba(12,42,51,.85);overflow:visible}
 #mini canvas{width:104px;height:104px;border-radius:50%;display:block}
 #mini .lbl{position:absolute;left:50%;top:106px;transform:translateX(-50%);font-weight:700;font-size:13px;white-space:nowrap;text-shadow:0 1px 3px #04161c,0 0 2px #04161c}
@@ -159,9 +161,11 @@ input[type=text],textarea{font:inherit;font-size:18px;width:100%;min-height:48px
 @media(max-width:620px){
   #goal{left:calc(8px + var(--sl));top:calc(100px + var(--st));max-width:calc(100vw - 132px)}
   #foe{left:calc(8px + var(--sl));top:calc(100px + var(--st));transform:none;width:calc(100vw - 132px)}
-  #squad{top:calc(168px + var(--st))}
+  #squad{top:calc(168px + var(--st));right:calc(8px + var(--sr));flex-direction:row;gap:5px}
+  #squad button{flex:0 1 auto;min-width:0;padding:5px 9px 5px 6px;gap:5px}#squad [data-i=hold]{flex:none}#squad.many [data-i=hold] span{display:none}#squad.many [data-i=hold]{padding:5px 9px}
   #toasts{top:calc(172px + var(--st))}#tut{top:calc(178px + var(--st))}
   #ctx{bottom:calc(226px + var(--sb))}#grap{top:calc(178px + var(--st))}
+  body.sq.mode-battle #toasts{top:calc(216px + var(--st))}body.sq.mode-battle #tut,body.sq.mode-battle #grap{top:calc(222px + var(--st))}
   .scr>header h2{font-size:22px}
 }
 @media(orientation:landscape) and (max-height:520px){
@@ -171,11 +175,11 @@ input[type=text],textarea{font:inherit;font-size:18px;width:100%;min-height:48px
   #title{flex-direction:row;align-items:flex-end;gap:20px}#title h1{font-size:64px}#title .sub{max-width:15em}#title>div:first-child{align-self:flex-start}
   #tut{top:calc(64px + var(--st))}#toasts{top:calc(66px + var(--st))}
   .dlg{padding:14px 16px}.vs{margin:8px 0}.st3 button{padding:8px 6px}
-  #squad{top:calc(96px + var(--st));flex-direction:row}#squad button{max-width:128px;padding-right:8px}
+  #squad{top:calc(96px + var(--st));flex-direction:row}#squad button{max-width:128px;padding-right:8px}#squad button span{max-width:74px}
 }
 @media(prefers-reduced-motion:reduce){.hl,.toast{animation:none}}
 
-#speed small{display:block;font-size:13px;color:var(--paper);font-weight:700}
+#speed small{display:block;font-size:13px;color:var(--paper);font-weight:700}#speed small.bad{color:#ff9d85;font-size:15px}
 .dlg h3{font-size:20px;margin:14px 0 7px}.dlg label{display:block;margin-top:12px;font-weight:700}.dlg label input{margin-top:5px;font-weight:500}.dlg .btn.wide{margin-top:12px}
 @media (orientation:landscape) and (max-height:500px){
   .dlg.two{width:min(760px,100%)}.dlg.two .in{display:grid;grid-template-columns:1fr 1fr;gap:0 22px}.dlg.two .lead{grid-column:1/-1;margin-bottom:4px}.dlg.two label{margin-top:0}.dlg.two .cl{display:flex;flex-direction:column}.dlg.two .cl>.btn.wide{margin-top:auto}.dlg.two h3:first-child{margin-top:4px}.dlg.two .in>.btns,.dlg.two .in>.btn{grid-column:1/-1}

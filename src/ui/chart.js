@@ -117,6 +117,8 @@ export class SeaChart {
     e.hidden = !s; if (!s) return;
     const x = `<button class="x sx" data-m="x" aria-label="Снять выбор">${icon('close')}</button>`;
     const way = s.eta ? `${miles(s.eta.dist)} миль · ${sut(s.eta.days)}` : s.type === 'fleet' ? '' : 'пути нет';
+    // Дальний переход: предупреждаем, если провизии не хватит до места
+    const fd = g.crew.foodDays(), thin = s.eta && s.eta.days > fd + 0.3 ? `<span class="bad">Провизии на ${Math.floor(fd)} дн., а идти ${sut(s.eta.days)}: запаситесь, иначе голод</span>` : '';
     const go = (label, ic = 'helm', cls = '') => `<button class="btn ${cls} ${s.eta ? '' : 'no'} ${tut && tut.step === 'course' ? 'hl' : ''}" data-m="go">${icon(ic)}${label}${s.eta ? ` · ${sut(s.eta.days)}` : ''}</button>`;
     let h = '';
     if (s.type === 'port') {
@@ -125,8 +127,8 @@ export class SeaChart {
       const svc = [p.yard ? `верфь до ${p.yard}-го класса` : '', p.shop ? `мастерская ${p.shop}-го уровня` : '', ...(p.svc || []).filter((k) => eco.seen || (k !== 'fence' && k !== 'black')).map((k) => SVC_NAMES[k].toLowerCase()), p.own ? (p.own && g.profile.factories[p.id] ? 'ваша фактория' : 'можно открыть факторию') : ''].filter(Boolean);
       const price = (k) => (eco.seen && eco.seen.sell && eco.seen.sell[k] ? ` ${eco.seen.sell[k]}` : '');
       h = `<div class="rowx">${flag(p.nation)}<div class="grow"><b class="ttl">${p.name}</b><small>${KIND_NAMES[p.kind]} · ${NATIONS[p.nation].name}${state ? ` · ${state}` : ''}</small></div>${x}</div>
-        <p class="sub">${p.prod.length ? `<span class="good">Дёшево:</span> ${p.prod.map((k) => GOODS[k].name.toLowerCase()).join(', ')}<br>` : ''}${p.need.length ? `<span class="au">В цене:</span> ${p.need.map((k) => GOODS[k].name.toLowerCase() + price(k)).join(', ')}` : ''}${svc.length ? `<br>${svc.join(' · ')}` : ''}</p>
-        <div class="btns">${here ? `<button class="btn ${tut ? 'hl' : ''}" data-m="enter">${icon(st === 'open' ? 'anchor' : st === 'raid' ? 'chest' : 'flag')}${st === 'open' ? 'Войти в порт' : st === 'raid' ? 'Высадиться' : 'К воротам порта'}</button>` : go('Курс')}</div>`;
+        <p class="sub">${p.prod.length ? `<span class="good">Дёшево:</span> ${p.prod.map((k) => GOODS[k].name.toLowerCase()).join(', ')}<br>` : ''}${p.need.length ? `<span class="au">В цене:</span> ${p.need.map((k) => GOODS[k].name.toLowerCase() + price(k)).join(', ')}` : ''}${svc.length ? `<br>${svc.join(' · ')}` : ''}${thin && !here ? `<br>${thin}` : ''}</p>
+        <div class="btns">${here ? `<button class="btn ${tut ? 'hl' : ''}" data-m="enter">${icon(st === 'open' ? 'anchor' : st === 'raid' ? 'chest' : 'flag')}${st === 'open' ? 'Войти в порт' : st === 'raid' ? 'Высадиться' : 'К воротам порта'}</button>${st === 'open' && g.siegeTarget(p) ? `<button class="btn red" data-m="siege">${icon('flag')}Штурмовать форт</button>` : ''}` : go('Курс')}</div>`;
     } else if (s.type === 'token') {
       const t = s.ref, d = m.describe(t), foe = m.stance(t) === 'foe', chase = f.dest && f.dest.kind === 'token' && f.dest.id === t.id, mine = m.knots() || m.fleetSpeed(Math.atan2(t.x - f.x, t.z - f.z)) / CRUISE;
       h = `<div class="rowx">${flag(t.nation)}<div class="grow"><b class="ttl">${esc(d.title)}</b><small>${esc(d.ships)}</small></div>${x}</div>
@@ -136,7 +138,7 @@ export class SeaChart {
       h = `<div class="rowx"><span class="ic">${icon('eye')}</span><div class="grow"><b class="ttl">Что-то на волнах</b><small>${way}</small></div>${x}</div><p class="sub">Отсюда не разобрать. Марсовый клянётся, что там не просто чайки.</p><div class="btns">${go('Подойти')}</div>`;
     } else if (s.type === 'dig') {
       const here = g.diggable() === s.ref;
-      h = `<div class="rowx"><span class="ic">${icon('spade')}</span><div class="grow"><b class="ttl">Клад под крестиком</b><small>${here ? 'Мы на месте' : way}</small></div>${x}</div><div class="btns">${here ? `<button class="btn" data-m="dig">${icon('spade')}Копать</button>` : go('Курс')}</div>`;
+      h = `<div class="rowx"><span class="ic">${icon('spade')}</span><div class="grow"><b class="ttl">Клад под крестиком</b><small>${here ? 'Мы на месте' : way}</small></div>${x}</div>${thin && !here ? `<p class="sub">${thin}</p>` : ''}<div class="btns">${here ? `<button class="btn" data-m="dig">${icon('spade')}Копать</button>` : go('Курс')}</div>`;
     } else if (s.type === 'fleet') {
       const n = g.squad.length, cr = g.crew;
       h = `<div class="rowx">${flag(g.profile.nation)}<div class="grow"><b class="ttl">${n > 1 ? `Ваша эскадра: ${n}` : `«${esc(g.player.name)}»`}</b><small>${g.squad.map((q) => q.cls.name).join(', ')}</small></div>${x}</div>
@@ -155,6 +157,7 @@ export class SeaChart {
     else if (a === 'stop') { m.stop(); this.card(); }
     else if (a === 'goal') this.showGoal();
     else if (a === 'enter' && s) { const p = s.ref; this.select(null); g.arriveAt(p); }
+    else if (a === 'siege' && s) { const p = s.ref; this.select(null); ui.siege(p); }
     else if (a === 'port') { const p = g.world.portById[f.at]; this.select(null); if (p) g.arriveAt(p); }
     else if (a === 'dig' && s) { const q = s.ref; this.select(null); ui.dig(q); }
     else if (a === 'go' && s) {

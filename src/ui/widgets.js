@@ -37,7 +37,9 @@ export function contractCard(g, q, foot = '', sel = false) {
   // Успеет ли нынешняя эскадра: путь до цели при нынешнем ветре против срока
   const goal = q.to || q.target, eta = goal && left != null && left > 0 && g.map.fleet.at !== goal ? g.map.etaPort(goal) : null;
   const way = eta == null || eta < 0.05 ? '' : eta > left ? `<span class="bad">путь ≈ ${sut(eta)}: не успеть</span>` : eta > left * 0.75 ? `<span class="au">путь ≈ ${sut(eta)}: впритык</span>` : `путь ≈ ${sut(eta)}`;
-  const bits = [left != null ? (left <= 0 ? '<span class="bad">срок истекает</span>' : `${left} ${days(left)}`) : '', way || (a && b && a !== b ? `${miles(dist(a.x, a.z, b.x, b.z))} миль` : ''), NATIONS[q.nation] ? NATIONS[q.nation].name : ''];
+  // Штурм: сразу видно, по зубам ли форт нынешней эскадре
+  const odds = q.type === 'siege' && b ? g.fortOdds(b) : null;
+  const bits = [left != null ? (left <= 0 ? '<span class="bad">срок истекает</span>' : `${left} ${days(left)}`) : '', way || (a && b && a !== b ? `${miles(dist(a.x, a.z, b.x, b.z))} миль` : ''), NATIONS[q.nation] ? NATIONS[q.nation].name : '', odds ? `<span class="${odds.cls}">форт с гарнизоном ${odds.text}</span>` : ''];
   return `<div class="card ${sel ? 'sel' : ''}"><div class="rowx"><span class="ic">${icon(Q_ICON[q.type] || 'scroll')}</span><div class="grow"><b>${esc(q.title)}</b><small>${bits.filter(Boolean).join(' · ')}</small></div><b class="au">${num(q.reward)}</b></div><p class="sub" style="margin-top:6px">${esc(q.text)}</p>${foot}</div>`;
 }
 export const goodsLine = (o) => Object.keys(o).filter((k) => o[k] > 0).map((k) => `${GOODS[k].name.toLowerCase()} ×${o[k]}`).join(', ');

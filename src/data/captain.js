@@ -11,7 +11,7 @@ export const OFFICERS = {
   bosun: { id: 'bosun', name: 'Боцман', icon: 'sabre', fx: { board: 0.08, rig: 0.12, drillK: 0.2 }, text: (e) => `+${pc(8 * e)}% силы абордажа, проворнее паруса, выучка растёт быстрее` },
   carpenter: { id: 'carpenter', name: 'Плотник', icon: 'hammer', fx: { repair: 0.1, regen: 0.6 }, text: (e) => `Чинит корабли в море и в бою, +${pc(10 * e)}% к ремонту` },
   purser: { id: 'purser', name: 'Казначей', icon: 'coin', fx: { trade: 0.01, wage: -0.04 }, text: (e) => `Наценка рынков −${pc(e)}%, жалованье −${pc(4 * e)}%` },
-  surgeon: { id: 'surgeon', name: 'Врач', icon: 'heart', fx: { crewSave: 0.08, heal: 0.1 }, text: (e) => `−${pc(8 * e)}% потерь, каждый десятый раненый возвращается в строй за день (×${pc(e)})` },
+  surgeon: { id: 'surgeon', name: 'Врач', icon: 'heart', fx: { crewSave: 0.08, heal: 0.1 }, text: (e) => `−${pc(8 * e)}% потерь, за сутки в строй возвращается ${pc(10 * e)}% раненых` },
   mate: { id: 'mate', name: 'Старший помощник', icon: 'helm', fx: { lead: 0.5, fear: 0.12 }, text: (e) => `Команда довольнее (+${pc(5 * e)} к настрою), враги сдаются охотнее` },
   cook: { id: 'cook', name: 'Кок', icon: 'mug', fx: { food: -0.07, lead: 0.25 }, text: (e) => `−${pc(7 * e)}% расхода провизии, настрой команды выше` },
 };

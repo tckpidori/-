@@ -58,6 +58,13 @@ test('абордаж из боя: сдавшийся корабль отдаёт
   const { g, f } = duel({ cls: 'sloop', role: 'pirate', d: 11 }); f.cargo = { rum: 12 }; f.gold = 300; g.surrender(f, g.player); assert.equal(f.state, 'surrendered'); assert.equal(g.boardable(), f);
   const r = g.startBoarding(f); assert.ok(r.loot, 'сдавшегося не надо брать с боем'); const gold = g.profile.gold; g.takeLoot(r.loot, { rum: 12 }, 'squad'); assert.equal(g.cargoCount('rum'), 12); assert.ok(g.profile.gold >= gold + 300); assert.equal(g.squad.length, 2); assert.equal(g.profile.stats.captured, 1); assert.ok(g.squad[1].squad && g.squad[1].nation === 'england');
 });
+test('разбитый корабль эскадры выходит из боя, а целый дерётся', () => {
+  const mk = (hull) => { const { g, f } = duel({ cls: 'brig' }); const a = createShip('brig', { nation: 'england', role: 'player', capFx: g.captainFxRaw, crewCount: 90, guns: { kind: 'cannon', cal: 12 } }); g.addToSquad(a); a.hull = a.stats.hull * hull;
+    initBody(a, f.x - 90 * Math.cos(f.yaw), f.z + 90 * Math.sin(f.yaw), f.yaw); const said = []; g.on('toast', (m) => said.push(m)); g.selectTarget(f); const d0 = Math.hypot(a.x - f.x, a.z - f.z); run(g, 25); return { d0, d: Math.hypot(a.x - f.x, a.z - f.z), a, said }; };
+  const hurt = mk(0.2), fit = mk(1);
+  assert.ok(hurt.d > hurt.d0 + 40, `разбитый не отошёл: ${Math.round(hurt.d0)} → ${Math.round(hurt.d)}`); assert.ok(hurt.said.some((m) => /выходит из боя/.test(m)), 'игроку не сказали');
+  assert.ok(fit.d < fit.d0 + 40, `целый ушёл от врага: ${Math.round(fit.d0)} → ${Math.round(fit.d)}`); assert.ok(!fit.said.some((m) => /выходит из боя/.test(m)));
+});
 test('эскадра в строю отстреливается сама', () => {
   const { g, f } = duel({ cls: 'brig' }); const a = createShip('brig', { nation: 'england', role: 'player', capFx: g.captainFxRaw, crewCount: 90, guns: { kind: 'cannon', cal: 12 } }); g.addToSquad(a); g.squadHold = true;
   initBody(a, f.x - 50 * Math.cos(f.yaw), f.z + 50 * Math.sin(f.yaw), f.yaw); let n = 0; g.on('muzzle', (x, y, z, m) => { if (m.s === a) n++; }); g.selectTarget(null); run(g, 12); assert.ok(n > 0, 'молчит');

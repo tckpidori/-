@@ -88,7 +88,11 @@ export class Meet {
         text = t.kind === 'smuggler' ? `Люггер без флага ложится в дрейф. «Товар есть, вопросов нет». ${sub}` : `«${lead.name}» убавляет паруса. Капитан ${lead.cap} машет шляпой с юта. ${sub}`;
         for (const good of Object.keys(t.cargo).filter((k) => t.cargo[k] > 0).slice(0, 2)) {
           const l = this.lot(t, good);
-          o.push({ id: `buy:${good}`, label: `Купить: ${GOODS[good].name.toLowerCase()} ×${l.n || l.have} за ${l.n ? l.price : l.have * l.unit}`, note: `${l.unit} за штуку${g.world.portById[t.dest] ? '' : ''}`, off: l.n <= 0 });
+          // Подсказка, выгодно ли брать: с чем сравнить цену и куда везти
+          const best = g.eco.bestKnownSale(good), why = l.n > 0 ? '' : p.gold < l.unit ? 'Не хватает денег. ' : g.squadFree() < 1 ? 'Трюм полон. ' : '';
+          const note = GOODS[good].illegal ? `${l.unit} за ящик. Скупщики в колониях дают до ${GOODS[good].base * 2}, но патруль отберёт и оштрафует`
+            : `${l.unit} за штуку, обычная цена ${GOODS[good].base}${best && best.price > l.unit ? `. В порту ${best.port.name} давали ${best.price}` : ''}`;
+          o.push({ id: `buy:${good}`, label: `Купить: ${GOODS[good].name.toLowerCase()} ×${l.n || l.have} за ${l.n ? l.price : l.have * l.unit}`, note: why + note, off: l.n <= 0 });
         }
       } else if (t.kind === 'patrol') text = `Патрульный корабль «${lead.name}» проходит под ветром и приветствует вас флагом. ${sub}`;
       else if (t.kind === 'pirate') text = `«Свои!» — кричат с пирата и убирают абордажные крючья. ${sub}`;

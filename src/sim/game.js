@@ -9,7 +9,7 @@ import { WaveField } from './waves.js';
 import { Env } from './env.js';
 import { stepShip, helmsman, collideShips, lastContact, initBody } from './physics.js';
 import { Combat, sideFor, sideNormal, SIDE_ARC } from './combat.js';
-import { createShip, captainFx, restat, refreshShip, serializeShip, deserializeShip, cargoFree, shipPower, staffOfficer } from './ship.js';
+import { createShip, captainFx, restat, refreshShip, serializeShip, deserializeShip, cargoFree, shipPower, classPower, staffOfficer } from './ship.js';
 import { stepAI, makeAI } from './ai.js';
 import { Economy } from './economy.js';
 import { Quests } from './quests.js';
@@ -19,7 +19,7 @@ import { Crew } from './crew.js';
 import { SeaMap } from './seamap.js';
 import { Meet } from './encounter.js';
 import { NATIONS, NATION_TRAITS, CROWNS, HOSTILE_REP, SHIP_NAMES, CAPTAIN_NAMES } from '../data/nations.js';
-import { SHIPS, AMMO } from '../data/ships.js';
+import { SHIPS, AMMO, CALIBERS } from '../data/ships.js';
 import { GOODS } from '../data/goods.js';
 import { PORTS, PORT_BY_ID, servicesOf } from '../data/ports.js';
 import { SEA_EVENTS, ELITES } from '../data/story.js';
@@ -429,9 +429,10 @@ export class Game extends Emitter {
     const legit = p.nation === 'pirates' || this.nationHostile(p.nation) || (CROWNS.includes(p.nation) && (this.atWar(me, p.nation) || this.hasLetter(p.nation)));
     if (!this.nationHostile(p.nation) || p.nation === 'pirates') this.addRep(p.nation, p.nation === 'pirates' ? -25 : -40);
     if (!legit) this.addRep(me, -8);
-    const navy = p.nation === 'pirates' ? 'pirate' : CROWNS.includes(p.nation) ? 'patrol' : null, tokens = [];
+    const { navy, ships: gar } = this.garrisonOf(p), tokens = [];
+    f.gar = (f.gar || 0) + 1;
     if (navy) {
-      const ships = m.fleetOf(navy, p.nation, this.threatTier() + (p.kind === 'capital' ? 1 : 0));
+      const ships = gar.map((e) => ({ ...e }));
       tokens.push({ id: -1, kind: navy, nation: p.nation, ships, x: p.dockX, z: p.dockZ, yaw: p.dir, cargo: {}, mad: true, hot: true, cd: 0, wait: 0, garrison: true, spot: { x: p.dockX + p.dx * 70, z: p.dockZ + p.dz * 70 } });
     }
     this.docked = null;
@@ -458,6 +459,9 @@ export class Game extends Emitter {
     const f = b.port && this.fortOf(b.port);
     if (b.kind === 'siege' && f && f.hp <= 0 && clean) sum.siege = b.port.id;
     let x = pl.x, z = pl.z;
+    // Бой не способ путешествовать: дальше этого от места встречи флот на карту не возвращается
+    const far = dist(x, z, b.x, b.z), lim = 420;
+    if (far > lim) { x = b.x + ((x - b.x) * lim) / far; z = b.z + ((z - b.z) * lim) / far; }
     if (!this.world.navOk(x, z)) { x = b.x; z = b.z; }
     this.map.place(x, z, pl.yaw);
     this.mode = 'map'; this.battle = null; this.explore(x, z);
@@ -738,7 +742,7 @@ export class Game extends Emitter {
     this.takeHelm(this.squad.indexOf(s), true);
     this.mode = 'map'; this.battle = null; this.target = null; this.fortTarget = null; this.combatT = 0; this.inCombat = false; this.grapple = null; this.repairT = 0;
     for (const f of this.forts) f.mad = false;
-    this.map.placeAtPort(port); this.map.release(1.5);
+    this.map.resume = null; this.map.placeAtPort(port); this.map.release(1.5);
     for (const t of this.map.tokens) { t.chase = null; if (t.kind === 'hunter') t.cd = Math.max(t.cd, 6); }
     this.env.clock = (this.env.clock + 0.3) % 1;
     const sum = { result: 'defeat', sunk: b ? b.sum.sunk : 0, captured: b ? b.sum.captured : 0, shipsLost: b ? b.sum.shipsLost + 1 : 1, fought: true, tiers: 0, gold: -lost };
@@ -752,6 +756,29 @@ export class Game extends Emitter {
 
   // ————— Порты —————
   fortOf(p) { return this.forts.find((x) => x.port === p.id) || null; }
+  // Гарнизонная эскадра известна заранее, чтобы оценка перед штурмом и сам штурм говорили об одних и тех же кораблях.
+  // Состав зависит от порта, державы, силы капитана и счёта штурмов: после каждого штурма гарнизон сменяется
+  garrisonOf(p) {
+    const navy = p.nation === 'pirates' ? 'pirate' : CROWNS.includes(p.nation) ? 'patrol' : null, f = this.fortOf(p);
+    if (!navy || !f) return { navy: null, ships: [] };
+    const tier = this.threatTier() + (p.kind === 'capital' ? 1 : 0), key = `${p.id}|${p.nation}|${tier}|${Math.max(...this.squad.map((s) => s.cls.tier))}|${f.gar || 0}`;
+    if (!f.garrison || f.garrison.key !== key) {
+      const keep = this.rng; let h = 2166136261;
+      for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
+      this.rng = new RNG(h >>> 0);
+      try { f.garrison = { key, ships: this.map.fleetOf(navy, p.nation, tier) }; } finally { this.rng = keep; }
+    }
+    return { navy, ships: f.garrison.ships };
+  }
+  // Форт с гарнизоном против нынешней эскадры, в тех же единицах, что и сила кораблей на карте
+  fortOdds(p) {
+    const f = this.fortOf(p); if (!f || f.hp <= 0) return null;
+    let ships = 0;
+    if (this.mode === 'battle') { for (const s of this.ships) if (!s.squad && s.state === 'ok' && this.hostile(this.player, s)) ships += shipPower(s); }
+    else ships = this.map.tokenPower(this.garrisonOf(p));
+    const r = (Math.sqrt((f.hp * f.guns * CALIBERS[f.cal].dmg) / 8.5) + ships) / Math.max(1, this.map.fleetPower());
+    return { r, text: r < 0.45 ? 'намного слабее вас' : r < 0.8 ? 'слабее вас' : r < 1.25 ? 'вам ровня' : r < 2 ? 'сильнее вас' : 'намного сильнее вас', cls: r < 0.8 ? 'good' : r < 1.25 ? 'au' : 'bad' };
+  }
   portStatus(p) {
     const f = this.fortOf(p), st = this.eco.ports[p.id];
     if (f && f.hp <= 0) return 'raid';
@@ -763,12 +790,21 @@ export class Game extends Emitter {
   arriveAt(p) {
     const st = this.portStatus(p);
     this.discover(p.id);
+    // Порт открыт, но у нас контракт на его форт: пусть капитан сам решит, с чем пришёл
+    if (st === 'open' && this.siegeTarget(p) === 'contract') return this.emit('portBlocked', p, 'target');
     if (st === 'open') this.enterPort(p); else this.emit('portBlocked', p, st);
+  }
+  // Можно ли штурмовать этот порт, не становясь разбойником: контракт, война с нашей державой или каперский патент
+  siegeTarget(p) {
+    const f = this.fortOf(p), me = this.profile.nation;
+    if (!f || f.hp <= 0 || p.nation === me) return null;
+    if (this.profile.contracts.some((q) => q.type === 'siege' && q.target === p.id)) return 'contract';
+    return CROWNS.includes(p.nation) && (this.atWar(me, p.nation) || this.hasLetter(p.nation)) ? 'war' : null;
   }
   enterPort(p) {
     const pr = this.profile, svc = servicesOf(p);
     this.docked = p; pr.lastPort = p.id;
-    this.map.placeAtPort(p); this.map.hold = null;
+    this.map.placeAtPort(p); this.map.hold = null; this.map.resume = null;
     this.discover(p.id);
     const customs = this.#customs(p);
     this.crew.ashore(p, svc.tavern);
@@ -1010,7 +1046,14 @@ export class Game extends Emitter {
         const d = dist(s.x, s.z, f.x, f.z);
         if (d < bd) { bd = d; best = s; }
       }
-      if (best) { f.t = 8.5; this.combat.fortFire(f, best); if (best.squad) this.combatT = 9; }
+      if (best) {
+        f.t = 8.5; this.combat.fortFire(f, best);
+        if (best.squad) {
+          this.combatT = 9;
+          // Вне штурма о батарее легко не догадаться: говорим один раз за бой
+          if (this.battle && this.battle.kind !== 'siege' && !this.battle.fortSaid) { this.battle.fortSaid = true; const p = this.world.portById[f.port]; this.toast(`По вам бьёт форт${p ? ` порта ${p.name}` : ''}. Уходите из красного круга на карте боя`, 'bad'); }
+        }
+      }
     }
   }
 
@@ -1053,6 +1096,9 @@ export class Game extends Emitter {
     if (this.combatT > 0) this.combatT -= dt;
     if (this.scanT > 0) return;
     this.scanT = 0.25;
+    // Засевший на мели корабль просто стоит: без слов игрок не поймёт, почему нет хода
+    this.stuckT = s.state === 'ok' && s.ground > 0.05 && s.speed < 2 ? (this.stuckT || 0) + 0.25 : 0;
+    if (this.stuckT >= 1.5 && this.env.time - (this.stuckSaid ?? -99) > 25) { this.stuckSaid = this.env.time; this.toast('Корабль на мели. Прибавьте парусов и отворачивайте от берега на глубину', 'bad'); }
     let near = null, bd = Infinity, foes = 0, prizes = 0;
     for (const o of [...this.ships]) {
       if (o.squad) continue;
@@ -1151,7 +1197,7 @@ export class Game extends Emitter {
   // ————— Сохранение —————
   save() {
     const p = this.profile, afloat = this.squad.filter((s) => s.state === 'ok'), forts = {};
-    for (const f of this.forts) if (f.hp < f.hpMax) forts[f.port] = { hp: Math.round(f.hp), down: +(f.downUntil || 0).toFixed(2) };
+    for (const f of this.forts) if (f.hp < f.hpMax || f.gar) forts[f.port] = { hp: Math.round(f.hp), down: +(f.downUntil || 0).toFixed(2), gar: f.gar || 0 };
     return JSON.stringify({ v: 2, profile: p, squad: afloat.map(serializeShip), active: Math.max(0, afloat.indexOf(this.player)), day: this.env.day, clock: +this.env.clock.toFixed(4), wind: +this.env.windDir.toFixed(2),
       eco: this.eco.serialize(), docked: this.docked ? this.docked.id : null, map: this.map.serialize(), forts, tut: this.quests.tut ? this.quests.tut.step : null });
   }
@@ -1186,7 +1232,7 @@ export class Game extends Emitter {
     const f = this.map.fleet;
     if (!isFinite(f.x) || !isFinite(f.z) || this.world.depth(f.x, f.z) < 3 || !this.world.findPath(f.x, f.z, last.dockX, last.dockZ)) this.map.placeAtPort(last);
     if (!this.map.tokens.length) this.map.seed();
-    for (const q of this.forts) { const o = d.forts && d.forts[q.port]; if (o) { q.hp = Math.min(q.hpMax, o.hp); q.downUntil = o.down || 0; } }
+    for (const q of this.forts) { const o = d.forts && d.forts[q.port]; if (o) { q.hp = Math.min(q.hpMax, o.hp); q.downUntil = o.down || 0; q.gar = o.gar || 0; } }
     this.env.stepMap(0, f.x, f.z);
     this.explore(f.x, f.z);
     this.ready = true;

@@ -165,6 +165,15 @@ function think(g, s, ai) {
   if (s.squad) { // корабль эскадры игрока
     const L = ai.leader, main = g.target && g.target.cls && g.target.state === 'ok' && g.hostile(s, g.target) ? g.target : null;
     const near = nearestHostile(g, s, 190);
+    // Разбитый корабль эскадры не лезет под залпы: выходит из боя и держится в стороне, пока его не подлатают
+    const hp = s.hull / s.stats.hull;
+    if (hp < 0.3 && !ai.hurt && (near || g.fortTarget)) { ai.hurt = true; g.toast(`«${s.name}» выходит из боя: корпус разбит`, 'warn'); } else if (ai.hurt && hp > 0.45) ai.hurt = false;
+    if (ai.hurt) {
+      ai.target = null;
+      const from = near || g.forts.find((f) => f.hp > 0 && g.fortHostile(f) && dist(s.x, s.z, f.x, f.z) < f.range + 40);
+      if (from) { s.boost = 1; flee(g, s, from); } else formation(g, s, ai);
+      return;
+    }
     ai.target = g.squadHold ? null : main && dist(s.x, s.z, main.x, main.z) < 260 ? main : near;
     if (ai.target && dist(L.x, L.z, s.x, s.z) < 300) { s.boost = 1; fight(g, s, ai, ai.target); } else formation(g, s, ai);
     return;

@@ -38,7 +38,7 @@ export const PORTS = [
     prod: ['rum', 'weapons'], need: ['powder', 'food', 'silk', 'spice'], goods: ['rum', 'weapons', 'powder', 'food', 'silk', 'spice', 'tobacco', 'silver', 'sugar', 'cloth'], shop: 2, svc: ['black', 'dice'], feat: { name: 'Чёрный рынок', text: 'Здесь продают и покупают то, за что в колониях вешают.' }, desc: 'Вольная гавань. Вопросов не задают, ответы продают.' },
   { id: 'gallows', name: 'Бухта Висельника', nation: 'pirates', kind: 'pirate', x: 90, z: 690, r: 100, h: 36, fort: 2, yard: 4,
     prod: ['powder', 'rum'], need: ['cloth', 'timber', 'cocoa'], goods: ['powder', 'rum', 'cloth', 'timber', 'cocoa', 'weapons', 'coffee', 'silver', 'food'], shop: 2, svc: ['black', 'dice', 'drill'], feat: { name: 'Абордажная школа', text: 'Старые головорезы за плату натаскают вашу команду.' }, desc: 'Название дали последние, кто пытался навести тут порядок.' },
-  // — Вольные фактории: можно основать своё представительство —
+  // — Вольные фактории: здесь можно открыть свою —
   { id: 'f_sugar', name: 'Сахарный Берег', nation: 'traders', kind: 'factory', x: -620, z: -610, r: 85, h: 16, fort: 0, yard: 0, own: { good: 'sugar', cost: 6000, rate: 27 },
     prod: ['sugar', 'rum'], need: ['food', 'tools'], goods: ['sugar', 'rum', 'food', 'tools', 'timber'], shop: 0, desc: 'Тростник до горизонта и пресс, который скрипит на весь остров.' },
   { id: 'f_timber', name: 'Лесная Гавань', nation: 'traders', kind: 'factory', x: 20, z: -760, r: 95, h: 26, fort: 0, yard: 2, own: { good: 'timber', cost: 5000, rate: 29 },

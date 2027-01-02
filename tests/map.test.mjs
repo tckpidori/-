@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makeGame, run, quiet, token, sailTo, sailToPort } from './helpers.mjs';
+import { makeGame, run, quiet, token, sailTo, sailToPort, openLane } from './helpers.mjs';
 import { Game } from '../src/sim/game.js';
 import { MAP_DAY, CONTACT } from '../src/sim/seamap.js';
 import { SHIPS } from '../src/data/ships.js';
@@ -141,4 +141,56 @@ test('«Сдавайтесь!» может не сработать: тогда �
   assert.ok(g.meet.yieldChance(t) > 0);
   const chance = g.rng.chance; g.rng.chance = () => false; const r = g.meet.choose(h, 'demand'); g.rng.chance = chance;
   assert.ok(r.battle && !r.yielded); assert.equal(g.mode, 'battle'); assert.ok(g.ships.filter((s) => s.tok === t).every((s) => s.state === 'ok'));
+});
+test('после перехвата флот ложится на прежний курс, а после своей погони — нет', () => {
+  const g = makeGame(); quiet(g); g.profile.gold = 3000; const m = g.map, f = m.fleet, p = nearPort(g);
+  // Пират встаёт прямо на пути флота: разминуться не выйдет
+  const bully = () => { const q = f.path[f.pi], d = dist(f.x, f.z, q.x, q.z), k = Math.min(1, 45 / d); return token(g, 'pirate', { x: f.x + (q.x - f.x) * k, z: f.z + (q.z - f.z) * k, aggr: 1, ships: [{ cls: 'sloop', name: 'Злюка', cap: 'Рыжий', hp: 1, sp: 1, cr: 0.8, skill: 0.4, role: 'pirate' }] }); };
+  let enc = null; g.on('encounter', (h) => { enc = h; }); const meet = () => { enc = null; m.grace = 0; for (let i = 0; i < 600 && !enc; i++) m.advance(0.02); return enc; };
+  // Нас догнали по дороге в порт: откупились — идём дальше туда же
+  assert.ok(m.courseToPort(p)); let t = bully(); assert.ok(meet() && enc.forced && enc.token === t, 'пират не догнал');
+  assert.equal(f.dest, null); assert.ok(m.resume && m.resume.dest.id === p.id); assert.ok(g.meet.choose(enc, 'pay').done);
+  assert.equal(m.hold, null); assert.ok(f.dest && f.dest.kind === 'port' && f.dest.id === p.id && m.moving, 'курс не вернулся'); assert.equal(m.resume, null);
+  // Перехват с боем: курс возвращается после боя
+  m.remove(t); t = bully(); assert.ok(meet() && enc.token === t, 'второй пират не догнал'); assert.ok(g.meet.choose(enc, 'fight').battle); assert.equal(g.mode, 'battle'); assert.ok(m.resume);
+  sweep(g); g.leaveBattle(); assert.equal(g.mode, 'map'); assert.ok(f.dest && f.dest.id === p.id, 'после боя курс не вернулся');
+  // Сами погнались за кем-то — возвращаться некуда
+  m.stop(); const mer = token(g, 'merchant', { r0: 20, r1: 40 }); assert.ok(m.pursue(mer)); assert.ok(meet() && !enc.forced, 'купца не догнали');
+  assert.equal(m.resume, null); g.meet.choose(enc, 'leave'); assert.equal(f.dest, null);
+});
+test('гарнизон известен заранее: оценка перед штурмом и сам штурм говорят об одних кораблях', () => {
+  const g = makeGame({ nation: 'england' }); quiet(g); g.profile.wars = ['england|spain']; const p = g.world.ports.find((x) => x.nation === 'spain' && x.kind === 'colony'); g.profile.known[p.id] = true;
+  const before = g.rng.s, a = g.garrisonOf(p), o = g.fortOdds(p); assert.equal(g.rng.s, before, 'оценка тронула случайность партии'); assert.ok(a.ships.length >= 1 && o && o.r > 0);
+  assert.deepEqual(g.garrisonOf(p).ships.map((e) => e.cls), a.ships.map((e) => e.cls), 'состав гуляет от вызова к вызову');
+  const alone = Math.sqrt((g.fortOf(p).hp * g.fortOf(p).guns * 28) / 8.5) / g.map.fleetPower(); assert.ok(o.r > alone * 1.2, `гарнизон не в счёте: ${o.r.toFixed(2)} против ${alone.toFixed(2)}`);
+  const saved = new Game(1717, 5); saved.load(g.save()); assert.deepEqual(saved.garrisonOf(saved.world.portById[p.id]).ships.map((e) => e.cls), a.ships.map((e) => e.cls), 'после загрузки гарнизон другой');
+  assert.ok(sailToPort(g, p)); const want = a.ships.map((e) => e.cls).sort(); g.startSiege(p); assert.deepEqual(g.ships.filter((s) => !s.squad).map((s) => s.cls.id).sort(), want, 'в бой вышли не те, кого обещали');
+  const inBattle = g.fortOdds(p); assert.ok(Math.abs(inBattle.r - o.r) < o.r * 0.35, `оценка в бою ${inBattle.r.toFixed(2)} далеко от обещанной ${o.r.toFixed(2)}`);
+  sweep(g); g.battle.locked = false; g.leaveBattle(); assert.notEqual(g.fortOf(p).garrison && g.garrisonOf(p) && g.fortOf(p).garrison.key, null); assert.equal(g.fortOf(p).gar, 1); const again = new Game(1717, 6); again.load(g.save()); assert.equal(again.fortOf(p).gar, 1, 'счёт штурмов не сохранился');
+});
+test('порт с контрактом на форт при входе предлагает выбор, а враг короны может штурмовать с карты', () => {
+  const g = makeGame({ nation: 'england' }); quiet(g); const p = g.world.ports.find((x) => x.nation === 'france' && x.kind === 'colony'); g.profile.known[p.id] = true;
+  assert.equal(g.siegeTarget(p), null, 'мирный порт стал целью'); let said = null; g.on('portBlocked', (q, st) => { said = st; });
+  g.profile.contracts.push({ id: 'x1', type: 'siege', target: p.id, from: g.profile.home, nation: 'england', reward: 100, due: g.day + 30, title: 'Подавить форт' }); assert.equal(g.siegeTarget(p), 'contract');
+  assert.ok(sailToPort(g, p)); assert.equal(said, 'target'); assert.equal(g.docked, null, 'в порт вошли без спроса'); g.enterPort(p); assert.equal(g.docked, p); g.leavePort();
+  g.profile.contracts.length = 0; assert.equal(g.siegeTarget(p), null); g.profile.wars = ['england|france']; assert.equal(g.siegeTarget(p), 'war');
+  const own = g.world.portById[g.profile.home]; assert.equal(g.siegeTarget(own), null, 'свой порт нельзя штурмовать'); g.fortOf(p).hp = 0; assert.equal(g.siegeTarget(p), null, 'подавленный форт штурмовать незачем');
+});
+test('слабый вражеский патруль на сильную эскадру не идёт, сильный идёт', () => {
+  const g = makeGame({ nation: 'england' }); quiet(g); g.profile.story = 1; g.profile.rep.spain = -60; const m = g.map, f = m.fleet;
+  const weak = token(g, 'patrol', { nation: 'spain', x: f.x + 60, z: f.z, ships: [{ cls: 'tartane', name: 'А', cap: 'Б', hp: 1, sp: 1, cr: 0.7, skill: 0.4 }] });
+  g.addToSquad(createShip('frigate', { nation: 'england', role: 'player', crewCount: 280, capFx: g.captainFxRaw })); assert.ok(m.tokenPower(weak) < m.fleetPower() * 0.3); assert.equal(m.wantsFleet(weak), false, 'тартана лезет на фрегат');
+  const strong = token(g, 'patrol', { nation: 'spain', x: f.x + 60, z: f.z + 30, ships: [{ cls: 'frigate', name: 'В', cap: 'Г', hp: 1, sp: 1, cr: 0.8, skill: 0.5 }] }); assert.equal(m.wantsFleet(strong), true, 'фрегат испугался');
+  // Досмотр остаётся правом и слабого патруля
+  g.profile.rep.spain = 0; weak.nosy = true; g.player.cargo.contraband = 4; assert.equal(m.wantsFleet(weak), g.contrabandSeen() > 0);
+});
+test('бой не способ путешествовать: флот возвращается на карту не дальше положенного от места встречи', () => {
+  const g = makeGame(); quiet(g); const spot = openLane(g, Math.PI / 2, 720), b = g.enterBattle(spot.x, spot.z, { kind: 'attack', spread: 0 }); g.battle.locked = false;
+  g.player.x = spot.x + 650; g.player.z = spot.z; const sum = g.leaveBattle(); assert.ok(sum); const d = dist(g.map.fleet.x, g.map.fleet.z, b.x, b.z); assert.ok(d <= 421 && d > 300, `флот в ${Math.round(d)} от места боя`);
+  const b2 = g.enterBattle(spot.x, spot.z, { kind: 'attack', spread: 0 }); g.battle.locked = false; g.player.x = spot.x + 200; g.player.z = spot.z + 20; g.leaveBattle(); assert.ok(b2 && dist(g.map.fleet.x, g.map.fleet.z, spot.x + 200, spot.z + 20) < 2, 'ближний отход сдвинули');
+});
+test('вражеский форт рядом с обычным боем предупреждает о себе один раз', () => {
+  const g = makeGame({ nation: 'england' }); quiet(g); g.profile.rep.spain = -60; const p = g.world.ports.find((x) => x.nation === 'spain' && x.fort > 0), f = g.fortOf(p);
+  g.enterBattle(p.dockX + p.dx * 110, p.dockZ + p.dz * 110, { kind: 'attack', spread: 0 }); g.battle.locked = false; assert.ok(dist(g.player.x, g.player.z, f.x, f.z) < f.range, 'не под огнём');
+  const said = []; g.on('toast', (m) => said.push(m)); g.player.sailTarget = 0; run(g, 20); assert.equal(said.filter((m) => /бьёт форт/.test(m)).length, 1, said.join(' / '));
 });

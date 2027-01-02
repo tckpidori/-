@@ -43,7 +43,7 @@ export class SeaMap {
     this.g = g;
     this.fleet = { x: 0, z: 0, yaw: 0, path: null, pi: 0, dest: null, at: null, speed: 0 };
     this.tokens = []; this.pois = []; this.seq = 1;
-    this.rate = 1; this.waiting = false; this.hold = null; this.grace = 0;
+    this.rate = 1; this.waiting = false; this.hold = null; this.grace = 0; this.resume = null;
     this.popT = 0; this.exT = 0; this.chaseT = 0; this.convoyDay = 18; this.hunterDay = {}; this.routes = new Map(); this.inStorm = false;
   }
 
@@ -330,7 +330,8 @@ export class SeaMap {
     if (g.profile.story === 0 || t.cd > 0) return false;
     if (t.hot) return true;
     if (t.kind === 'pirate') return g.nationHostile('pirates') && this.tokenPower(t) > this.fleetPower() * (0.6 + 0.5 * (1 - t.aggr));
-    if (t.kind === 'patrol' || t.kind === 'invasion') return g.nationHostile(t.nation) || (t.nosy && t.kind === 'patrol' && !t.checked && g.contrabandSeen() > 0);
+    // Патруль храбрее пиратов, но на эскадру вдвое сильнее себя не полезет. Досмотр — другое дело: там за ним закон
+    if (t.kind === 'patrol' || t.kind === 'invasion') return (g.nationHostile(t.nation) && this.tokenPower(t) > this.fleetPower() * 0.45) || (!!t.nosy && t.kind === 'patrol' && !t.checked && g.contrabandSeen() > 0);
     if (t.kind === 'hunter' || t.kind === 'elite' || t.kind === 'bounty') return true;
     return false;
   }
@@ -344,8 +345,8 @@ export class SeaMap {
       if (this.visible(t)) g.emit('spotted', t);
       return;
     }
-    // Слабые пираты сторонятся сильного капитана
-    if (t.kind === 'pirate' && !t.story && free && dF < 150 && g.nationHostile('pirates') && this.tokenPower(t) < this.fleetPower() * 0.5 && !t.prey) {
+    // Слабые пираты и вражеские патрули сторонятся сильного капитана
+    if ((t.kind === 'pirate' ? g.nationHostile('pirates') : t.kind === 'patrol' && g.nationHostile(t.nation)) && !t.story && free && dF < 150 && this.tokenPower(t) < this.fleetPower() * (t.kind === 'pirate' ? 0.5 : 0.4) && !t.prey) {
       const a = Math.atan2(t.x - f.x, t.z - f.z) + g.rng.range(-0.5, 0.5), x = clamp(t.x + Math.sin(a) * 200, -WORLD_HALF + 90, WORLD_HALF - 90), z = clamp(t.z + Math.cos(a) * 200, -WORLD_HALF + 90, WORLD_HALF - 90);
       if (g.world.navOk(x, z)) { this.#steer(t, x, z); return; }
     }
@@ -502,11 +503,18 @@ export class SeaMap {
   }
   #meet(t, forced) {
     const f = this.fleet;
+    // Нас перехватили по дороге: запоминаем, куда шли, чтобы после встречи лечь на прежний курс
+    const last = f.path && f.path[f.path.length - 1];
+    this.resume = forced && last && f.dest && f.dest.kind !== 'token' ? { x: last.x, z: last.z, dest: f.dest } : null;
     f.path = null; f.dest = null; f.speed = 0; this.waiting = false;
     this.hold = { token: t, forced };
     this.g.emit('course', null); this.g.emit('encounter', this.hold);
   }
-  release(grace = 0) { this.hold = null; this.grace = Math.max(this.grace, grace); }
+  release(grace = 0) {
+    this.hold = null; this.grace = Math.max(this.grace, grace);
+    const r = this.resume, g = this.g, f = this.fleet; this.resume = null;
+    if (r && g.mode === 'map' && !g.docked && !f.path && !this.waiting && g.world.findPath(f.x, f.z, r.x, r.z) && this.setCourse(r.x, r.z, r.dest)) g.toast('Ложимся на прежний курс');
+  }
 
   // ————— Сохранение —————
   serialize() {

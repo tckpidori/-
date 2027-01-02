@@ -29,7 +29,7 @@ export class UI {
     on('portBlocked', (p, st) => this.portBlocked(p, st));
     on('encounter', (h) => { this.audio.ui(g.map.stance(h.token) === 'foe' ? 'alarm' : 'click'); this.encounter(h); });
     on('battleStart', (b) => { this.closeAll(); if (b.kind !== 'sandbox') this.audio.ui('alarm'); });
-    on('battleWon', (b) => { this.toast(b.kind === 'siege' ? 'Форт подавлен, гарнизон разбит. Завершайте бой и решайте судьбу порта' : 'Победа! Соберите трофеи и завершайте бой', 'good'); this.audio.ui('level'); });
+    on('battleWon', (b) => { this.toast(b.kind === 'siege' ? 'Форт подавлен, гарнизон разбит. Завершайте бой и решайте судьбу порта' : b.prizes ? 'Победа! Подойдите к сдавшемуся кораблю и заберите добычу' : 'Победа! Трофеи подберут шлюпки, можно завершать бой', 'good'); this.audio.ui('level'); });
     on('battleEnd', (sum, b) => { this.closeAll(); this.q = this.q.filter((f) => !f.battle); this.queue(() => this.battleSummary(sum, b)); });
     on('defeat', (d) => { this.closeAll(); this.dialog({ title: 'Крушение', text: `${esc(d.text)} Вы очнулись у причала: ${d.port.name}. Потеряны груз и ${num(d.gold)} ${coins(d.gold)}, команда пала духом.`, opts: [{ label: 'Снова в море', cls: 'btn' }] }); });
     on('mutiny', (m) => this.queue(() => this.dialog({ title: 'Бунт на борту', text: `<p>${m.gold || m.men ? 'Команда взбунтовалась. Зачинщики ушли на шлюпках и прихватили часть казны.' : 'Команда взбунтовалась, но делить оказалось нечего: казна пуста, а уходить на шлюпках уже некому.'}</p><p>Потеряно: ${gold(m.gold)} ${coins(m.gold)}, людей: ${m.men}.${m.mate ? ` Старший помощник ${esc(m.mate)} удержал остальных.` : ' Старший помощник мог бы удержать людей, но его у вас нет.'}</p><p class="sub" style="margin-top:8px">Настрой падает от голода, невыплаченного жалованья и долгих переходов. Поднимают его победы, ром, таверны и часовни.</p>`, opts: [{ label: 'Навести порядок', cls: 'btn' }] })));
@@ -184,6 +184,8 @@ export class UI {
   portBlocked(p, st) {
     const g = this.g, n = NATIONS[p.nation], fort = g.fortOf(p);
     if (st === 'open') return g.enterPort(p);
+    if (st === 'target') return this.dialog({ title: p.name, sticky: true, col: true, text: `У вас контракт на форт этого порта. ${n.name} пока пускает вас в гавань: можно войти как обычно, а можно начать штурм.`, opts: [
+      { label: 'Штурмовать форт', cls: 'btn red', fn: () => this.siege(p) }, { label: 'Войти в порт', cls: 'btn', fn: () => g.enterPort(p) }, { label: 'Уйти', cls: 'btn alt' }] });
     if (st === 'closed') return this.dialog({ title: p.name, text: `Порт закрыт: жители ещё не простили прошлый визит. Ворота откроют через ${Math.max(1, Math.round(g.eco.ports[p.id].closed - g.now))} дн.`, opts: [{ label: 'Понятно', cls: 'btn' }] });
     if (st === 'raid') {
       const cap = g.canCapture(p), me = NATIONS[g.profile.nation];
@@ -199,10 +201,11 @@ export class UI {
       { label: 'Уйти', cls: 'btn alt' }] });
   }
   siege(p) {
-    const g = this.g, f = g.fortOf(p), n = NATIONS[p.nation], me = g.profile.nation; if (!f || f.hp <= 0) return;
+    const g = this.g, f = g.fortOf(p), n = NATIONS[p.nation], me = g.profile.nation, odds = g.fortOdds(p); if (!f || f.hp <= 0) return;
+    const gar = g.garrisonOf(p).ships;
     const hostile = g.nationHostile(p.nation), legit = p.nation === 'pirates' || hostile || (CROWNS.includes(p.nation) && (g.atWar(me, p.nation) || g.hasLetter(p.nation)));
     const cost = [!hostile || p.nation === 'pirates' ? `${n.name}: ${p.nation === 'pirates' ? '−25' : '−40'} к отношению` : '', legit ? '' : `${NATIONS[me].name} осудит нападение без войны и патента: −8`].filter(Boolean);
-    this.dialog({ title: `Штурм: ${p.name}`, sticky: true, text: `<p>Форт ${f.level}-го уровня, орудий: ${f.guns}, калибр ${f.cal} фунтов. Из гавани выйдет гарнизонная эскадра.</p><p class="sub" style="margin-top:8px">Бомбы и тяжёлые пушки ломают стены быстрее. Подавите форт и корабли, тогда порт можно будет ${g.canCapture(p) ? 'взять под свой флаг или разграбить' : 'разграбить'}.${cost.length ? `<br><span class="bad">${cost.join('. ')}.</span>` : ''}</p>`, opts: [{ label: 'На штурм', cls: 'btn red', fn: () => g.startSiege(p) }, { label: 'Отставить' }] });
+    this.dialog({ title: `Штурм: ${p.name}`, sticky: true, text: `<p>Форт ${f.level}-го уровня, орудий: ${f.guns}, калибр ${f.cal} фунтов. ${gar.length ? `Из гавани выйдет гарнизон: ${gar.map((e) => SHIPS[e.cls].name.toLowerCase()).join(', ')}.` : 'Кораблей в гавани нет.'}${odds ? ` ${gar.length ? 'Вместе они' : 'Форт'} <span class="${odds.cls}">${odds.text}</span>.` : ''}</p><p class="sub" style="margin-top:8px">Бомбы и тяжёлые пушки ломают стены быстрее. Подавите форт и корабли, тогда порт можно будет ${g.canCapture(p) ? 'взять под свой флаг или разграбить' : 'разграбить'}.${cost.length ? `<br><span class="bad">${cost.join('. ')}.</span>` : ''}</p>`, opts: [{ label: 'На штурм', cls: 'btn red', fn: () => g.startSiege(p) }, { label: 'Отставить' }] });
   }
   seaEvent(kind, poi) {
     const e = SEA_EVENTS[kind], g = this.g, done = () => { if (poi && g.map.hold && g.map.hold.poi === poi) g.map.release(0.1); };

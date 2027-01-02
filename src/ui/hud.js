@@ -85,7 +85,7 @@ export class Hud {
     on(q.rep, () => this.repair()); on(q.keg, () => this.keg());
     on(q.ammo, () => { q.ammos.hidden = !q.ammos.hidden; this.drawAmmos(); });
     q.ammos.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && g.setAmmo(b.dataset.id)) { q.ammos.hidden = true; ui.audio.ui('tick'); } });
-    q.squad.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.i === 'hold') { g.squadHold = !g.squadHold; ui.toast(g.squadHold ? 'Эскадра держится рядом' : 'Эскадра атакует по готовности'); this.drawSquad(); } else if (g.takeHelm(+b.dataset.i)) ui.audio.ui('tick'); });
+    q.squad.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.i === 'hold') { g.squadHold = !g.squadHold; ui.toast(g.squadHold ? 'Приказ эскадре: держаться в строю за флагманом' : 'Приказ эскадре: атаковать вашу цель'); this.drawSquad(); } else if (g.takeHelm(+b.dataset.i)) ui.audio.ui('tick'); });
     q.ctx.addEventListener('click', (e) => { const b = e.target.closest('[data-c]'); if (b) this.ctx(b.dataset.c); });
   }
   repair() { const r = this.g.useRepair(); if (r === 'none') this.ui.toast('Ремкомплекты кончились', 'bad'); else if (r === 'full') this.ui.toast('Чинить нечего'); else if (r === 'wait') this.ui.toast('Плотники ещё заняты'); }
@@ -151,13 +151,16 @@ export class Hud {
   drawAmmos() { const g = this.g, p = g.profile; if (this.q.ammos.hidden) return; this.q.ammos.innerHTML = AMMO_LIST.map((id) => `<button data-id="${id}" class="${g.player.ammo === id ? 'on' : ''} ${id !== 'round' && !p.ammo[id] ? 'off' : ''}" aria-label="${AMMO[id].name}">${icon(AMMO_ICON[id])}${AMMO[id].short}<br>${id === 'round' ? '∞' : p.ammo[id] || 0}</button>`).join(''); }
   drawSquad() {
     const g = this.g; if (!g.squad) return;
-    this.q.squad.innerHTML = g.squad.length < 2 ? '' : g.squad.map((s, i) => (s === g.player ? '' : `<button class="plate" data-i="${i}" aria-label="Взять штурвал: ${esc(s.name)}">${icon('swap')}<span>${esc(s.name.length > 12 ? s.name.slice(0, 11) + '…' : s.name)}<div class="bar" style="--c:#5fc08a"><i data-sq="${i}"></i></div></span></button>`)).join('') + `<button class="plate" data-i="hold">${icon(g.squadHold ? 'shield' : 'sabre')}${g.squadHold ? 'Держаться' : 'В атаку'}</button>`;
+    const n = g.squad.length - 1;
+    // Приказ читается как состояние, а не как действие; когда кораблей много, от него остаётся значок
+    this.q.squad.innerHTML = n < 1 ? '' : g.squad.map((s, i) => (s === g.player ? '' : `<button class="plate" data-i="${i}" aria-label="Взять штурвал: ${esc(s.name)}">${icon('swap')}<span>${esc(s.name)}<div class="bar" style="--c:#5fc08a"><i data-sq="${i}"></i></div></span></button>`)).join('') + `<button class="plate" data-i="hold" aria-label="Приказ эскадре: ${g.squadHold ? 'держаться в строю' : 'в атаку'}. Нажмите, чтобы сменить">${icon(g.squadHold ? 'shield' : 'sabre')}<span><small>приказ</small>${g.squadHold ? 'В строю' : 'В атаку'}</span></button>`;
+    this.q.squad.classList.toggle('many', n > 2); document.body.classList.toggle('sq', n > 0);
     this.sqBars = [...this.q.squad.querySelectorAll('[data-sq]')];
   }
   // Указатели у края экрана не должны прятаться под верхними плашками
   insets() {
     const q = this.q, narrow = innerWidth < 620; let b = 0;
-    for (const e of narrow ? [q.ship, q.mini, q.foe, q.goal, this.ui.tutEl] : [q.foe, q.goal, this.ui.tutEl]) if (!e.hidden) b = Math.max(b, e.getBoundingClientRect().bottom);
+    for (const e of narrow ? [q.ship, q.mini, q.foe, q.goal, q.squad, this.ui.tutEl] : [q.foe, q.goal, this.ui.tutEl]) if (!e.hidden) b = Math.max(b, e.getBoundingClientRect().bottom);
     this.ov.top = Math.max(narrow ? 130 : 64, b + 26);
     // Камере тоже надо знать, сколько кадра занято сверху: иначе свой корабль уезжает под подсказку обучения
     this.v.setTop(this.ov.top);
@@ -182,7 +185,7 @@ export class Hud {
     const hp = s.hull / s.stats.hull; sc('hull', $('.hull i', q.ship), hp); sc('hull2', $('.hull u', q.ship), hp); sc('sl', $('.sl i', q.ship), s.sails / s.stats.sails);
     this.set('hc', hp < 0.3 ? 2 : hp < 0.6 ? 1 : 0, (v) => $('.hull', q.ship).style.setProperty('--c', ['#5fc08a', '#f4c04a', '#e9573a'][v]));
     this.set('cr', `${Math.round(s.crew)}/${s.stats.crew}`, (v) => { $('.cr em', q.ship).textContent = v; }); this.set('gd', num(g.profile.gold), (v) => { $('.au em', q.ship).textContent = v; });
-    this.set('spd', `${Math.max(0, Math.round(s.speed))} уз<small>трюм ${Math.round(s.load * 100)}%</small>`, (v) => { q.speed.innerHTML = v; });
+    this.set('spd', `${Math.max(0, Math.round(s.speed))} уз<small${s.ground > 0.05 ? ' class="bad">на мели' : `>трюм ${Math.round(s.load * 100)}%`}</small>`, (v) => { q.speed.innerHTML = v; });
     if (this.sqBars) for (const b of this.sqBars) { const x = g.squad[+b.dataset.sq]; if (x) b.style.transform = `scaleX(${clamp01(x.hull / x.stats.hull)})`; }
     this.set('rp', (g.repairT > 0 ? 'busy' : '') + (g.repairCd > 0 || !g.profile.items.repair ? ' off' : ''), (v) => { q.rep.className = 'sm ' + v; });
     if (g.grapple) $('.bar i', q.grap).style.transform = `scaleX(${clamp01(g.grapple.t / 5)})`;
@@ -193,12 +196,12 @@ export class Hud {
     this.set('goalv', showGoal, (v) => { q.goal.hidden = !v; });
     if (showGoal) {
       const a = fort ? `Штурм: ${bt.port.name}` : bt.foes ? `Противников: ${bt.foes}` : bt.prizes ? 'Противник сдался' : 'Море чистое';
-      const b = fort && fort.hp > 0 ? `Форт ${Math.round((fort.hp / fort.hpMax) * 100)}%${bt.foes ? `, кораблей ${bt.foes}` : ''}` : fort && bt.foes ? `Форт молчит, кораблей ${bt.foes}` : bt.canLeave ? (bt.foes ? 'Оторвались: можно уходить' : bt.prizes ? 'Заберите добычу или уходите' : 'Можно возвращаться на карту') : bt.fort ? 'Под огнём форта не уйти' : 'Чтобы уйти, оторвитесь от врага';
+      const b = fort && fort.hp > 0 ? `Форт ${Math.round((fort.hp / fort.hpMax) * 100)}%${bt.foes ? `, кораблей ${bt.foes}` : ''}` : fort && bt.foes ? `Форт молчит, кораблей ${bt.foes}` : bt.canLeave ? (bt.foes ? 'Оторвались: можно уходить' : bt.prizes ? 'Заберите добычу или уходите' : g.floats.length ? 'Шлюпки подберут трофеи' : 'Можно возвращаться на карту') : bt.fort ? 'Под огнём форта не уйти' : 'Чтобы уйти, оторвитесь от врага';
       this.set('g1', a, (v) => { $('b', q.goal).textContent = v; }); this.set('g2', b, (v) => { $('small', q.goal).textContent = v; });
     }
     if (t) {
       const ship = !!t.cls, d = dist(s.x, s.z, t.x, t.z); this.set('fo', ship, (v) => q.foe.classList.toggle('fort', !v)); this.set('fn', ship ? (t.elite ? t.captain : `«${t.name}»`) : 'Форт', (v) => { $('b', q.foe).textContent = v; });
-      const r = ship ? g.powerRatio(t) : 2, hos = ship ? g.hostile(s, t) : t.mad || g.nationHostile(t.nation), th = !hos ? ['мирный', 'good'] : r < 0.65 ? ['слабее вас', 'good'] : r < 1.25 ? ['на равных', 'au'] : r < 2 ? ['сильнее вас', 'bad'] : ['не по зубам', 'bad'];
+      const r = ship ? g.powerRatio(t) : (g.fortOdds(g.world.portById[t.port]) || { r: 2 }).r, hos = ship ? g.hostile(s, t) : t.mad || g.nationHostile(t.nation), th = !hos ? ['мирный', 'good'] : r < 0.65 ? ['слабее вас', 'good'] : r < 1.25 ? ['на равных', 'au'] : r < 2 ? ['сильнее вас', 'bad'] : ['не по зубам', 'bad'];
       this.set('ft', th[0], () => { const e = $('.th', q.foe); e.textContent = t.state === 'surrendered' ? 'сдался' : th[0]; e.className = 'th ' + th[1]; });
       this.set('fk', `${ship ? t.cls.name : 'Береговая батарея'} · ${(innerWidth < 620 && NATIONS[t.nation].short) || NATIONS[t.nation].name}`, (v) => { $('.kd', q.foe).textContent = v; }); this.set('fd', `${num(d)} м`, (v) => { $('.ds', q.foe).textContent = v; });
       const hk = ship ? t.hull / t.stats.hull : t.hp / t.hpMax; sc('fh', $('.h i', q.foe), hk); sc('fh2', $('.h u', q.foe), hk); sc('fs', $('.s i', q.foe), ship ? t.sails / t.stats.sails : 0); sc('fc', $('.c i', q.foe), ship ? t.crew / t.stats.crew : 0);
@@ -211,7 +214,7 @@ export class Hud {
     this.set('ctx', h, (v) => { q.ctx.innerHTML = v; });
     this.#mini(s);
     const e = g.env; this.set('wl', `${windKnots(e.wind)} уз · ${seaName(g.waves.sea)}`, (v) => { $('.lbl', q.mini).textContent = v; });
-    this.set('ins', `${g.quests.tut?.step}|${q.foe.hidden}|${q.goal.hidden}|${innerWidth}|${innerHeight}`, () => this.insets());
+    this.set('ins', `${g.quests.tut?.step}|${q.foe.hidden}|${q.goal.hidden}|${q.squad.childElementCount}|${innerWidth}|${innerHeight}`, () => this.insets());
     this.ui.veil(e);
   }
   #mini(s) {
@@ -222,6 +225,8 @@ export class Hud {
     for (const p of g.world.ports) { const [x, y] = P(p.shoreX, p.shoreZ); if (Math.hypot(x - W / 2, y - W / 2) < W) MapArt.port(c, x, y, p, 8); }
     for (const f of g.forts) { if (f.hp <= 0 || !g.fortHostile(f)) continue; const [x, y] = P(f.x, f.z); if (Math.hypot(x - W / 2, y - W / 2) > W) continue; c.beginPath(); c.arc(x, y, f.range * k, 0, 7); c.fillStyle = 'rgba(216,50,26,.13)'; c.fill(); c.strokeStyle = 'rgba(216,50,26,.7)'; c.lineWidth = 2; c.stroke(); }
     for (const o of g.ships) { if (o === s || o.state === 'gone' || o.state === 'sinking') continue; const [x, y] = P(o.x, o.z); c.fillStyle = o.squad ? '#2f9b62' : o.state === 'surrendered' ? '#fff' : g.hostile(s, o) ? '#d8321a' : '#3a5f74'; c.beginPath(); c.arc(x, y, 5.5, 0, 7); c.fill(); c.strokeStyle = '#fff7e2'; c.lineWidth = 1.5; c.stroke(); }
+    // Плавающие трофеи: золотые ромбики
+    for (const f of g.floats) { if (f.type !== 'loot') continue; const [x, y] = P(f.x, f.z); c.fillStyle = '#f4c04a'; c.strokeStyle = '#2a1a10'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x, y - 5); c.lineTo(x + 5, y); c.lineTo(x, y + 5); c.lineTo(x - 5, y); c.closePath(); c.fill(); c.stroke(); }
     const m = g.quests.tut ? g.quests.marker() : null; if (m) { let [x, y] = P(m.x, m.z); const d = Math.hypot(x - W / 2, y - W / 2), R = W / 2 - 14; if (d > R) { x = W / 2 + ((x - W / 2) / d) * R; y = W / 2 + ((y - W / 2) / d) * R; } c.fillStyle = '#f4c04a'; c.strokeStyle = '#2a1a10'; c.lineWidth = 2; c.beginPath(); c.moveTo(x, y - 10); c.lineTo(x + 8, y); c.lineTo(x, y + 10); c.lineTo(x - 8, y); c.closePath(); c.fill(); c.stroke(); }
     MapArt.ship(c, W / 2, W / 2, s.yaw, 13, '#fff7e2'); c.restore();
     // Ветер: стрелка на ободе показывает, куда он дует

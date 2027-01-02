@@ -20,7 +20,9 @@ export class Overlay {
   resize() { const d = (this.d = Math.min(2, window.devicePixelRatio || 1)); this.c.width = this.v.w * d; this.c.height = this.v.h * d; }
   clear() { this.pops.length = 0; this.aim = null; this.steering = false; this.x.setTransform(1, 0, 0, 1, 0, 0); this.x.clearRect(0, 0, this.c.width, this.c.height); }
   text(s, x, y, size, col, w = 800, align = 'center') {
-    const c = this.x; c.font = `${w} ${size}px "Alegreya Sans",sans-serif`; c.textAlign = align; c.lineWidth = 3.5; c.strokeStyle = 'rgba(4,22,28,.85)'; c.lineJoin = 'round'; c.strokeText(s, x, y); c.fillStyle = col; c.fillText(s, x, y);
+    const c = this.x; c.font = `${w} ${size}px "Alegreya Sans",sans-serif`; c.textAlign = align; c.lineWidth = 3.5;
+    // Подпись у края экрана сдвигаем внутрь, чтобы её не обрезало
+    if (align === 'center') { const half = c.measureText(s).width / 2 + 6; if (half * 2 < this.v.w) x = clamp(x, half, this.v.w - half); } c.strokeStyle = 'rgba(4,22,28,.85)'; c.lineJoin = 'round'; c.strokeText(s, x, y); c.fillStyle = col; c.fillText(s, x, y);
   }
   render(dt, alpha) {
     const c = this.x, v = this.v, g = this.g, pl = g.player;
