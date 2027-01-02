@@ -22,6 +22,8 @@ export const dec = (v, n = 1) => v.toFixed(n).replace('.', ',');
 export const pct = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(Math.round(v * 100))}%`;
 // Мили на карте: за сутки узел хода даёт 24 мили, на карте это CRUISE метров
 export const miles = (m) => Math.max(1, Math.round((m * 24) / CRUISE));
+// То же с правильным словом: 21 миля, 463 мили, 5 миль
+export const mil = (m) => { const n = miles(m); return `${n} ${plural(n, 'миля', 'мили', 'миль')}`; };
 
 const MAXS = { hull: 9000, vmax: 17, turn: 0.65, cargo: 480, crew: 700, broad: 2400 };
 // Полоски характеристик; cmp — с чем сравнить
@@ -39,7 +41,7 @@ export function contractCard(g, q, foot = '', sel = false) {
   const way = eta == null || eta < 0.05 ? '' : eta > left ? `<span class="bad">путь ≈ ${sut(eta)}: не успеть</span>` : eta > left * 0.75 ? `<span class="au">путь ≈ ${sut(eta)}: впритык</span>` : `путь ≈ ${sut(eta)}`;
   // Штурм: сразу видно, по зубам ли форт нынешней эскадре
   const odds = q.type === 'siege' && b ? g.fortOdds(b) : null;
-  const bits = [left != null ? (left <= 0 ? '<span class="bad">срок истекает</span>' : `${left} ${days(left)}`) : '', way || (a && b && a !== b ? `${miles(dist(a.x, a.z, b.x, b.z))} миль` : ''), NATIONS[q.nation] ? NATIONS[q.nation].name : '', odds ? `<span class="${odds.cls}">форт с гарнизоном ${odds.text}</span>` : ''];
+  const bits = [left != null ? (left <= 0 ? '<span class="bad">срок истекает</span>' : `${left} ${days(left)}`) : '', way || (a && b && a !== b ? mil(dist(a.x, a.z, b.x, b.z)) : ''), NATIONS[q.nation] ? NATIONS[q.nation].name : '', odds ? `<span class="${odds.cls}">форт с гарнизоном ${odds.text}</span>` : ''];
   return `<div class="card ${sel ? 'sel' : ''}"><div class="rowx"><span class="ic">${icon(Q_ICON[q.type] || 'scroll')}</span><div class="grow"><b>${esc(q.title)}</b><small>${bits.filter(Boolean).join(' · ')}</small></div><b class="au">${num(q.reward)}</b></div><p class="sub" style="margin-top:6px">${esc(q.text)}</p>${foot}</div>`;
 }
 export const goodsLine = (o) => Object.keys(o).filter((k) => o[k] > 0).map((k) => `${GOODS[k].name.toLowerCase()} ×${o[k]}`).join(', ');

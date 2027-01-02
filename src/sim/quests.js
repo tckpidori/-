@@ -21,7 +21,7 @@ export class Quests {
   get p() { return this.g.profile; }
   get story() { return STORY[this.p.story]; }
   active() { return this.p.contracts; }
-  daysLeft(q) { return q.deadline ? Math.max(0, Math.ceil(q.deadline - this.g.now)) : null; }
+  daysLeft(q) { return q.deadline ? Math.max(0, Math.ceil(q.deadline - this.g.now - 1e-6)) : null; } // поправка на дробную арифметику: 30 дней не должны превратиться в 31
 
   // ————— Доска контрактов —————
   board(pid) {
@@ -118,6 +118,8 @@ export class Quests {
     if (c.type === 'escort' && p.convoy.length) return no('Под вашей охраной уже идёт один купец');
     const q = { ...c, accepted: g.now, deadline: g.now + c.days };
     if (c.type === 'deliver' || c.type === 'smuggle') { g.loadCargo(c.good, c.qty); q.sealed = true; }
+    // На доске груз «на причале», в журнале он уже в трюме
+    if (c.type === 'deliver') q.text = `Груз в трюме под печатью: ${GOODS[c.good].name.toLowerCase()}, ${c.qty}. Отвезите его в порт ${W[c.to].name}. Продать опечатанное нельзя.`;
     if (c.to && c.to !== c.from) q.total = dist(f.x, f.z, W[c.to].dockX, W[c.to].dockZ);
     if (c.type === 'escort') { p.convoy.push({ cls: c.cls, name: c.ship, hp: 1, sp: 1, qid: q.id, nation: CROWNS.includes(c.nation) ? c.nation : 'traders' }); q.waves = 0; }
     if (c.type === 'bounty') this.#spawnBounty(q);
@@ -146,10 +148,12 @@ export class Quests {
   }
   // Именная эскадра становится обычной пиратской
   #demote(t) { t.kind = 'pirate'; t.known = 0; t.quest = null; t.name = null; t.story = false; for (const e of t.ships) e.quest = null; }
+  // Награда, выплаченная посреди боя, в итогах боя идёт отдельной строкой, а не в добыче
+  #paid(n) { const b = this.g.battle; if (b && n > 0) b.sum.reward = (b.sum.reward || 0) + n; }
   #complete(q) {
     const g = this.g;
     this.#drop(q);
-    g.addGold(q.reward); g.addXp(q.xp); g.addRep(q.nation, q.rep); g.profile.stats.contracts++;
+    g.addGold(q.reward); this.#paid(q.reward); g.addXp(q.xp); g.addRep(q.nation, q.rep); g.profile.stats.contracts++;
     g.crew.addMorale(2);
     g.emit('quest', 'done', q);
   }
@@ -225,7 +229,7 @@ export class Quests {
   advance() {
     const g = this.g, st = this.story;
     this.p.story++; this.p.storyN = 0;
-    g.addGold(st.gold || 0); g.addXp(st.xp || 0);
+    g.addGold(st.gold || 0); this.#paid(st.gold || 0); g.addXp(st.xp || 0);
     if (st.elite && st.elite !== 'valet') for (const c of CROWNS) g.addRep(c, 2);
     g.emit('story', st, this.story);
     if (st.id === 'lair') { this.p.victory = true; g.emit('victory'); }

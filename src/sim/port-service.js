@@ -125,7 +125,7 @@ export class PortService {
     if (this.repairAllCost(pid) <= 0) return no('Эскадра в полном порядке');
     let any = false;
     for (const s of this.g.squad) if (this.repairCost(pid, s) > 0 && this.repair(pid, s).ok) any = true;
-    return any ? yes('Ремонт закончен') : no('Не хватает денег');
+    return any ? yes(this.repairAllCost(pid) > 0 ? 'Починили, на сколько хватило денег' : 'Ремонт закончен') : no('Не хватает денег');
   }
   buyItem(id, n = 1) {
     const it = ITEMS[id], have = this.p.items[id] || 0;

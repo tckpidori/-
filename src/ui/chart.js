@@ -2,7 +2,7 @@
 import { $, esc, num, vibrate } from './dom.js';
 import { icon } from './icons.js';
 import { MapArt } from './mapdraw.js';
-import { flag, sut, dec, miles } from './widgets.js';
+import { flag, sut, dec, mil } from './widgets.js';
 import { NATIONS } from '../data/nations.js';
 import { GOODS } from '../data/goods.js';
 import { KIND_NAMES, SVC_NAMES } from '../data/ports.js';
@@ -17,7 +17,7 @@ const TIME = (h) => (h < 5 ? 'ночь' : h < 11 ? 'утро' : h < 17 ? 'ден
 export class SeaChart {
   constructor(canvas, root, ui) {
     Object.assign(this, { cv: canvas, c: canvas.getContext('2d'), root, ui, g: ui.game, art: ui.art });
-    this.k = 0; this.cx = 0; this.cz = 0; this.sel = null; this.follow = true; this.snap = true; this.paused = false; this.rate = 1;
+    this.k = 0; this.cx = 0; this.cz = 0; this.sel = null; this.tapT = -1e9; this.back = false; this.follow = true; this.snap = true; this.paused = false; this.rate = 1;
     this.t = 0; this.pulse = 0; this.idle = 0; this.cache = {}; this.maskDirty = true; this.dirty = true; this.titles = new WeakMap();
     root.innerHTML = `
       <button id="mtop" class="plate" data-m="cabin" aria-label="Каюта капитана"><b class="dt"></b><span class="row"><span class="au">${icon('coin')}<em></em></span><span class="fd">${icon('bread')}<em></em></span><span class="mo">${icon('heart')}<em></em></span></span></button>
@@ -29,7 +29,12 @@ export class SeaChart {
         <div id="mbar" class="plate"><div class="st"><b></b><small></small></div><button class="mb" data-m="pause" aria-label="Пауза"></button><button class="mb" data-m="wait" aria-label="Ждать на месте">${icon('hourglass')}</button><button class="mb rt" data-m="rate" aria-label="Скорость времени"></button></div></div>`;
     this.q = {}; for (const id of ['mtop', 'mfleet', 'mgoal', 'mwind', 'mside', 'mcard', 'mbar']) this.q[id] = $('#' + id, root);
     this.wind = $('canvas', this.q.mwind).getContext('2d');
-    root.addEventListener('click', (e) => { const b = e.target.closest('[data-m]'); if (!b || b.disabled) return; ui.audio.unlock(); ui.audio.ui('click'); this.act(b.dataset.m); });
+    root.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-m]'); if (!b || b.disabled) return;
+      // Тап по карте открывает карточку прямо под пальцем, и тот же тап долетает до её кнопок: первое мгновение карточка глуха
+      if (performance.now() - this.tapT < 350 && b.closest('#mcard')) return;
+      ui.audio.unlock(); ui.audio.ui('click'); this.act(b.dataset.m);
+    });
     this.#input(); this.#events(); this.resize();
   }
   set(k, v, fn) { if (this.cache[k] !== v) { this.cache[k] = v; fn(v); } }
@@ -42,7 +47,7 @@ export class SeaChart {
     if (!this.k) this.k = clamp(Math.min(w, h) / 950, 0.3, 0.62);
     this.k = clamp(this.k, this.kmin, 1.3); this.dirty = true;
   }
-  center() { this.follow = true; this.snap = true; this.dirty = true; this.wantFit = true; }
+  center() { this.follow = true; this.back = false; this.snap = true; this.dirty = true; this.wantFit = true; }
   // Карту не утащить за край мира; на самом мелком масштабе архипелаг стоит по центру экрана
   bound() {
     const pad = 12 + 120 * clamp01((this.k - this.kmin) / this.kmin), lim = (v) => Math.max(0, WORLD_HALF - (v / 2 - pad) / this.k), lx = lim(this.w), lz = lim(this.h);
@@ -69,7 +74,7 @@ export class SeaChart {
     });
     cv.addEventListener('pointermove', (e) => {
       const o = pts.get(e.pointerId); if (!o) return;
-      if (pts.size === 1) { const dx = e.clientX - o[0], dy = e.clientY - o[1]; moved += Math.abs(dx) + Math.abs(dy); if (moved > 8) { this.cx -= dx / this.k; this.cz -= dy / this.k; this.follow = false; } }
+      if (pts.size === 1) { const dx = e.clientX - o[0], dy = e.clientY - o[1]; moved += Math.abs(dx) + Math.abs(dy); if (moved > 8) { this.cx -= dx / this.k; this.cz -= dy / this.k; this.follow = false; this.slide = null; this.back = false; } }
       pts.set(e.pointerId, [e.clientX, e.clientY]);
       if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pin) this.zoomAt(d / pin, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); pin = d; }
       this.dirty = true;
@@ -104,11 +109,24 @@ export class SeaChart {
     for (const q of p.maps) near(q.x, q.z, { type: 'dig', ref: q });
     near(f.x, f.z, { type: 'fleet' }, 1.3);
     if (!best && g.world.navOk(x, z)) best = { type: 'point', x, z };
-    this.select(best); if (best) { this.ui.audio.ui('tick'); vibrate(6); }
+    this.tapT = performance.now(); this.select(best); if (best) { this.ui.audio.ui('tick'); vibrate(6); }
   }
   #seen(q) { const f = this.g.map.fleet; return q.known || dist(q.x, q.z, f.x, f.z) < this.g.map.sight(); }
   selPos() { const s = this.sel, f = this.g.map.fleet; return s.type === 'port' ? [s.ref.dockX, s.ref.dockZ] : s.type === 'fleet' ? [f.x, f.z] : s.ref ? [s.ref.x, s.ref.z] : [s.x, s.z]; }
-  select(s) { this.sel = s; if (s) this.#eta(); this.card(); this.dirty = true; }
+  select(s) { this.sel = s; if (s) this.#eta(); this.card(); this.#reveal(); this.dirty = true; }
+  // Карточка не должна закрывать то, о чём рассказывает: если выбранное оказалось под ней, карта плавно съезжает
+  #reveal() {
+    const s = this.sel, e = this.q.mcard; this.slide = null;
+    // Карточку закрыли или приказ отдан: если до сдвига карта шла за эскадрой, она к ней возвращается
+    if (!s) { if (this.back) this.follow = true; this.back = false; return; }
+    if (e.hidden || s.type === 'fleet') return;
+    const r = e.getBoundingClientRect(), pos = s.type === 'port' ? [s.ref.shoreX, s.ref.shoreZ] : this.selPos(), [px, py] = this.P(pos[0], pos[1]), m = 40;
+    if (!r.width || px < r.left - m || px > r.right + m || py < r.top - m || py > r.bottom + m) return;
+    // Куда ближе вытолкнуть: вбок от карточки (она сбоку на широком экране) или вверх (она снизу на узком)
+    const side = r.right + m + 30 - px, up = py - (r.top - m), wide = this.w - r.right > 190; // сбоку запас больше: под меткой ещё подпись
+    const dx = wide && (side <= up || r.top < 170) ? side : 0, dy = dx ? 0 : -up;
+    this.back ||= this.follow; this.follow = false; this.slide = { cx: this.cx - dx / this.k, cz: this.cz - dy / this.k };
+  }
   #eta() { const s = this.sel, [x, z] = this.selPos(); s.eta = s.type === 'fleet' || this.g.docked ? null : this.g.map.eta(x, z); s.etaT = 2.5; }
 
   // ————— Карточка выбранного —————
@@ -116,7 +134,7 @@ export class SeaChart {
     const g = this.g, m = g.map, f = m.fleet, s = this.sel, e = this.q.mcard, tut = g.quests.tut;
     e.hidden = !s; if (!s) return;
     const x = `<button class="x sx" data-m="x" aria-label="Снять выбор">${icon('close')}</button>`;
-    const way = s.eta ? `${miles(s.eta.dist)} миль · ${sut(s.eta.days)}` : s.type === 'fleet' ? '' : 'пути нет';
+    const way = s.eta ? `${mil(s.eta.dist)} · ${sut(s.eta.days)}` : s.type === 'fleet' ? '' : 'пути нет';
     // Дальний переход: предупреждаем, если провизии не хватит до места
     const fd = g.crew.foodDays(), thin = s.eta && s.eta.days > fd + 0.3 ? `<span class="bad">Провизии на ${Math.floor(fd)} дн., а идти ${sut(s.eta.days)}: запаситесь, иначе голод</span>` : '';
     const go = (label, ic = 'helm', cls = '') => `<button class="btn ${cls} ${s.eta ? '' : 'no'} ${tut && tut.step === 'course' ? 'hl' : ''}" data-m="go">${icon(ic)}${label}${s.eta ? ` · ${sut(s.eta.days)}` : ''}</button>`;
@@ -142,7 +160,7 @@ export class SeaChart {
     } else if (s.type === 'fleet') {
       const n = g.squad.length, cr = g.crew;
       h = `<div class="rowx">${flag(g.profile.nation)}<div class="grow"><b class="ttl">${n > 1 ? `Ваша эскадра: ${n}` : `«${esc(g.player.name)}»`}</b><small>${g.squad.map((q) => q.cls.name).join(', ')}</small></div>${x}</div>
-        <p class="sub">Команда ${cr.men}, ${cr.moraleName()} · провизии на ${Math.floor(cr.foodDays())} дн. · жалованье ${num(cr.wages())} в сутки<br>Обзор ${miles(m.sight())} миль${g.env.fog > 0.3 ? ', туман' : ''}</p>
+        <p class="sub">Команда ${cr.men}, ${cr.moraleName()} · провизии на ${Math.floor(cr.foodDays())} дн. · жалованье ${num(cr.wages())} в сутки<br>Обзор ${mil(m.sight())}${g.env.fog > 0.3 ? ', туман' : ''}</p>
         <div class="btns"><button class="btn alt" data-m="cabin">${icon('ship')}Каюта</button>${f.at ? `<button class="btn" data-m="port">${icon('anchor')}В порт</button>` : `<button class="btn ${m.waiting ? '' : 'alt'}" data-m="wait">${icon('hourglass')}${m.waiting ? 'Сняться с дрейфа' : 'Лечь в дрейф'}</button>`}</div>`;
     } else h = `<div class="rowx"><span class="ic">${icon('compass')}</span><div class="grow"><b class="ttl">Точка в море</b><small>${way}</small></div>${x}</div><div class="btns">${go('Идти сюда')}</div>`;
     e.innerHTML = h;
@@ -171,7 +189,7 @@ export class SeaChart {
   // Показать на карте то, к чему ведёт отслеживаемое задание
   showGoal() {
     const g = this.g, mk = g.quests.marker(); if (!mk) return this.ui.open('cabin', { tab: 'journal' });
-    this.follow = false; this.cx = mk.x; this.cz = mk.z;
+    this.follow = false; this.back = false; this.cx = mk.x; this.cz = mk.z;
     const t = mk.token != null && g.map.token(mk.token);
     this.select(mk.port ? { type: 'port', ref: g.world.portById[mk.port] } : t && g.map.visible(t) ? { type: 'token', ref: t } : g.world.navOk(mk.x, mk.z) ? { type: 'point', x: mk.x, z: mk.z } : null);
   }
@@ -194,7 +212,12 @@ export class SeaChart {
     const g = this.g, m = g.map, f = m.fleet;
     m.rate = this.paused ? 0 : this.rate; this.pulse += dt;
     if (this.wantFit) { this.wantFit = false; const t = g.quests.tut; if (t && t.step === 'course' && !f.dest) { const h = g.world.portById[g.profile.home]; this.fit([[f.x, f.z], [h.dockX, h.dockZ]]); } }
-    if (this.follow) { const r = this.snap ? 1 : 1 - Math.exp(-5 * dt); this.cx += (f.x - this.cx) * r; this.cz += (f.z - this.cz) * r; this.snap = false; }
+    if (this.follow) { const r = this.snap ? 1 : 1 - Math.exp(-5 * dt); this.cx += (f.x - this.cx) * r; this.cz += (f.z - this.cz) * r; this.snap = false; this.slide = null; }
+    else if (this.slide) {
+      // У края мира карта упирается и до цели не доедет: сдвиг длится не дольше секунды, чтобы не перерисовывать карту вечно
+      const q = this.slide, r = 1 - Math.exp(-9 * dt); this.cx += (q.cx - this.cx) * r; this.cz += (q.cz - this.cz) * r; this.dirty = true; q.t = (q.t || 0) + dt;
+      if (q.t > 1 || Math.hypot(q.cx - this.cx, q.cz - this.cz) * this.k < 0.6) this.slide = null;
+    }
     this.bound();
     this.t -= dt; if (this.t <= 0) { this.t = 0.2; this.slow(); }
     const live = m.moving || this.dirty || this.sel || g.quests.tut;
@@ -211,7 +234,7 @@ export class SeaChart {
     this.set('tw', q.mtop.offsetWidth, (v) => document.body.style.setProperty('--mtw', `${v}px`));
     const info = g.quests.trackedInfo(), mk = info && g.quests.marker();
     this.set('gv', !!info && !g.quests.tut, (v) => { q.mgoal.hidden = !v; });
-    if (info) { this.set('g1', info.title, (v) => { $('b', q.mgoal).textContent = v; }); this.set('g2', [info.sub, mk ? `${miles(dist(f.x, f.z, mk.x, mk.z))} миль` : ''].filter(Boolean).join(' · '), (v) => { $('small', q.mgoal).textContent = v; }); }
+    if (info) { this.set('g1', info.title, (v) => { $('b', q.mgoal).textContent = v; }); this.set('g2', [info.sub, mk ? mil(dist(f.x, f.z, mk.x, mk.z)) : ''].filter(Boolean).join(' · '), (v) => { $('small', q.mgoal).textContent = v; }); }
     // Строка состояния
     const d = f.dest; let a, b;
     if (this.paused && m.moving) { a = 'Пауза'; b = 'Время остановлено'; }
@@ -219,7 +242,7 @@ export class SeaChart {
       const t = d.kind === 'token' && m.token(d.id); let len = 0, px = f.x, pz = f.z;
       for (let i = f.pi; i < f.path.length; i++) { len += dist(px, pz, f.path[i].x, f.path[i].z); px = f.path[i].x; pz = f.path[i].z; }
       a = d.kind === 'port' ? g.world.portById[d.id].name : t ? `Погоня: ${this.#title(t)}` : d.kind === 'poi' ? 'К находке' : d.kind === 'dig' ? 'К кладу' : 'По курсу';
-      b = `${dec(m.knots())} уз · ${d.kind === 'token' ? `${miles(len)} миль` : `ещё ${sut(len / Math.max(1, f.speed || m.fleetSpeed()))}`}`;
+      b = `${dec(m.knots())} уз · ${d.kind === 'token' ? mil(len) : `ещё ${sut(len / Math.max(1, f.speed || m.fleetSpeed()))}`}`;
     } else if (m.waiting) { a = 'В дрейфе'; b = 'Время идёт, флот стоит'; }
     else { const at = f.at && g.world.portById[f.at]; a = at ? `У причала: ${at.name}` : 'Якорь отдан'; b = 'Выберите цель на карте'; }
     this.set('s1', a, (v) => { $('.st b', q.mbar).textContent = v; }); this.set('s2', b, (v) => { $('.st small', q.mbar).textContent = v; });
@@ -233,7 +256,8 @@ export class SeaChart {
     }
     this.ui.drawTut(g.quests.tut);
   }
-  #title(t) { let v = this.titles.get(t); if (!v) { v = this.g.map.describe(t).title; this.titles.set(t, v); } return v; }
+  // Подпись запоминается, пока фишка та же: сюжетный пират, ставший обычным, теряет имя и на карте
+  #title(t) { let v = this.titles.get(t); if (!v || v.n !== t.name || v.k !== t.kind || v.c !== t.nation) { v = { n: t.name, k: t.kind, c: t.nation, v: this.g.map.describe(t).title }; this.titles.set(t, v); } return v.v; }
   // Роза ветров: стрелка показывает, куда дует
   #rose(a) {
     const c = this.wind, W = 112, R = W / 2; c.clearRect(0, 0, W, W); c.save(); c.translate(R, R);

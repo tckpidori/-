@@ -98,6 +98,20 @@ test('сюжет проходится до конца и нигде не обр�
   }
   assert.equal(g.profile.story, STORY.length - 1); assert.equal(v, 1); assert.ok(!g.map.tokens.some((x) => x.story)); g.quests.trackedInfo(); g.quests.marker(); g.quests.markers();
 });
+test('срок контракта на доске и в журнале один и тот же, а доставка в журнале говорит про трюм', () => {
+  const g = makeGame(); quiet(g); g.env.day = 5; let extra = 0;
+  for (let i = 0; i < 400; i++) { g.env.clock = (i * 0.61803) % 1; for (const d of [8, 30, 45]) if (g.quests.daysLeft({ deadline: g.now + d }) !== d) extra++; }
+  assert.equal(extra, 0, 'дробные сутки добавили лишний день'); g.env.clock = 0.307491677895254;
+  const c = offers(g, (x) => x.type === 'bounty')[0]; assert.ok(c); assert.ok(g.quests.accept(c).ok); assert.equal(g.quests.daysLeft(g.profile.contracts[0]), c.days);
+  const d = offers(g, (x) => x.type === 'deliver' && x.qty <= g.squadFree())[0]; assert.ok(d); assert.match(d.text, /на причале/); assert.ok(g.quests.accept(d).ok);
+  const q = g.profile.contracts.find((x) => x.id === d.id); assert.match(q.text, /в трюме под печатью/); assert.ok(q.text.includes(g.world.portById[d.to].name)); assert.equal(g.quests.daysLeft(q), d.days);
+});
+test('награды за задания в итогах боя идут отдельно от добычи', () => {
+  const g = makeGame(); quiet(g); const c = offers(g, (x) => x.type === 'bounty')[0]; assert.ok(g.quests.accept(c).ok); const t = g.map.tokens.find((x) => x.quest === c.id);
+  g.attackToken(t, { crime: 'none' }); const s = g.ships.find((x) => x.quest && x.quest.id === c.id); g.combat.damage(s, 1e6, 0, 0, g.player); run(g, 1);
+  for (const o of [...g.ships]) if (!o.squad && o.state === 'ok') g.combat.damage(o, 1e6, 0, 0, g.player); run(g, 1); const sum = g.leaveBattle();
+  assert.equal(sum.reward, c.reward, 'награда не записана в итоги'); assert.ok(sum.gold >= sum.reward, 'в общий приход награда тоже входит');
+});
 test('сюжетный пират: бой с ним двигает сюжет', () => {
   const g = makeGame(); quiet(g); while (g.quests.story.id !== 'pirate') g.quests.advance(); const t = g.map.tokens.find((x) => x.story); assert.ok(t);
   assert.ok(g.map.pursue(t)); let enc = null; g.on('encounter', (h) => { enc = h; }); g.map.advance(12); assert.ok(enc && enc.token === t, 'не догнали'); const info = g.meet.info(enc); assert.ok(info.options.some((o) => o.id === 'fight'));
@@ -121,6 +135,15 @@ test('учебный полигон стоит на чистой воде, а м
   const g = makeGame({ tutorial: true }), s = g.player; let hits = 0; g.on('ground', () => hits++);
   s.onGround(12); assert.equal(hits, 1); assert.equal(s.hull, s.stats.hull, 'мель на обучении ранит');
   g.quests.skipTutorial(); g.enterBattle(s.x, s.z, { kind: 'attack' }); g.env.time += 5; g.player.onGround(12); assert.ok(g.player.hull < g.player.stats.hull, 'вне обучения мель должна ранить');
+});
+test('учебную мишень тараном не взять: урок про залп засчитывает только залп', () => {
+  const g = makeGame({ tutorial: true }), s = g.player, t = g.quests.tut; g.steered = 1; run(g, 1.5); g.setSails(1); run(g, 0.2); assert.equal(t.step, 'buoy');
+  s.x = t.x; s.z = t.z; run(g, 0.5); assert.equal(t.step, 'target'); const d = t.dummy; assert.ok(d && d.role === 'dummy');
+  // Идём в мишень полным ходом
+  const hull = s.hull; let crashes = 0; g.on('crash', () => crashes++);
+  for (let i = 0; i < 3; i++) { const a = Math.atan2(d.x - s.x, d.z - s.z); s.x = d.x - Math.sin(a) * 26; s.z = d.z - Math.cos(a) * 26; s.yaw = a; s.vx = Math.sin(a) * 11; s.vz = Math.cos(a) * 11; s.heading = a; run(g, 2.5); }
+  assert.ok(crashes > 0, 'тарана не было'); assert.equal(t.step, 'target', 'таран засчитан за выстрел'); assert.equal(d.state, 'ok'); assert.equal(d.hull, d.stats.hull > 80 ? 80 : d.hull); assert.equal(s.hull, hull, 'таран мишени ранит новичка');
+  g.combat.damage(d, 1e5, 0, 0, s); run(g, 1); assert.notEqual(t.step, 'target', 'после попадания урок не закрылся');
 });
 test('клады: карта ведёт к месту, где можно копать', () => {
   const g = makeGame(); quiet(g); for (let i = 0; i < 3; i++) { const m = g.addTreasureMap(); assert.ok(m); assert.ok(g.world.navOk(m.x, m.z), 'клад на берегу'); } const m = g.profile.maps[0];

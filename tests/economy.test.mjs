@@ -71,6 +71,11 @@ test('снабжение: провизия, снаряды шести видов
   const small = PORTS.find((x) => x.shop === 1 && !(x.svc || []).includes('arsenal') && !(x.svc || []).includes('black')); assert.ok(g.port.ammoList(small.id).find((a) => a.id === 'bomb').locked); g.profile.ammo.bomb = 0; assert.ok(!g.port.buyAmmo(small.id, 'bomb', 5).ok);
   const c0 = g.ammoCap(); g.player.mods.magazine = 2; g.refreshCaptain(); assert.equal(g.ammoCap(), c0 + 80);
 });
+test('ремонт на последние деньги честно говорит, что починили не всё', () => {
+  const g = rich(40), pid = g.profile.home, s = g.player; s.hull = s.stats.hull * 0.3; const full = g.port.repairAllCost(pid); assert.ok(full > 40, 'ремонт слишком дёшев для проверки');
+  const r = g.port.repairAll(pid); assert.ok(r.ok); assert.match(r.msg, /на сколько хватило/); assert.equal(g.profile.gold, 0); assert.ok(s.hull > s.stats.hull * 0.3 && s.hull < s.stats.hull); assert.equal(g.port.repairAll(pid).ok, false, 'без денег ремонт не идёт');
+  g.profile.gold = 9e5; const r2 = g.port.repairAll(pid); assert.ok(r2.ok); assert.match(r2.msg, /Ремонт закончен/); assert.equal(Math.round(s.hull), Math.round(s.stats.hull));
+});
 test('арсенал: порох и ядра улучшают всю эскадру', () => {
   const g = rich(), p = portOf((x) => (x.svc || []).includes('arsenal')), none = portOf((x) => !(x.svc || []).includes('arsenal') && x.shop > 0); assert.ok(TECH_LIST.length >= 4);
   for (const id of TECH_LIST) { assert.ok(!g.port.buyTech(none, id).ok); const before = JSON.stringify([g.player.stats, g.captainFxRaw]); let n = 0; while (g.port.buyTech(p, id).ok) n++; assert.equal(n, TECH[id].max, id); assert.notEqual(JSON.stringify([g.player.stats, g.captainFxRaw]), before, `${id} ничего не меняет`); }

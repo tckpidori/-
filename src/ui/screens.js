@@ -31,7 +31,7 @@ export class UI {
     on('battleStart', (b) => { this.closeAll(); if (b.kind !== 'sandbox') this.audio.ui('alarm'); });
     on('battleWon', (b) => { this.toast(b.kind === 'siege' ? 'Форт подавлен, гарнизон разбит. Завершайте бой и решайте судьбу порта' : b.prizes ? 'Победа! Подойдите к сдавшемуся кораблю и заберите добычу' : 'Победа! Трофеи подберут шлюпки, можно завершать бой', 'good'); this.audio.ui('level'); });
     on('battleEnd', (sum, b) => { this.closeAll(); this.q = this.q.filter((f) => !f.battle); this.queue(() => this.battleSummary(sum, b)); });
-    on('defeat', (d) => { this.closeAll(); this.dialog({ title: 'Крушение', text: `${esc(d.text)} Вы очнулись у причала: ${d.port.name}. Потеряны груз и ${num(d.gold)} ${coins(d.gold)}, команда пала духом.`, opts: [{ label: 'Снова в море', cls: 'btn' }] }); });
+    on('defeat', (d) => { this.closeAll(); this.dialog({ title: 'Крушение', text: `${esc(d.text)} Вы очнулись у причала: ${d.port.name}. Потеряны груз и ${num(d.gold)} ${coins(d.gold)}, команда пала духом.${d.lostShips && d.lostShips.length ? `<p class="bad" style="margin-top:8px">На дне ${d.lostShips.length > 1 ? 'остались' : 'остался'} ${esc(d.lostShips.map((n) => `«${n}»`).join(', '))}. С вами только «${esc(d.ship)}».</p>` : ''}`, opts: [{ label: 'Снова в море', cls: 'btn' }] }); });
     on('mutiny', (m) => this.queue(() => this.dialog({ title: 'Бунт на борту', text: `<p>${m.gold || m.men ? 'Команда взбунтовалась. Зачинщики ушли на шлюпках и прихватили часть казны.' : 'Команда взбунтовалась, но делить оказалось нечего: казна пуста, а уходить на шлюпках уже некому.'}</p><p>Потеряно: ${gold(m.gold)} ${coins(m.gold)}, людей: ${m.men}.${m.mate ? ` Старший помощник ${esc(m.mate)} удержал остальных.` : ' Старший помощник мог бы удержать людей, но его у вас нет.'}</p><p class="sub" style="margin-top:8px">Настрой падает от голода, невыплаченного жалованья и долгих переходов. Поднимают его победы, ром, таверны и часовни.</p>`, opts: [{ label: 'Навести порядок', cls: 'btn' }] })));
     on('levelUp', (l) => { this.toast(`Уровень ${l}: новый талант в каюте`, 'good'); this.audio.ui('level'); });
     on('relic', (r) => this.queue(() => this.dialog({ title: 'Реликвия', text: `<b class="au">${r.name}</b><br>${r.text}`, opts: [{ label: 'Забрать', cls: 'btn' }] })));
@@ -39,7 +39,7 @@ export class UI {
     on('quest', (w, q) => { const m = { accept: ['Контракт принят', ''], done: [`${q.title}: выполнено, +${num(q.reward)}`, 'good'], fail: [`${q.title}: провал. ${q.why || ''}`, 'bad'], abandon: ['Контракт расторгнут', 'bad'], progress: [q.type === 'hunt' ? `${q.title}: ${q.done} из ${q.n}` : q.type === 'survey' ? `Веха отмечена: ${q.pts.filter((a) => a.ok).length} из ${q.pts.length}` : q.title, 'good'] }[w]; if (!m) return; this.toast(m[0], m[1]); if (w === 'done') this.audio.ui('coin'); });
     on('elite', (e) => { this.toast(`${e.captain} вышел в море. Он отмечен на карте`, 'bad'); this.audio.ui('alarm'); });
     on('spotted', (t) => { const d = g.map.describe(t); this.toast(`${d.title}: идут на перехват, ${d.power}`, 'bad', 'spot' + t.id); this.audio.ui('alarm'); vibrate([40, 40, 40]); if (this.chart) this.chart.rate = 1; });
-    on('seaNews', (n) => this.toast(n.robbed ? `На горизонте пальба: ${n.win} грабит встречного (${n.lose})` : `На горизонте бой: ${n.lose} идёт ко дну`, '', 'seanews'));
+    on('seaNews', (n) => this.toast(n.robbed ? `На горизонте грабёж. Добыча — ${n.lose}, охотник — ${n.win}` : `На горизонте бой. На дно — ${n.lose}, победитель — ${n.win}`, '', 'seanews')); // без глаголов: имена бывают и в единственном, и во множественном числе
     on('victory', () => this.queue(() => this.dialog({ title: 'Море свободно', text: 'Чёрный Валет пошёл ко дну вместе со своей «Мегерой». О вас сложат не меньше трёх песен, и только одна будет неприличной. Архипелаг остаётся вашим: торгуйте, воюйте, берите порты.', opts: [{ label: 'Продолжить плавание', cls: 'btn' }] })));
     on('seaEvent', (k, poi) => this.seaEvent(k, poi));
     on('digSite', (m) => this.dig(m));
@@ -173,8 +173,10 @@ export class UI {
     if (sum.result === 'tutorial' || dull) return next();
     const title = sum.result === 'won' ? (port ? 'Форт пал' : 'Победа') : sum.result === 'fled' ? 'Ушли от боя' : 'Бой окончен', rows = [];
     if (sum.sunk) rows.push(['Потоплено', sum.sunk]); if (sum.captured) rows.push(['Захвачено', sum.captured]); if (sum.escaped) rows.push(['Ушло за горизонт', sum.escaped]);
-    if (sum.gold) rows.push([sum.gold > 0 ? 'Добыча, монет' : 'Потрачено, монет', `<span class="${sum.gold > 0 ? 'au' : 'bad'}">${num(Math.abs(sum.gold))}</span>`]);
-    if (sum.shipsLost) rows.push(['Потеряно кораблей', `<span class="bad">${sum.shipsLost}</span>`]);
+    const loot = sum.gold - (sum.reward || 0);
+    if (loot) rows.push([loot > 0 ? 'Добыча, монет' : 'Потрачено, монет', `<span class="${loot > 0 ? 'au' : 'bad'}">${num(Math.abs(loot))}</span>`]);
+    if (sum.reward) rows.push(['Награды за задания, монет', `<span class="au">${num(sum.reward)}</span>`]);
+    if (sum.shipsLost) rows.push(['Потеряно кораблей', `<span class="bad">${sum.lostNames && sum.lostNames.length ? esc(sum.lostNames.map((n) => `«${n}»`).join(', ')) : sum.shipsLost}</span>`]);
     if (sum.crewLost) rows.push(['Выбыло из команды', `${sum.crewLost}${sum.wounded ? `, раненых ${sum.wounded}` : ''}`]);
     const gs = goodsLine(sum.goods || {}), mood = sum.morale > 0 ? '<span class="good">Команда воодушевлена</span>' : sum.morale < 0 ? '<span class="bad">Команда пала духом</span>' : '';
     this.audio.ui(sum.result === 'won' ? 'level' : 'click');

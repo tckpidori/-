@@ -279,7 +279,7 @@ export class Combat {
     s.lastHit = g.env.time; s.hitFlash = 0.16;
     const eff = s.crew / s.stats.crewOpt;
     s.crewEff = eff >= 1 ? 1 : 0.25 + 0.75 * clamp01(eff);
-    if (by) g.onAttack(by, s, hull + sail);
+    if (by) g.onAttack(by, s, hull + sail, crew);
     if (s.hull <= 0) { s.hull = 0; g.sinkShip(s, by); }
   }
   ignite(s, by) {

@@ -29,6 +29,8 @@ export const STEP = 1 / 60;
 export const EXPLORE = 80; // размер клетки «разведанной» карты
 export const EXN = Math.ceil((WORLD_HALF * 2) / EXPLORE);
 const ESCAPE = 600;        // дальше этого чужой корабль выходит из боя
+const STRAY_SHIP = 0.08;   // такую долю корпуса (или команды) мирному кораблю прощают, если целились не в него
+const STRAY_FORT = 0.04;   // и такую долю прочности мирному форту
 const r10 = (v) => Math.round(v / 10) * 10;
 const DIFF = {
   easy: { taken: 0.55, skill: -0.14, name: 'Юнга' },
@@ -327,7 +329,7 @@ export class Game extends Emitter {
     this.defeatT = 0; this.combatT = 0; this.inCombat = false; this.acc = 0; this.scanT = 0; this.nearFoe = null; this.nearFoeD = Infinity; this.steered = 0;
     this.#placeSquad(at.x, at.z, yaw);
     this.env.settle(at.x, at.z);
-    for (const f of this.forts) { f.mad = false; f.t = rng.range(2, 5); }
+    for (const f of this.forts) { f.mad = false; f.stray = 0; f.strayTold = false; f.t = rng.range(2, 5); }
     this.emit('battleStart', this.battle);
     return this.battle;
   }
@@ -491,20 +493,27 @@ export class Game extends Emitter {
   }
 
   // ————— События боя —————
-  onAttack(by, s, dmg) {
+  onAttack(by, s, dmg, men = 0) {
     if (by.squad && !s.squad) {
       s.hurtBy = (s.hurtBy || 0) + dmg;
       if (this.battle) this.battle.sum.fought = true;
+      let stray = false;
       if (!this.hostile(by, s) && s.state === 'ok') {
-        s.mad = true;
-        if (s.tok) s.tok.mad = true;
-        for (const o of this.ships) if (!o.squad && o.nation === s.nation && o.role !== 'merchant' && dist(o.x, o.z, s.x, s.z) < 320) o.mad = true;
-        for (const f of this.forts) if (f.nation === s.nation && dist(f.x, f.z, s.x, s.z) < 260) f.mad = true;
-        if (s.quest && s.quest.ally) { s.quest.ally = false; this.quests.convoyLost(s, 'Вы открыли огонь по подопечному'); }
-        else if (s.nation !== 'pirates') { this.addRep(s.nation, -7); this.toast(`Вы напали на корабль ${NATIONS[s.nation].gen}`, 'bad'); this.emit('crime', s, 'piracy'); }
-        if (this.battle) this.battle.had = true;
+        // Шальное ядро в свалке — ещё не нападение: пока целились в другого и задели несильно, обходится предупреждением
+        const aimed = by === this.player ? this.target === s : !!(by.ai && by.ai.target === s);
+        s.stray = (s.stray || 0) + dmg / s.stats.hull + men / Math.max(1, s.stats.crew); stray = !aimed && s.stray < STRAY_SHIP; // картечь считается по людям
+        if (stray) { if (!s.strayTold) { s.strayTold = true; this.toast(`Шальное ядро задело «${s.name}». Ещё пара попаданий, и это сочтут нападением`, 'bad'); } }
+        else {
+          s.mad = true;
+          if (s.tok) s.tok.mad = true;
+          for (const o of this.ships) if (!o.squad && o.nation === s.nation && o.role !== 'merchant' && dist(o.x, o.z, s.x, s.z) < 320) o.mad = true;
+          for (const f of this.forts) if (f.nation === s.nation && dist(f.x, f.z, s.x, s.z) < 260) f.mad = true;
+          if (s.quest && s.quest.ally) { s.quest.ally = false; this.quests.convoyLost(s, 'Вы открыли огонь по подопечному'); }
+          else if (s.nation !== 'pirates') { this.addRep(s.nation, -7); this.toast(`Вы напали на корабль ${NATIONS[s.nation].gen}`, 'bad'); this.emit('crime', s, 'piracy'); }
+          if (this.battle) this.battle.had = true;
+        }
       }
-      if (s.ai && s.ai.mode !== 'follow') s.ai.target ||= by;
+      if (!stray && s.ai && s.ai.mode !== 'follow') s.ai.target ||= by;
     }
     if (s.squad && by.cls && this.battle) this.battle.sum.fought = true;
     if (s.squad || by.squad) this.combatT = 9;
@@ -512,9 +521,15 @@ export class Game extends Emitter {
   hitFort(f, b) {
     const a = AMMO[b.ammo], own = b.owner, dmg = b.dmg * (a.fort ?? 1) * 0.8 * (own.stats ? own.stats.fortDmg : 1);
     if (own.squad) {
-      if (!f.mad && !this.nationHostile(f.nation)) { this.addRep(f.nation, -12); this.toast(`Вы обстреляли форт ${NATIONS[f.nation].gen}`, 'bad'); }
-      f.mad = true; this.combatT = 9;
-      if (this.battle) { this.battle.sum.fought = true; this.battle.had = true; }
+      // Перелёт по мирному форту прощают так же, как шальное ядро по кораблю: немного и не прицельно
+      let stray = false;
+      if (!f.mad && !this.nationHostile(f.nation)) {
+        f.stray = (f.stray || 0) + dmg; stray = this.fortTarget !== f && f.stray < f.hpMax * STRAY_FORT;
+        if (stray) { if (!f.strayTold) { f.strayTold = true; this.toast(`Ядро легло в форт ${NATIONS[f.nation].gen}. Ещё пара, и гарнизон ответит`, 'bad'); } }
+        else { this.addRep(f.nation, -12); this.toast(`Вы обстреляли форт ${NATIONS[f.nation].gen}`, 'bad'); }
+      }
+      this.combatT = 9;
+      if (!stray) { f.mad = true; if (this.battle) { this.battle.sum.fought = true; this.battle.had = true; } }
     }
     f.hp = Math.max(0, f.hp - dmg);
     this.emit('hit', b.x, b.y, b.z, { s: f, zone: 'fort', dmg, ammo: b.ammo, by: own });
@@ -551,7 +566,7 @@ export class Game extends Emitter {
     const sealed = this.profile.contracts.some((q) => q.sealed);
     this.crew.release(s);
     this.squad.splice(this.squad.indexOf(s), 1); s.squad = false; s.lost = true; s.ai = null; s.player = false;
-    if (this.battle) this.battle.sum.shipsLost++;
+    if (this.battle) { this.battle.sum.shipsLost++; (this.battle.sum.lostNames ||= []).push(s.name); }
     this.takeHelm(this.squad.indexOf(next), false); this.refreshCaptain(); this.emit('squad');
     if (sealed) this.emit('cargo');
   }
@@ -744,13 +759,13 @@ export class Game extends Emitter {
     for (const f of this.forts) f.mad = false;
     this.map.resume = null; this.map.placeAtPort(port); this.map.release(1.5);
     for (const t of this.map.tokens) { t.chase = null; if (t.kind === 'hunter') t.cd = Math.max(t.cd, 6); }
-    this.env.clock = (this.env.clock + 0.3) % 1;
+    this.env.clock = Math.min(0.98, this.env.clock + 0.3); // время не идёт вспять: сутки здесь не перелистываем
     const sum = { result: 'defeat', sunk: b ? b.sum.sunk : 0, captured: b ? b.sum.captured : 0, shipsLost: b ? b.sum.shipsLost + 1 : 1, fought: true, tiers: 0, gold: -lost };
     p.food = Math.max(p.food, Math.ceil(this.crew.foodPerDay() * 3));
     this.crew.afterBattle(sum);
     this.refreshCaptain();
     this.emit('combat', false);
-    this.emit('defeat', { text: text || 'Корабль ушёл под воду. Вас подобрали рыбаки, а остов подняли на буксир.', port, gold: lost });
+    this.emit('defeat', { text: text || 'Корабль ушёл под воду. Вас подобрали рыбаки, а остов подняли на буксир.', port, gold: lost, ship: s.name, lostShips: (b && b.sum.lostNames) || [] });
     this.emit('autosave');
   }
 
@@ -1025,9 +1040,12 @@ export class Game extends Emitter {
     const E = v * v * 0.5, c = lastContact, im = (a.mass * b.mass) / (a.mass + b.mass);
     const bow = (s) => ((c.cx - s.x) * Math.sin(s.yaw) + (c.cz - s.z) * Math.cos(s.yaw)) / s.cls.L > 0.3;
     const k = E * Math.pow(im, 0.75) * 0.5, ra = bow(a) ? a.stats.ram : 1, rb = bow(b) ? b.stats.ram : 1;
-    const both = a.squad && b.squad ? 0.1 : 1;
-    this.combat.damage(b, (k * ra * both) / Math.sqrt(rb), 0, 0, this.hostile(a, b) ? a : null);
-    this.combat.damage(a, (k * rb * both) / Math.sqrt(ra), 0, 0, this.hostile(a, b) ? b : null);
+    // Учебную мишень тараном не взять: урок про залп, и случайный удар о бочку не должен его засчитать
+    const both = a.role === 'dummy' || b.role === 'dummy' ? 0 : a.squad && b.squad ? 0.1 : 1;
+    if (both > 0) {
+      this.combat.damage(b, (k * ra * both) / Math.sqrt(rb), 0, 0, this.hostile(a, b) ? a : null);
+      this.combat.damage(a, (k * rb * both) / Math.sqrt(ra), 0, 0, this.hostile(a, b) ? b : null);
+    }
     this.emit('crash', c.cx, c.cz, v, a, b);
   }
 

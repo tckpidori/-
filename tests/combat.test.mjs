@@ -50,6 +50,11 @@ test('гибель флагмана без эскадры — разгром: и
   assert.ok(d, 'нет события разгрома'); assert.equal(g.mode, 'map'); assert.equal(g.player.state, 'ok'); assert.ok(g.player.hull > 0); assert.ok(g.profile.gold > 0 && g.profile.gold < 1000); assert.equal(g.cargoCount('rum'), 0); assert.equal(g.map.fleet.at, d.port.id); assert.equal(g.profile.stats.defeats, 1);
 });
 test('если есть эскадра, гибель флагмана передаёт штурвал', () => { const { g } = duel(); const s2 = createShip('sloop', { nation: 'england', role: 'player', capFx: g.captainFxRaw, crewCount: 20 }); g.addToSquad(s2); initBody(s2, g.player.x + 40, g.player.z, 0); const p = g.player; let d = 0; g.on('defeat', () => d++); g.sinkShip(p, null); run(g, 10); assert.equal(d, 0); assert.equal(g.player, s2); assert.equal(g.squad.length, 1); });
+test('разгром эскадры называет погибшие корабли: игрок знает, что осталось', () => {
+  const { g } = duel(); const s2 = createShip('sloop', { nation: 'england', role: 'player', capFx: g.captainFxRaw, crewCount: 20 }); g.addToSquad(s2); initBody(s2, g.player.x + 40, g.player.z, 0);
+  const first = g.player; let d = null; g.on('defeat', (x) => { d = x; }); g.sinkShip(first, null); run(g, 2); assert.equal(g.player, s2); g.sinkShip(s2, null); run(g, 12);
+  assert.ok(d, 'нет события разгрома'); assert.deepEqual(d.lostShips, [first.name]); assert.equal(d.ship, s2.name); assert.equal(g.squad.length, 1); assert.equal(g.player, s2);
+});
 test('абордаж всегда кончается, верный ответ выгоднее случайного', () => {
   const beat = { rush: 'guard', shoot: 'rush', guard: 'shoot' }; const rate = (smart) => { let w = 0; for (let i = 0; i < 300; i++) { const rng = new RNG(i + 1), me = createShip('brig', { nation: 'england', crewCount: 60 }), fo = createShip('brig', { nation: 'pirates', crewCount: 60 }); const b = new Boarding(rng, me, fo, {}); let n = 0; while (!b.done && n++ < 60) b.play(smart ? beat[b.hint] : ['rush', 'shoot', 'guard'][(i + n) % 3]); assert.ok(b.done, 'бесконечный бой'); assert.ok(b.a.crew >= 0 && b.b.crew >= 0); if (b.done === 'win') w++; } return w / 300; };
   const s = rate(true), r = rate(false); assert.ok(s > r + 0.2, `умный ${s}, случайный ${r}`); assert.ok(r > 0.25 && r < 0.7, `случайный ${r}`); assert.ok(s < 0.995, `умный ${s}`);
@@ -76,3 +81,24 @@ test('ИИ: пират атакует, купец бежит и уходит и�
   run(q, 60); const d1 = Math.hypot(m.x - q.player.x, m.z - q.player.z); assert.ok(esc > 0 || d1 > d0 + 60, `купец не уходит: ${d0.toFixed(0)} → ${d1.toFixed(0)}`);
 });
 test('форт можно подавить и порт разграбить', () => { const g = makeGame(); quiet(g); const f = g.forts.find((x) => g.world.portById[x.port].nation === 'spain'), port = g.world.portById[f.port]; g.profile.rep.spain = -60; f.hp = 1; g.hitFort(f, { x: f.x, y: f.y, z: f.z, dmg: 50, ammo: 'round', owner: g.player }); assert.ok(f.hp <= 0); assert.equal(g.portStatus(port), 'raid'); const r = g.raidPort(port); assert.ok(r.gold > 0); assert.equal(g.portStatus(port), 'closed'); });
+
+test('шальное ядро по мирному кораблю прощают с предупреждением, прицельный огонь и повторные попадания — нет', () => {
+  const g = makeGame(); arena(g, { me: 'brig' }); const says = []; g.on('toast', (t) => says.push(t));
+  const ally = foe(g, 'sloop', { nation: 'england', role: 'patrol', d: 80 }), bad = foe(g, 'sloop', { d: 120, ang: 0.6 }); g.selectTarget(bad);
+  assert.equal(g.hostile(g.player, ally), false); const rep = g.profile.rep.england;
+  g.combat.damage(ally, ally.stats.hull * 0.03, 0, 0, g.player);
+  assert.equal(g.hostile(g.player, ally), false, 'одно шальное ядро сделало союзника врагом'); assert.equal(g.profile.rep.england, rep); assert.ok(says.some((t) => /Шальное ядро/.test(t)), 'игрока не предупредили');
+  g.combat.damage(ally, ally.stats.hull * 0.03, 0, 0, g.player); assert.equal(g.hostile(g.player, ally), false); assert.equal(says.filter((t) => /Шальное ядро/.test(t)).length, 1, 'предупреждение повторяется');
+  g.combat.damage(ally, ally.stats.hull * 0.04, 0, 0, g.player); assert.equal(g.hostile(g.player, ally), true, 'третье попадание должно считаться нападением'); assert.ok(g.profile.rep.england < rep);
+  // Картечь по людям тоже в счёт: выкосить чужую команду «нечаянно» не выйдет
+  const k = makeGame(); arena(k, { me: 'brig' }); const a3 = foe(k, 'sloop', { nation: 'england', role: 'patrol', d: 80 }), b3 = foe(k, 'sloop', { d: 120, ang: 0.6 }); k.selectTarget(b3);
+  k.combat.damage(a3, 0, 0, a3.stats.crew * 0.05, k.player); assert.equal(k.hostile(k.player, a3), false); k.combat.damage(a3, 0, 0, a3.stats.crew * 0.06, k.player); assert.equal(k.hostile(k.player, a3), true, 'картечь по мирному сошла с рук');
+  // Прицельный огонь не прощают с первого ядра
+  const h = makeGame(); arena(h, { me: 'brig' }); const a2 = foe(h, 'sloop', { nation: 'england', role: 'patrol', d: 80 }); h.selectTarget(a2); h.combat.damage(a2, 5, 0, 0, h.player); assert.equal(h.hostile(h.player, a2), true);
+});
+test('перелёт по мирному форту прощают, обстрел — нет', () => {
+  const g = makeGame(); quiet(g); const f = g.forts.find((x) => x.nation === 'england'), p = g.world.portById[f.port]; g.enterBattle(p.dockX, p.dockZ, { kind: 'attack', spread: 0 }); const rep = g.profile.rep.england, says = []; g.on('toast', (t) => says.push(t));
+  const ball = (dmg) => g.hitFort(f, { x: f.x, y: f.y, z: f.z, dmg, ammo: 'round', owner: g.player });
+  ball(f.hpMax * 0.01); assert.equal(g.fortHostile(f), false, 'один перелёт поссорил с фортом'); assert.equal(g.profile.rep.england, rep); assert.ok(says.some((t) => /Ядро легло в форт/.test(t)));
+  for (let i = 0; i < 8; i++) ball(f.hpMax * 0.02); assert.equal(g.fortHostile(f), true, 'обстрел форта сошёл с рук'); assert.ok(g.profile.rep.england < rep);
+});
