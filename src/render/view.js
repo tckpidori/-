@@ -113,8 +113,8 @@ export class View {
     const e = g.env, day = e.daylight, st = e.storm, c = e.clock, warm = clamp01(1 - Math.abs(c - 0.25) * 11) + clamp01(1 - Math.abs(c - 0.78) * 11);
     const ang = clamp((c - 0.22) / 0.58, 0, 1) * Math.PI, sd = this._sd || (this._sd = new T.Vector3()); sd.set(-Math.cos(ang) * 0.8, 0.5 + Math.sin(ang) * 0.75, 0.42).normalize();
     this.sun.position.copy(sd).multiplyScalar(240).add(T0); this.sun.target.position.copy(T0); this.sun.target.updateMatrixWorld();
-    const sc = this.sun.color, hc = this.hemi.color; sc.setRGB(lerp(0.5, 1, day) + warm * 0.1, lerp(0.64, 0.95, day) - warm * 0.16, lerp(1, 0.84, day) - warm * 0.34); hc.setRGB(lerp(0.36, 0.84, day), lerp(0.48, 0.93, day), lerp(0.82, 1, day));
-    const sI = lerp(0.62, 2.15, day) * (1 - 0.55 * st) * (1 - 0.3 * e.fog), hI = lerp(0.95, 1.55, day) * (1 - 0.3 * st);
+    const sc = this.sun.color, hc = this.hemi.color; sc.setRGB(lerp(0.5, 1, day) + warm * 0.1, lerp(0.64, 0.95, day) - warm * 0.16, lerp(1, 0.84, day) - warm * 0.34); hc.setRGB(lerp(0.44, 0.84, day), lerp(0.56, 0.93, day), lerp(0.88, 1, day));
+    const sI = lerp(0.95, 2.15, day) * (1 - 0.55 * st) * (1 - 0.3 * e.fog), hI = lerp(1.2, 1.55, day) * (1 - 0.3 * st); // ночь лунная, а не чёрная: паруса должны читаться
     this.flash = Math.max(0, (this.flash || 0) - dt * 3.2); if (st > 0.45 && Math.random() < simDt * 0.11 * st) { this.flash = 1; g.emit('thunder'); }
     this.sun.intensity = sI; this.hemi.intensity = hI + this.flash * 2.2;
     const wu = this.water.u; wu.uSun.value.copy(sd); wu.uSunC.value.copy(sc).multiplyScalar(sI * 0.42); wu.uAmb.value.copy(hc).multiplyScalar(hI * 0.38 + this.flash * 0.5);

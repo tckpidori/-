@@ -2,7 +2,8 @@
 // Каюта, порт и абордаж живут в соседних файлах и подмешиваются в класс.
 import { $, el, esc, num, plural, coins, store, vibrate } from './dom.js';
 import { icon } from './icons.js';
-import { flag, gold, goodsLine, days } from './widgets.js';
+import { flag, gold, goodsLine, days, shipSil } from './widgets.js';
+import { SHIPS } from '../data/ships.js';
 import { NATIONS, CROWNS, NATION_TRAITS } from '../data/nations.js';
 import { SEA_EVENTS } from '../data/story.js';
 import { TUTORIAL_TEXT } from '../sim/quests.js';
@@ -141,7 +142,7 @@ export class UI {
       if (r.again) return this.encounter(h, r.text || '');
       if (r.text) this.dialog({ title: esc(i.title), text: `<p>${esc(r.text)}</p>`, opts: [{ label: 'Дальше', cls: 'btn' }] });
     } }));
-    this.dialog({ title: `<span class="rowx">${flag(i.nation)}<span>${esc(i.title)}</span></span>`, text: `${note ? `<p class="tell">${esc(note)}</p>` : ''}<p>${esc(i.text)}</p>`, opts, sticky: true, col: true, big: opts.length > 3 });
+    this.dialog({ title: `<span class="rowx">${flag(i.nation)}<span>${esc(i.title)}</span></span>`, text: `${note ? `<p class="tell">${esc(note)}</p>` : ''}<div class="sils">${t.ships.slice(0, 5).map((q) => `<span class="silbox">${shipSil(SHIPS[q.cls])}</span>`).join('')}${t.ships.length > 5 ? `<b>+${t.ships.length - 5}</b>` : ''}</div><p>${esc(i.text)}</p>`, opts, sticky: true, col: true, big: opts.length > 3 });
   }
   battleSummary(sum, b) {
     const g = this.g, port = sum.siege && g.world.portById[sum.siege], next = () => { if (port) this.portBlocked(port, g.portStatus(port)); };

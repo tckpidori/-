@@ -38,3 +38,42 @@ export function contractCard(g, q, foot = '', sel = false) {
   return `<div class="card ${sel ? 'sel' : ''}"><div class="rowx"><span class="ic">${icon(Q_ICON[q.type] || 'scroll')}</span><div class="grow"><b>${esc(q.title)}</b><small>${bits.filter(Boolean).join(' · ')}</small></div><b class="au">${num(q.reward)}</b></div><p class="sub" style="margin-top:6px">${esc(q.text)}</p>${foot}</div>`;
 }
 export const goodsLine = (o) => Object.keys(o).filter((k) => o[k] > 0).map((k) => `${GOODS[k].name.toLowerCase()} ×${o[k]}`).join(', ');
+
+// Силуэт корабля сбоку (нос вправо): заглушка, по которой класс узнаётся в списках верфи, каюты и встреч.
+// Всё берётся из данных класса: длина и высота борта, число мачт, тип парусов, число пушек, вёсла.
+const silCache = new Map();
+export function shipSil(c) {
+  let v = silCache.get(c.id); if (v) return v;
+  const f = (n) => +n.toFixed(1), W = 76, Y = 40, len = 24 + (c.L - 15) * 0.95, x0 = (W - len) / 2 - 1, x1 = x0 + len, hh = 3 + c.H * 1.15, top = Y - hh;
+  const castle = c.tier >= 4 || /galleon|manila|caravel|indiaman/.test(c.id) ? (/galleon|manila|caravel|indiaman/.test(c.id) ? 3.4 : 1.8) : c.tier >= 2 ? 0.9 : 0, fc = castle * 0.45;
+  // Корпус: подзор на корме, погибь палубы, форштевень
+  let s = `<path d="M${f(x0 - 1)} ${f(top - castle)}L${f(x0 + len * 0.2)} ${f(top - castle)}L${f(x0 + len * 0.22)} ${f(top)}L${f(x1 - len * 0.16)} ${f(top + 0.5)}L${f(x1 - len * 0.14)} ${f(top - fc)}L${f(x1 + 1.5)} ${f(top - fc - 0.6)}Q${f(x1 + 0.5)} ${f(Y - 1.5)} ${f(x1 - 4)} ${Y}L${f(x0 + 2.5)} ${Y}Q${f(x0 - 0.5)} ${f(Y - 1)} ${f(x0 - 1)} ${f(top - castle)}Z"/>`;
+  // Бушприт
+  s += `<path d="M${f(x1)} ${f(top - fc)}L${f(x1 + 4 + len * 0.08)} ${f(top - fc - 3.2)}" stroke="currentColor" stroke-width="0.9" fill="none"/>`;
+  // Порты: пушек на борт — рядами по палубам
+  const decks = c.guns > 24 ? 3 : c.guns > 12 ? 2 : 1, per = Math.ceil(c.guns / decks); let ports = '';
+  for (let d = 0; d < decks; d++) for (let i = 0; i < per && d * per + i < c.guns; i++) ports += `<rect x="${f(x0 + len * 0.1 + ((i + 0.5 + (d % 2) * 0.5) / (per + 0.5)) * len * 0.78)}" y="${f(top + 1.4 + d * 2.5)}" width="1.1" height="1.1"/>`;
+  s += `<g class="pt">${ports}</g>`;
+  // Мачты: от кормы к носу
+  const pos = c.masts === 1 ? [0.56] : c.masts === 2 ? [0.34, 0.68] : [0.2, 0.47, 0.76], mh = Math.min(top - 3.5, 15 + c.tier * 1.7 + (c.L - 15) * 0.1);
+  const hs = c.masts === 1 ? [1] : c.masts === 2 ? (c.rig === 'fore' && c.id !== 'lugger' ? [0.72, 1] : c.rig === 'schooner' ? [1, 0.9] : [1, 0.88]) : [0.74, 1, 0.88];
+  const gap = c.masts === 1 ? len * 0.5 : len * (pos[1] - pos[0]); let sails = '', spars = '';
+  const square = (mx, t, k) => { const n = c.tier >= 4 ? 3 : 2, h = (top - 2.2 - t) / n; for (let i = 0; i < n; i++) { const w = gap * (0.52 - i * 0.09) * k, y = top - 2.2 - (i + 1) * h; sails += `<path d="M${f(mx - w * 0.5)} ${f(y + 0.6)}L${f(mx + w * 0.62)} ${f(y + 0.6)}Q${f(mx + w * 0.78)} ${f(y + h * 0.5)} ${f(mx + w * 0.66)} ${f(y + h - 0.5)}L${f(mx - w * 0.55)} ${f(y + h - 0.5)}Z"/>`; } };
+  const gaff = (mx, t, k) => { const b = gap * 0.78 * k; sails += `<path d="M${f(mx - 0.4)} ${f(top - 2)}L${f(mx - 0.4)} ${f(t + 3.5)}L${f(mx - b * 0.62)} ${f(t + 1.2)}L${f(mx - b)} ${f(top - 2.6)}Z"/>`; };
+  const jib = (mx, t, n) => { const e = x1 + 3 + len * 0.07; for (let i = 0; i < n; i++) sails += `<path d="M${f(mx + 0.8)} ${f(t + 2.5 + i * 4)}L${f(e - i * 4.5)} ${f(top - fc - 2.4 + i * 0.6)}L${f(mx + 1.2 + i)} ${f(top - 2.2)}Z"/>`; };
+  const lateen = (mx, t, k) => { const a = gap * 0.8 * k; sails += `<path d="M${f(mx + a * 0.52)} ${f(top - 2.4)}L${f(mx - a * 0.5)} ${f(t - 0.5)}L${f(mx - a * 0.58)} ${f(top - 2.4)}Z"/>`; spars += `<path d="M${f(mx + a * 0.56)} ${f(top - 1.8)}L${f(mx - a * 0.54)} ${f(t - 1.2)}"/>`; };
+  pos.forEach((q, i) => {
+    const mx = x0 + len * q, t = top - mh * hs[i], fore = i === pos.length - 1, k = hs[i] < 0.8 ? 0.8 : 1;
+    spars += `<path d="M${f(mx)} ${f(top)}L${f(mx)} ${f(t)}"/>`;
+    if (c.rig === 'square') { if (c.masts === 3 && i === 0) { square(mx, t + (top - t) * 0.42, 0.8); gaff(mx, t + (top - t) * 0.5, 0.42); } else square(mx, t, k); }
+    else if (c.rig === 'lateen' || c.rig === 'oar') lateen(mx, t, c.masts === 1 ? 0.9 : 1.1);
+    else if (c.rig === 'mixed') { if (fore) square(mx, t, 1); else gaff(mx, t, c.masts === 3 ? 0.62 : 0.8); }
+    else gaff(mx, t, c.masts === 1 ? 0.78 : 0.82); // косые и шхунные
+    if (fore && c.rig !== 'lateen' && c.rig !== 'oar') jib(mx, t, c.rig === 'square' ? 1 : c.masts === 1 || c.rig === 'schooner' ? 2 : 1);
+    if (i === (c.masts === 3 ? 1 : c.masts === 2 && hs[0] >= hs[1] ? 0 : pos.length - 1)) spars += `<path d="M${f(mx)} ${f(t)}L${f(mx - 3.4)} ${f(t + 0.9)}L${f(mx)} ${f(t + 1.8)}" fill="currentColor"/>`; // вымпел на грот-мачте
+  });
+  // Вёсла галеры
+  if (c.rig === 'oar') for (let i = 0; i < 9; i++) spars += `<path d="M${f(x0 + len * (0.18 + i * 0.075))} ${f(top + 2.2)}l-2.6 ${f(hh + 1.2)}"/>`;
+  v = `<svg class="sil" viewBox="0 0 ${W} 46" aria-hidden="true"><g class="sl">${sails}</g><g stroke="currentColor" stroke-width="0.8" fill="none" stroke-linecap="round">${spars}</g><g fill="currentColor">${s}</g><path d="M2 ${Y + 2.6}q3-1.6 6 0t6 0 6 0 6 0 6 0 6 0 6 0 6 0 6 0 6 0 6 0 6 0" fill="none" stroke="currentColor" stroke-width="0.8" opacity=".35"/></svg>`;
+  silCache.set(c.id, v); return v;
+}
