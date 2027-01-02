@@ -34,7 +34,10 @@ export const withBroad = (st) => ({ ...st, broad: st.guns * st.dmg });
 const Q_ICON = { deliver: 'crate', bring: 'scale', bounty: 'skull', escort: 'shield', passenger: 'hourglass', hunt: 'cannon', survey: 'compass', smuggle: 'lock', siege: 'flag' };
 export function contractCard(g, q, foot = '', sel = false) {
   const left = q.deadline ? g.quests.daysLeft(q) : q.days, a = PORT_BY_ID[q.from], b = PORT_BY_ID[q.to || q.target];
-  const bits = [left != null ? (left <= 0 ? '<span class="bad">срок истекает</span>' : `${left} ${days(left)}`) : '', a && b && a !== b ? `${miles(dist(a.x, a.z, b.x, b.z))} миль` : '', NATIONS[q.nation] ? NATIONS[q.nation].name : ''];
+  // Успеет ли нынешняя эскадра: путь до цели при нынешнем ветре против срока
+  const goal = q.to || q.target, eta = goal && left != null && left > 0 && g.map.fleet.at !== goal ? g.map.etaPort(goal) : null;
+  const way = eta == null || eta < 0.05 ? '' : eta > left ? `<span class="bad">путь ≈ ${sut(eta)}: не успеть</span>` : eta > left * 0.75 ? `<span class="au">путь ≈ ${sut(eta)}: впритык</span>` : `путь ≈ ${sut(eta)}`;
+  const bits = [left != null ? (left <= 0 ? '<span class="bad">срок истекает</span>' : `${left} ${days(left)}`) : '', way || (a && b && a !== b ? `${miles(dist(a.x, a.z, b.x, b.z))} миль` : ''), NATIONS[q.nation] ? NATIONS[q.nation].name : ''];
   return `<div class="card ${sel ? 'sel' : ''}"><div class="rowx"><span class="ic">${icon(Q_ICON[q.type] || 'scroll')}</span><div class="grow"><b>${esc(q.title)}</b><small>${bits.filter(Boolean).join(' · ')}</small></div><b class="au">${num(q.reward)}</b></div><p class="sub" style="margin-top:6px">${esc(q.text)}</p>${foot}</div>`;
 }
 export const goodsLine = (o) => Object.keys(o).filter((k) => o[k] > 0).map((k) => `${GOODS[k].name.toLowerCase()} ×${o[k]}`).join(', ');

@@ -100,6 +100,16 @@ export class SeaMap {
     for (let i = Math.min(1, path.length - 1); i < path.length; i++) { const p = path[i], l = dist(px, pz, p.x, p.z); if (l > 0.01) { d += l; t += l / this.fleetSpeed(Math.atan2(p.x - px, p.z - pz)); } px = p.x; pz = p.z; }
     return { days: t, dist: d, path };
   }
+  // Сколько суток идти до порта нынешней эскадрой при нынешнем ветре; от причала — по готовому маршруту
+  etaPort(pid) {
+    const g = this.g, f = this.fleet, q = g.world.portById[pid]; if (!q) return null;
+    if (f.at === pid) return 0;
+    const path = f.at && g.world.portById[f.at] ? this.portPath(f.at, pid) : g.world.findPath(f.x, f.z, q.dockX, q.dockZ);
+    if (!path) return null;
+    let t = 0, px = f.x, pz = f.z;
+    for (const p of path) { const l = dist(px, pz, p.x, p.z); if (l > 0.01) t += l / this.fleetSpeed(Math.atan2(p.x - px, p.z - pz)); px = p.x; pz = p.z; }
+    return t;
+  }
   #chasePath(t) {
     const g = this.g, f = this.fleet;
     if (g.world.clearLine(f.x, f.z, t.x, t.z)) { f.path = [{ x: t.x, z: t.z }]; f.pi = 0; }
