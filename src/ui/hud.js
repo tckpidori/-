@@ -36,7 +36,7 @@ export class Hud {
   // ————— Штурвал —————
   #stick() {
     const z = this.q.zone, s = this.q.stick, k = $('u', s), R = 56; let id = null, cx = 0, cy = 0;
-    this.home = () => { const land = innerWidth > innerHeight; s.style.left = `calc(${land ? 150 : 134}px + var(--sl))`; s.style.top = `calc(100% - ${land ? 92 : 104}px - var(--sb))`; k.style.transform = ''; };
+    this.home = () => { const land = innerWidth > innerHeight; s.style.left = `calc(${land ? 150 : Math.min(134, Math.round(innerWidth * 0.345))}px + var(--sl))`; s.style.top = `calc(100% - ${land ? 92 : 104}px - var(--sb))`; k.style.transform = ''; };
     this.home();
     const move = (e) => {
       let dx = e.clientX - cx, dy = e.clientY - cy; const d = Math.hypot(dx, dy);
@@ -196,9 +196,9 @@ export class Hud {
     }
     if (t) {
       const ship = !!t.cls, d = dist(s.x, s.z, t.x, t.z); this.set('fo', ship, (v) => q.foe.classList.toggle('fort', !v)); this.set('fn', ship ? (t.elite ? t.captain : `«${t.name}»`) : 'Форт', (v) => { $('b', q.foe).textContent = v; });
-      const r = ship ? g.powerRatio(t) : 2, hos = ship ? g.hostile(s, t) : t.mad || g.nationHostile(t.nation), th = !hos ? ['мирный', 'good'] : r < 0.65 ? ['слабее вас', 'good'] : r < 1.25 ? ['на равных', 'au'] : r < 2 ? ['сильнее вас', 'bad'] : ['смертельно опасен', 'bad'];
+      const r = ship ? g.powerRatio(t) : 2, hos = ship ? g.hostile(s, t) : t.mad || g.nationHostile(t.nation), th = !hos ? ['мирный', 'good'] : r < 0.65 ? ['слабее вас', 'good'] : r < 1.25 ? ['на равных', 'au'] : r < 2 ? ['сильнее вас', 'bad'] : ['не по зубам', 'bad'];
       this.set('ft', th[0], () => { const e = $('.th', q.foe); e.textContent = t.state === 'surrendered' ? 'сдался' : th[0]; e.className = 'th ' + th[1]; });
-      this.set('fk', `${ship ? t.cls.name : 'Береговая батарея'} · ${NATIONS[t.nation].name}`, (v) => { $('.kd', q.foe).textContent = v; }); this.set('fd', `${num(d)} м`, (v) => { $('.ds', q.foe).textContent = v; });
+      this.set('fk', `${ship ? t.cls.name : 'Береговая батарея'} · ${(innerWidth < 620 && NATIONS[t.nation].short) || NATIONS[t.nation].name}`, (v) => { $('.kd', q.foe).textContent = v; }); this.set('fd', `${num(d)} м`, (v) => { $('.ds', q.foe).textContent = v; });
       const hk = ship ? t.hull / t.stats.hull : t.hp / t.hpMax; sc('fh', $('.h i', q.foe), hk); sc('fh2', $('.h u', q.foe), hk); sc('fs', $('.s i', q.foe), ship ? t.sails / t.stats.sails : 0); sc('fc', $('.c i', q.foe), ship ? t.crew / t.stats.crew : 0);
     }
     // Контекстные кнопки

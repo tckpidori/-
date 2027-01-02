@@ -3,8 +3,8 @@ export const NATIONS = {
   france: { id: 'france', name: 'Франция', adj: 'Французский', gen: 'Франции', color: '#2f63c9', color2: '#f6f1e4', flag: 'tri-v' },
   spain: { id: 'spain', name: 'Испания', adj: 'Испанский', gen: 'Испании', color: '#e7b024', color2: '#b8281f', flag: 'band-h' },
   holland: { id: 'holland', name: 'Голландия', adj: 'Голландский', gen: 'Голландии', color: '#ef7a26', color2: '#eef1f5', flag: 'tri-h' },
-  pirates: { id: 'pirates', name: 'Береговое братство', adj: 'Пиратский', gen: 'пиратов', color: '#2a2530', color2: '#e9e4d8', flag: 'skull' },
-  traders: { id: 'traders', name: 'Вольные купцы', adj: 'Купеческий', gen: 'вольных купцов', color: '#2f8f7a', color2: '#f2e8cf', flag: 'plain' },
+  pirates: { id: 'pirates', name: 'Береговое братство', short: 'Пираты', adj: 'Пиратский', gen: 'пиратов', color: '#2a2530', color2: '#e9e4d8', flag: 'skull' },
+  traders: { id: 'traders', name: 'Вольные купцы', short: 'Купцы', adj: 'Купеческий', gen: 'вольных купцов', color: '#2f8f7a', color2: '#f2e8cf', flag: 'plain' },
 };
 export const CROWNS = ['england', 'france', 'spain', 'holland'];
 
