@@ -13,6 +13,7 @@ export const CRUISE = 16;      // метров карты в сутки на у�
 export const CONTACT = 24;     // на такой дистанции эскадры сходятся
 export const SIGHT = 280;      // обзор флота, м
 const TICK = 0.02;             // шаг карты, суток
+const EDGE = WORLD_HALF - 40;  // дальше флот не ходит
 const PSAIL = ['black', 'black', 'red', 'ecru', 'ochre'];
 
 // Доля хода в зависимости от курса к ветру (на карте лавировку не рисуем, поэтому штраф мягче, чем в бою)
@@ -78,7 +79,8 @@ export class SeaMap {
   setCourse(x, z, dest = null) {
     const g = this.g, f = this.fleet;
     if (g.docked || g.mode !== 'map') return false;
-    const path = g.world.findPath(f.x, f.z, x, z);
+    // Просто точка в море: только по воде и не дальше края карты
+    const path = !dest && !(Math.abs(x) <= EDGE && Math.abs(z) <= EDGE && g.world.navOk(x, z)) ? null : g.world.findPath(f.x, f.z, x, z);
     if (!path) { g.toast('Туда не пройти', 'bad'); return false; }
     f.path = path; f.pi = Math.min(1, path.length - 1); f.dest = dest || { kind: 'point', x, z }; f.at = null; this.waiting = false;
     g.emit('course', f.dest); return true;

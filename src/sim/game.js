@@ -153,6 +153,7 @@ export class Game extends Emitter {
   }
   toggleRelic(id) {
     const p = this.profile, i = p.relicsOn.indexOf(id);
+    if (!p.relics.includes(id)) return; // надеть можно только найденное
     if (i >= 0) p.relicsOn.splice(i, 1);
     else { if (p.relicsOn.length >= 2) p.relicsOn.shift(); p.relicsOn.push(id); }
     this.refreshCaptain();

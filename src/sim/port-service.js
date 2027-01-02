@@ -65,7 +65,7 @@ export class PortService {
   buy(pid, good, n) {
     const g = this.g;
     n = Math.min(Math.floor(n), this.maxBuy(pid, good));
-    if (n <= 0) return no(g.squadFree() < 1 ? 'Трюм полон' : 'Не хватает денег');
+    if (!(n > 0)) return no(g.squadFree() < 1 ? 'Трюм полон' : 'Не хватает денег');
     const c = g.eco.buyCost(pid, good, n, this.trade), had = this.#free(good);
     if (!this.#pay(c)) return no('Не хватает денег');
     g.eco.take(pid, good, n);
@@ -75,8 +75,9 @@ export class PortService {
   }
   sell(pid, good, n) {
     const g = this.g;
+    if (g.eco.ports[pid].stock[good] == null) return no('Здесь этим не торгуют');
     n = Math.min(Math.floor(n), this.#free(good));
-    if (n <= 0) return no('Продавать нечего');
+    if (!(n > 0)) return no('Продавать нечего');
     const gross = g.eco.sellGain(pid, good, n, this.trade), v = Math.floor(gross * (1 - this.tariff(pid))), profit = v - (this.p.costs[good] || 0) * n;
     g.takeCargo(good, n); g.eco.put(pid, good, n); g.addGold(v);
     this.#profit(profit);
@@ -101,7 +102,7 @@ export class PortService {
   buyFood(pid, days) {
     const g = this.g, c = g.crew, price = this.foodPrice(pid);
     const n = Math.min(Math.ceil(c.foodPerDay() * days), Math.floor(c.foodCap() - this.p.food + 1e-6), Math.floor(this.p.gold / price));
-    if (n <= 0) return no(this.p.food > c.foodCap() - 1 ? 'Кладовые полны' : 'Не хватает денег');
+    if (!(n > 0)) return no(this.p.food > c.foodCap() - 1 ? 'Кладовые полны' : 'Не хватает денег');
     this.#pay(n * price); this.p.food += n; g.emit('crew');
     return { ok: true, n, gold: n * price };
   }
@@ -128,8 +129,9 @@ export class PortService {
   }
   buyItem(id, n = 1) {
     const it = ITEMS[id], have = this.p.items[id] || 0;
-    n = Math.min(n, it.max - have);
-    if (n <= 0) return no('Больше не унести');
+    if (!it) return no('Такого в лавке нет');
+    n = Math.min(Math.floor(n), it.max - have);
+    if (!(n > 0)) return no('Больше не унести');
     if (!this.#pay(it.price * n)) return no('Не хватает денег');
     this.p.items[id] = have + n; this.g.emit('items'); return yes();
   }
@@ -149,8 +151,8 @@ export class PortService {
   buyAmmo(pid, id, n = 10) {
     const a = this.ammoList(pid).find((x) => x.id === id);
     if (!a || a.locked) return no(a ? a.locked : '');
-    n = Math.min(n, a.cap - a.have, Math.floor(this.p.gold / a.price));
-    if (n <= 0) return no(a.have >= a.cap ? 'Погреб полон' : 'Не хватает денег');
+    n = Math.min(Math.floor(n), a.cap - a.have, Math.floor(this.p.gold / a.price));
+    if (!(n > 0)) return no(a.have >= a.cap ? 'Погреб полон' : 'Не хватает денег');
     this.#pay(a.price * n); this.p.ammo[id] = a.have + n; this.g.emit('items');
     return { ok: true, n, gold: a.price * n };
   }
@@ -209,6 +211,7 @@ export class PortService {
   }
   paint(s, what, id) {
     const list = what === 'sail' ? SAIL_COLORS : HULL_COLORS, c = list.find((x) => x.id === id);
+    if (!c || !s) return no('Такой краски нет');
     if (!this.#pay(c.price)) return no('Не хватает денег');
     if (what === 'sail') s.sailColor = id; else s.hullColor = id;
     this.g.emit('shipChanged', s); return yes();
@@ -305,6 +308,7 @@ export class PortService {
   fromDock(i) {
     const g = this.g;
     if (g.squad.length >= g.squadMax) return no(`В эскадре не больше ${g.squadMax} кораблей`);
+    if (!this.p.docked[i]) return no('В доке нет такого корабля');
     const s = deserializeShip(this.p.docked[i], g.captainFxRaw); this.p.docked.splice(i, 1);
     g.addToSquad(s); g.quests.recheck(); g.refreshCaptain(); return yes(`«${s.name}» снова в строю`);
   }
@@ -313,7 +317,7 @@ export class PortService {
   // Перевести матросов между кораблями эскадры
   moveCrew(from, to, n) {
     n = Math.min(Math.floor(n), Math.round(from.crew) - 1, Math.floor(to.stats.crew - to.crew));
-    if (n <= 0) return no(from.crew <= 1 ? 'Некого переводить' : 'В кубриках нет мест');
+    if (!(n > 0)) return no(from.crew <= 1 ? 'Некого переводить' : 'В кубриках нет мест');
     from.crew -= n; to.crew += n; refreshShip(from); refreshShip(to); this.g.emit('crew');
     return { ok: true, n };
   }
@@ -336,7 +340,7 @@ export class PortService {
   hireCrew(pid, s, n) {
     const t = this.tavern(pid), pr = this.crewPrice(pid);
     n = Math.min(Math.floor(n), Math.floor(s.stats.crew - s.crew), t.crew, Math.floor(this.p.gold / pr));
-    if (n <= 0) return no(s.crew >= s.stats.crew - 0.5 ? 'Кубрики полны' : t.crew <= 0 ? 'Желающих больше нет' : 'Не хватает денег');
+    if (!(n > 0)) return no(s.crew >= s.stats.crew - 0.5 ? 'Кубрики полны' : t.crew <= 0 ? 'Желающих больше нет' : 'Не хватает денег');
     this.#pay(n * pr); s.crew = Math.round(s.crew) + n; t.crew -= n; refreshShip(s); this.g.crew.recruits(n); this.g.refreshCaptain(); this.g.emit('crew');
     return { ok: true, n, gold: n * pr };
   }
@@ -379,7 +383,7 @@ export class PortService {
     const g = this.g, t = this.tavern(pid), rng = g.rng;
     stake = Math.min(Math.floor(stake), this.diceMax());
     if (t.dice >= 6) return no('Игроки расходятся: на сегодня хватит');
-    if (stake <= 0) return no('Не на что играть');
+    if (!(stake > 0)) return no('Не на что играть');
     const you = [rng.int(1, 6), rng.int(1, 6)], house = [rng.int(1, 6), rng.int(1, 6)], win = you[0] + you[1] > house[0] + house[1];
     t.dice++; g.addGold(win ? stake : -stake);
     return { ok: true, you, house, win, gold: win ? stake : -stake };
@@ -433,20 +437,20 @@ export class PortService {
   deposit(pid, n) {
     const have = this.p.deposit ? this.p.deposit.sum : 0;
     n = Math.min(Math.floor(n), this.p.gold, Math.floor(this.depositMax() - have));
-    if (n <= 0) return no(have >= this.depositMax() - 1 ? 'Банк не берёт на хранение больше' : 'Нечего класть');
+    if (!(n > 0)) return no(have >= this.depositMax() - 1 ? 'Банк не берёт на хранение больше' : 'Нечего класть');
     this.#pay(n); this.p.deposit = { sum: have + n, rate: this.bankRate(pid) };
     return yes(`На счёте ${Math.floor(have + n)}`);
   }
   withdraw(pid, n) {
     const d = this.p.deposit; n = Math.min(Math.floor(n), d ? Math.floor(d.sum) : 0);
-    if (n <= 0) return no('На счёте пусто');
+    if (!(n > 0)) return no('На счёте пусто');
     d.sum -= n; this.g.addGold(n); if (d.sum < 1) this.p.deposit = null;
     return yes(`Выдано ${n}`);
   }
   takeLoan(pid, n) {
     if (this.p.loan) return no('Сначала верните прежний заём');
     n = clamp(Math.floor(n), 0, this.loanMax());
-    if (n < 100) return no('Меньше сотни банк не ссужает');
+    if (!(n >= 100)) return no('Меньше сотни банк не ссужает');
     this.p.loan = { sum: Math.round(n * 1.2), due: this.g.day + 30 }; this.g.addGold(n);
     return yes(`Вернуть ${Math.round(n * 1.2)} за 30 дней`);
   }
@@ -454,7 +458,7 @@ export class PortService {
     const l = this.p.loan;
     if (!l) return no('Вы ничего не должны');
     const n = Math.min(l.sum, this.p.gold);
-    if (n <= 0) return no('Не хватает денег');
+    if (!(n > 0)) return no('Не хватает денег');
     this.#pay(n); l.sum -= n; if (l.sum <= 0) this.p.loan = null;
     return yes(this.p.loan ? `Осталось вернуть ${l.sum}` : 'Долг погашен');
   }
@@ -495,7 +499,7 @@ export class PortService {
     const g = this.g, b = this.black(pid);
     if (!b) return no('');
     n = Math.min(Math.floor(n), b.stock, Math.floor(g.squadFree()), Math.floor(this.p.gold / b.buy));
-    if (n <= 0) return no(b.stock <= 0 ? 'Товар разобрали' : g.squadFree() < 1 ? 'Трюм полон' : 'Не хватает денег');
+    if (!(n > 0)) return no(b.stock <= 0 ? 'Товар разобрали' : g.squadFree() < 1 ? 'Трюм полон' : 'Не хватает денег');
     const had = this.#free('contraband');
     this.#pay(n * b.buy); b.stock -= n;
     this.p.costs.contraband = ((this.p.costs.contraband || 0) * had + n * b.buy) / (had + n);
@@ -506,7 +510,7 @@ export class PortService {
     const g = this.g, b = this.black(pid);
     if (!b) return no('');
     n = Math.min(Math.floor(n), this.#free('contraband'));
-    if (n <= 0) return no('Продавать нечего');
+    if (!(n > 0)) return no('Продавать нечего');
     const v = n * b.sell;
     this.#profit(v - (this.p.costs.contraband || 0) * n);
     g.takeCargo('contraband', n); g.addGold(v); b.stock += n;
@@ -521,7 +525,7 @@ export class PortService {
     if (!f) return no('');
     const have = this.#free('contraband');
     n = Math.min(Math.floor(n), have, f.left);
-    if (n <= 0) return no(have <= 0 ? 'Продавать нечего' : 'Скупщик больше не берёт: загляните через неделю');
+    if (!(n > 0)) return no(have <= 0 ? 'Продавать нечего' : 'Скупщик больше не берёт: загляните через неделю');
     let v = 0; for (let i = 0; i < n; i++) v += this.fencePrice(pid, i);
     this.#profit(v - (this.p.costs.contraband || 0) * n);
     g.takeCargo('contraband', n); g.addGold(v); f.left -= n; f.sold += n;
@@ -534,6 +538,7 @@ export class PortService {
   factory(pid) { return this.p.factories[pid] || null; }
   factoryCost(pid) {
     const own = this.port(pid).own, f = this.factory(pid), k = 1 - this.g.captain.factoryCost;
+    if (!own) return null; // представительства открывают только в факториях
     return !f ? r50(own.cost * k) : f.lvl >= 3 ? null : r50(own.cost * (f.lvl === 1 ? 1.4 : 2.4) * k);
   }
   // Единиц товара в сутки
@@ -541,6 +546,7 @@ export class PortService {
   factoryCap(pid) { const own = this.port(pid).own, f = this.factory(pid); return Math.round(own.rate * [0, 4, 8, 14][f ? f.lvl : 1]); }
   factoryBuy(pid) {
     const c = this.factoryCost(pid), g = this.g;
+    if (!this.port(pid).own) return no('Здесь нет места под представительство');
     if (c == null) return no('Фактория уже на пределе');
     if (!this.#pay(c)) return no('Не хватает денег');
     const f = (this.p.factories[pid] ||= { lvl: 0, stock: 0 });
@@ -549,7 +555,7 @@ export class PortService {
   }
   factoryCollect(pid) {
     const f = this.factory(pid), own = this.port(pid).own, n = clamp(Math.floor(f ? f.stock : 0), 0, Math.floor(this.g.squadFree()));
-    if (n <= 0) return no(f && f.stock >= 1 ? 'Трюм полон' : 'Склад пока пуст');
+    if (!(n > 0)) return no(f && f.stock >= 1 ? 'Трюм полон' : 'Склад пока пуст');
     const had = this.#free(own.good);
     f.stock -= n; this.p.costs[own.good] = ((this.p.costs[own.good] || 0) * had) / (had + n);
     this.g.loadCargo(own.good, n); return { ok: true, n };
