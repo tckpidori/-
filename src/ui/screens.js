@@ -1,87 +1,87 @@
-// Экраны: титул, порт, каюта, карта, абордаж, добыча, диалоги. Все — стопкой поверх игры.
+// Экраны: каркас (стопка экранов, диалоги, всплывающие строки), титул, настройки и всё, что случается в море.
+// Каюта, порт и абордаж живут в соседних файлах и подмешиваются в класс.
 import { $, el, esc, num, plural, coins, store, vibrate } from './dom.js';
-import { icon, goodIcon, AMMO_ICON } from './icons.js';
-import { MapArt } from './mapdraw.js';
-import { NATIONS, CROWNS, rankFor, RANKS } from '../data/nations.js';
-import { GOODS } from '../data/goods.js';
-import { SHIPS, AMMO, AMMO_LIST, CALIBERS, CALIBER_LIST, GUN_KINDS } from '../data/ships.js';
-import { MODULES, MODULE_LIST, ITEMS, SAIL_COLORS, HULL_COLORS } from '../data/upgrades.js';
-import { OFFICERS, PERKS, RELICS, xpForLevel, MAX_LEVEL } from '../data/captain.js';
-import { PORT_BY_ID, KIND_NAMES, servicesOf } from '../data/ports.js';
-import { STORY, SEA_EVENTS } from '../data/story.js';
-import { STANCES } from '../sim/boarding.js';
-import { MAX_CONTRACTS } from '../sim/quests.js';
-import { createShip } from '../sim/ship.js';
+import { icon } from './icons.js';
+import { flag, gold, goodsLine, days } from './widgets.js';
+import { NATIONS, CROWNS, NATION_TRAITS } from '../data/nations.js';
+import { SEA_EVENTS } from '../data/story.js';
+import { TUTORIAL_TEXT } from '../sim/quests.js';
 import { DIFFICULTIES } from '../sim/game.js';
-import { clamp, clamp01, dist } from '../core/math.js';
-import { WORLD_HALF } from '../sim/world.js';
-
-export const flag = (n) => { const f = NATIONS[n], a = f.color, b = f.color2; const s = { cross: `<rect width="30" height="20" fill="${b}"/><path d="M12 0h6v20h-6zM0 7h30v6H0z" fill="${a}"/>`, 'tri-v': `<rect width="10" height="20" fill="${a}"/><rect x="10" width="10" height="20" fill="#f6f1e4"/><rect x="20" width="10" height="20" fill="#c8352e"/>`, 'band-h': `<rect width="30" height="20" fill="${b}"/><rect y="5" width="30" height="10" fill="${a}"/>`, 'tri-h': `<rect width="30" height="7" fill="${a}"/><rect y="7" width="30" height="6" fill="${b}"/><rect y="13" width="30" height="7" fill="#2c4f9e"/>`, skull: `<rect width="30" height="20" fill="${a}"/><circle cx="15" cy="9" r="5" fill="${b}"/><rect x="12" y="12" width="6" height="5" fill="${b}"/>`, plain: `<rect width="30" height="20" fill="${a}"/><rect y="7" width="30" height="6" fill="${b}"/>` }[f.flag]; return `<svg class="fl" viewBox="0 0 30 20" aria-label="${f.name}">${s}</svg>`; };
-const bar = (k, c, k2) => `<div class="bar" style="${c ? `--c:${c}` : ''}">${k2 != null ? `<u style="transform:scaleX(${clamp01(k2)})"></u>` : ''}<i style="transform:scaleX(${clamp01(k)})"></i></div>`;
-const pips = (n, m) => `<span class="pips">${Array.from({ length: m }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</span>`;
-const gold = (n) => `<span class="au">${num(n)}</span>`;
-const MAXS = { hull: 8600, vmax: 17, turn: 36, cargo: 440, crew: 660, guns: 34 };
-
-// Полоски характеристик; cmp — с чем сравнить
-function statGrid(s, cmp) {
-  const f = (k, name, v, max, txt) => { const c = cmp ? cmp[k] : null, up = c != null && v > c * 1.005, dn = c != null && v < c * 0.995; return `<div class="stat">${name}<b class="${up ? 'good' : dn ? 'bad' : ''}">${txt ?? num(v)}</b>${bar(Math.sqrt(v / max), up ? '#5fc08a' : dn ? '#e9573a' : '')}</div>`; };
-  return `<div class="stats">${f('hull', 'Корпус', s.hull, MAXS.hull)}${f('vmax', 'Скорость', s.vmax, MAXS.vmax, `${s.vmax.toFixed(1).replace('.', ',')} уз`)}${f('turn', 'Поворот', s.turn, 0.65, `${Math.round(s.turn * 57.3)}°/с`)}${f('cargo', 'Трюм', s.cargo, MAXS.cargo)}${f('crew', 'Команда', s.crew, MAXS.crew)}${f('broad', 'Бортовой залп', s.guns * s.dmg, 1800)}</div>`;
-}
-const withBroad = (st) => ({ ...st, broad: st.guns * st.dmg });
+import { cabinScreens } from './cabin.js';
+import { portScreens } from './port.js';
+import { fightScreens } from './fight.js';
 
 export class UI {
   constructor({ game, view, overlay, audio, root, toasts, art }) {
-    Object.assign(this, { game, view, overlay, audio, root, toasts, art }); this.stack = []; this.lastToast = {};
-    this.veilEl = $('#veil'); this.veilKey = '';
+    Object.assign(this, { game, view, overlay, audio, root, toasts, art }); this.stack = []; this.lastToast = {}; this.q = [];
+    this.veilEl = $('#veil'); this.veilKey = ''; this.tutEl = $('#tut'); this.tutKey = '';
     root.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; const top = this.stack[this.stack.length - 1]; const scr = b.closest('[data-scr]'); if (!top || !scr || scr !== top.node) return; this.audio.unlock(); this.audio.ui('click'); const [a, ...r] = b.dataset.a.split(':'); if (a === 'close') this.close(top); else top.act && top.act(a, r, b); });
     root.addEventListener('input', (e) => { const top = this.stack[this.stack.length - 1]; if (top && top.input) top.input(e.target); });
+    this.tutEl.addEventListener('click', (e) => { if (e.target.closest('button')) { this.audio.ui('click'); this.game.quests.skipTutorial(); } });
     this.#wire();
   }
   get g() { return this.game; }
   #wire() {
-    const on = (t, f) => this.game.on(t, f);
+    const g = this.game, on = (t, f) => g.on(t, f);
     on('toast', (s, k) => this.toast(s, k));
-    on('port', (p) => this.openPort(p));
-    on('defeat', (d) => { this.closeAll(); this.dialog({ title: 'Крушение', text: `${d.text} Вы очнулись у порта ${d.port.name}. Потеряно: груз и ${num(d.gold)} ${coins(d.gold)}.`, opts: [{ label: 'Снова в море', cls: 'btn' }] }); });
+    on('port', (p, customs) => this.openPort(p, customs));
+    on('portBlocked', (p, st) => this.portBlocked(p, st));
+    on('encounter', (h) => { this.audio.ui(g.map.stance(h.token) === 'foe' ? 'alarm' : 'click'); this.encounter(h); });
+    on('battleStart', (b) => { this.closeAll(); if (b.kind !== 'sandbox') this.audio.ui('alarm'); });
+    on('battleWon', (b) => { this.toast(b.kind === 'siege' ? 'Форт подавлен, гарнизон разбит. Завершайте бой и решайте судьбу порта' : 'Победа! Соберите трофеи и завершайте бой', 'good'); this.audio.ui('level'); });
+    on('battleEnd', (sum, b) => { this.closeAll(); this.q = this.q.filter((f) => !f.battle); this.queue(() => this.battleSummary(sum, b)); });
+    on('defeat', (d) => { this.closeAll(); this.dialog({ title: 'Крушение', text: `${esc(d.text)} Вы очнулись у причала: ${d.port.name}. Потеряны груз и ${num(d.gold)} ${coins(d.gold)}, команда пала духом.`, opts: [{ label: 'Снова в море', cls: 'btn' }] }); });
+    on('mutiny', (m) => this.queue(() => this.dialog({ title: 'Бунт на борту', text: `<p>Команда взбунтовалась. Зачинщики ушли на шлюпках и прихватили часть казны.</p><p>Потеряно: ${gold(m.gold)} ${coins(m.gold)}, людей: ${m.men}.${m.mate ? ` Старший помощник ${esc(m.mate)} удержал остальных.` : ' Старший помощник мог бы удержать людей, но его у вас нет.'}</p><p class="sub" style="margin-top:8px">Настрой падает от голода, невыплаченного жалованья и долгих переходов. Поднимают его победы, ром, таверны и часовни.</p>`, opts: [{ label: 'Навести порядок', cls: 'btn' }] })));
     on('levelUp', (l) => { this.toast(`Уровень ${l}: новый талант в каюте`, 'good'); this.audio.ui('level'); });
     on('relic', (r) => this.queue(() => this.dialog({ title: 'Реликвия', text: `<b class="au">${r.name}</b><br>${r.text}`, opts: [{ label: 'Забрать', cls: 'btn' }] })));
     on('story', (d, n) => this.queue(() => this.dialog({ title: d.id === 'tut' ? 'Команда готова' : `Готово: ${d.title}`, text: `${d.gold ? `<p>Награда: ${gold(d.gold)} ${coins(d.gold)}, ${d.xp} опыта.</p>` : ''}<p class="lead" style="margin:12px 0 4px"><b class="au">${n.title}</b></p><p>${n.text}</p>${n.end ? '' : `<p style="margin-top:8px"><b>${n.goal}</b></p>`}`, opts: [{ label: 'Вперёд', cls: 'btn' }] })));
-    on('quest', (w, q) => { const m = { accept: ['Контракт принят', ''], done: [`${q.title}: выполнено, +${num(q.reward)}`, 'good'], fail: [`${q.title}: провал. ${q.why || ''}`, 'bad'], abandon: ['Контракт расторгнут', 'bad'], progress: [q.type === 'hunt' ? `${q.title}: ${q.done} из ${q.n}` : 'Точка отмечена', 'good'] }[w]; this.toast(m[0], m[1]); if (w === 'done') this.audio.ui('coin'); });
-    on('elite', (s) => { this.toast(`${s.captain} замечает вас`, 'bad'); this.audio.ui('alarm'); });
-    on('victory', () => this.queue(() => this.dialog({ title: 'Море свободно', text: 'Чёрный Валет пошёл ко дну вместе со своей «Мегерой». О вас сложат не меньше трёх песен, и только одна будет неприличной.', opts: [{ label: 'Продолжить плавание', cls: 'btn' }] })));
-    on('seaEvent', (k) => this.queue(() => this.seaEvent(k)));
+    on('quest', (w, q) => { const m = { accept: ['Контракт принят', ''], done: [`${q.title}: выполнено, +${num(q.reward)}`, 'good'], fail: [`${q.title}: провал. ${q.why || ''}`, 'bad'], abandon: ['Контракт расторгнут', 'bad'], progress: [q.type === 'hunt' ? `${q.title}: ${q.done} из ${q.n}` : q.type === 'survey' ? `Веха отмечена: ${q.pts.filter((a) => a.ok).length} из ${q.pts.length}` : q.title, 'good'] }[w]; if (!m) return; this.toast(m[0], m[1]); if (w === 'done') this.audio.ui('coin'); });
+    on('elite', (e) => { this.toast(`${e.captain} вышел в море. Он отмечен на карте`, 'bad'); this.audio.ui('alarm'); });
+    on('spotted', (t) => { const d = g.map.describe(t); this.toast(`${d.title}: идут на перехват, ${d.power}`, 'bad', 'spot' + t.id); this.audio.ui('alarm'); vibrate([40, 40, 40]); if (this.chart) this.chart.rate = 1; });
+    on('seaNews', (n) => this.toast(n.robbed ? `На горизонте пальба: ${n.win} грабит встречного (${n.lose})` : `На горизонте бой: ${n.lose} идёт ко дну`, '', 'seanews'));
+    on('victory', () => this.queue(() => this.dialog({ title: 'Море свободно', text: 'Чёрный Валет пошёл ко дну вместе со своей «Мегерой». О вас сложат не меньше трёх песен, и только одна будет неприличной. Архипелаг остаётся вашим: торгуйте, воюйте, берите порты.', opts: [{ label: 'Продолжить плавание', cls: 'btn' }] })));
+    on('seaEvent', (k, poi) => this.seaEvent(k, poi));
+    on('digSite', (m) => this.dig(m));
     on('boarded', (s) => { this.toast(`«${s.name}» берёт вас на абордаж!`, 'bad'); this.board(s, true); });
     on('crime', () => vibrate(80));
+    on('tutorial', (t) => this.drawTut(t));
+    on('start', () => { this.tutKey = ''; this.drawTut(g.quests.tut); });
   }
+
   // ————— Каркас —————
   toast(text, kind = '', key = text) {
+    if (this.demo) return;
     const now = performance.now(); if (now - (this.lastToast[key] || -9e9) < 1600) return; this.lastToast[key] = now;
     const t = el(`<div class="toast ${kind}"></div>`); t.textContent = text; t.born = now; this.toasts.append(t); while (this.toasts.children.length > 3) this.toasts.firstChild.remove();
     setTimeout(() => t.classList.add('out'), 2600 + text.length * 22); setTimeout(() => t.remove(), 3100 + text.length * 22);
   }
   // Диалоги не должны перекрывать бой или друг друга
-  queue(f) { (this.q ||= []).push(f); }
-  pump() { if (!this.q || !this.q.length || this.game.defeatT > 0) return; const top = this.stack[this.stack.length - 1]; if (top && top.modal) return; this.q.shift()(); }
-  push(s) { const now = performance.now(); for (const t of [...this.toasts.children]) if (now - t.born > 500) t.remove(); s.node.dataset.scr = '1'; this.stack.push(s); this.root.append(s.node); document.body.classList.add('screen'); this.overlay.aim = null; this.toasts.style.zIndex = 60; s.node.tabIndex = -1; s.node.focus({ preventScroll: true }); return s; }
-  close(s) { const i = this.stack.indexOf(s); if (i < 0) return; this.stack.splice(i, 1); s.node.remove(); s.onClose && s.onClose(); const t = this.stack[this.stack.length - 1]; if (t && t.refresh) t.refresh(); if (!this.stack.length) { document.body.classList.remove('screen'); this.hud && this.hud.refresh(); } }
+  queue(f) { this.q.push(f); }
+  pump() { if (!this.q.length || this.game.defeatT > 0) return; const top = this.stack[this.stack.length - 1]; if (top && top.modal) return; this.q.shift()(); }
+  push(s) { const now = performance.now(); for (const t of [...this.toasts.children]) if (now - t.born > 500) t.remove(); s.node.dataset.scr = '1'; this.stack.push(s); this.root.append(s.node); document.body.classList.add('screen'); this.overlay.aim = null; s.node.tabIndex = -1; s.node.focus({ preventScroll: true }); return s; }
+  #idle() { if (this.stack.length) return; document.body.classList.remove('screen'); if (this.hud) this.hud.refresh(); if (this.chart) { this.chart.dirty = true; this.chart.slow(); if (this.chart.sel) this.chart.card(); } }
+  close(s) { const i = this.stack.indexOf(s); if (i < 0) return; this.stack.splice(i, 1); s.node.remove(); s.onClose && s.onClose(); const t = this.stack[this.stack.length - 1]; if (t && t.refresh) t.refresh(); this.#idle(); }
   back() { const t = this.stack[this.stack.length - 1]; if (t && !t.sticky) this.close(t); }
-  closeAll() { while (this.stack.length) { const s = this.stack.pop(); s.node.remove(); s.onClose && s.onClose(); } document.body.classList.remove('screen'); this.hud && this.hud.refresh(); }
+  closeAll() { while (this.stack.length) { const s = this.stack.pop(); s.node.remove(); s.onClose && s.onClose(); } this.#idle(); }
+  closeAllTo(s) { while (this.stack.length && this.stack.includes(s)) this.close(this.stack[this.stack.length - 1]); }
   get paused() { return this.stack.length > 0; }
-  open(what, o = {}) { if (what === 'map') this.openMap(o); else if (what === 'cabin') this.openCabin(o); }
+  open(what, o = {}) { if (what === 'cabin') this.openCabin(o); }
 
   // Экран с вкладками. tabs: [{id, name, icon, draw(), act?, input?}]
   sheet({ title, sub, tabs, tab, onClose, closeLabel = 'Закрыть' }) {
     const node = el(`<section class="scr ${tabs.length < 2 ? 'notabs' : ''}"><header><h2></h2><span class="money">${icon('coin')}<b></b></span><button class="x" data-a="close" aria-label="${closeLabel}">${icon('close')}</button></header>${tabs.length > 1 ? '<nav class="tabs"></nav>' : ''}<div class="body"></div></section>`);
-    const s = { node, tab: tab || tabs[0].id, onClose, states: {}, get state() { return (this.states[this.tab] ||= {}); } }, body = $('.body', node);
+    const s = { node, tab: tabs.some((t) => t.id === tab) ? tab : tabs[0].id, onClose, states: {}, get state() { return (this.states[this.tab] ||= {}); } }, body = $('.body', node);
     const cur = () => tabs.find((t) => t.id === s.tab) || tabs[0];
     s.refresh = () => { $('h2', node).innerHTML = `${esc(typeof title === 'function' ? title() : title)}${sub ? `<small>${sub()}</small>` : ''}`; $('.money b', node).textContent = num(this.g.profile.gold); const nav = $('.tabs', node); if (nav) nav.innerHTML = tabs.map((t) => `<button data-a="tab:${t.id}" class="${t.id === s.tab ? 'on' : ''}">${icon(t.icon)}${t.name}</button>`).join(''); const y = body.scrollTop; body.innerHTML = cur().draw(s); body.scrollTop = y; const sel = s.reveal && $('.card.sel', body); s.reveal = false; if (sel) sel.scrollIntoView({ block: 'nearest' }); };
-    s.act = (a, r, b) => { if (a === 'tab') { s.tab = r[0]; s.refresh(); body.scrollTop = 0; const on = $('.tabs .on', node); on && on.scrollIntoView({ inline: 'center', block: 'nearest' }); return; } const res = cur().act && cur().act(a, r, s, b); this.say(res); s.refresh(); };
+    s.go = (id) => { if (!tabs.some((t) => t.id === id)) return; s.tab = id; s.refresh(); body.scrollTop = 0; const on = $('.tabs .on', node); on && on.scrollIntoView({ inline: 'center', block: 'nearest' }); };
+    s.act = (a, r, b) => { if (a === 'tab') return s.go(r[0]); const res = cur().act && cur().act(a, r, s, b); this.say(res); if (this.stack.includes(s)) s.refresh(); };
     s.input = (t) => cur().input && cur().input(t, s, body);
     this.push(s); s.refresh(); return s;
   }
   say(r) { if (!r) return; if (r.ok === false) { if (r.msg) this.toast(r.msg, 'bad'); this.audio.ui('deny'); } else if (r.ok) { if (r.msg) this.toast(r.msg, 'good'); this.audio.ui('coin'); } }
-  dialog({ title, text, opts, big, onPick, sticky }) {
-    const node = el(`<div class="modal"><div class="dlg ${big ? 'big' : ''}" role="dialog"><h2>${title}</h2><div>${text}</div><div class="btns">${opts.map((o, i) => `<button class="${o.cls || 'btn alt'}" data-a="o:${i}">${o.label}</button>`).join('')}</div></div></div>`);
+  // opts: [{label, cls, fn, off, note}]; col — кнопки столбиком
+  dialog({ title, text, opts, big, onPick, sticky, col }) {
+    const node = el(`<div class="modal"><div class="dlg ${big ? 'big' : ''}" role="dialog"><h2>${title}</h2><div>${text}</div><div class="btns ${col ? 'col' : ''}">${opts.map((o, i) => `<button class="${o.cls || 'btn alt'} ${o.off ? 'no' : ''}" data-a="o:${i}" ${o.off ? 'disabled' : ''}><span>${o.label}${o.note ? `<small>${o.note}</small>` : ''}</span></button>`).join('')}</div></div></div>`);
     const s = { node, modal: true, sticky: sticky ?? opts.length > 1, act: (a, r) => { const o = opts[+r[0]]; this.close(s); o.fn && o.fn(); onPick && onPick(o, +r[0]); } };
     return this.push(s);
   }
@@ -89,29 +89,39 @@ export class UI {
     const f = Math.round(e.fog * 20) / 20, s = Math.round(e.storm * 20) / 20, n = Math.round((1 - e.daylight) * 20) / 20, k = `${f}|${s}|${n}`; if (k === this.veilKey) return; this.veilKey = k;
     this.veilEl.style.background = [f > 0.05 ? `radial-gradient(ellipse 60% 52% at 50% 50%,rgba(203,219,220,${0.12 * f}),rgba(203,219,220,${0.94 * f}) 100%)` : '', s > 0.05 ? `radial-gradient(ellipse 75% 70% at 50% 50%,rgba(20,34,44,${0.1 * s}),rgba(14,24,34,${0.72 * s}) 100%)` : '', n > 0.05 ? `radial-gradient(ellipse 72% 66% at 50% 50%,rgba(8,16,44,${0.04 * n}),rgba(6,12,36,${0.55 * n}) 100%)` : ''].filter(Boolean).join(',');
   }
+  // Подсказка обучения: общая для боя и карты
+  drawTut(t) {
+    const e = this.tutEl, g = this.game, show = !!t && !this.demo && g.ready, key = show ? `${t.step}|${g.mode}` : '';
+    if (key === this.tutKey) return; this.tutKey = key;
+    for (const x of document.querySelectorAll('#hud .hl')) x.classList.remove('hl');
+    e.hidden = !show; if (!show) return;
+    const x = TUTORIAL_TEXT[t.step]; e.innerHTML = `<h3>${x.title}</h3><p>${x.text}</p><button>Пропустить</button>`;
+    const hl = { stick: '#stick', sails: '#sails', fire: '#fire' }[x.hl], n = hl && $(hl); if (n) n.classList.add('hl');
+  }
 
   // ————— Титул и новая игра —————
   title({ hasSave, onContinue, onNew }) {
-    const node = el(`<div id="title"><div><h1>Порох<br>и Соль</h1><p class="sub">Архипелаг, четыре короны и один пират, который мешает всем. Паруса, пушки и торговля.</p>${store.ok ? '' : '<p class="sub au">Браузер не даёт сохранять игру. Код сохранения есть в настройках, скопируйте его перед выходом.</p>'}</div><div class="acts">${hasSave ? '<button class="btn" data-a="cont">Продолжить плавание</button><button class="btn alt" data-a="new">Новая игра</button>' : '<button class="btn" data-a="new">Выйти в море</button>'}<button class="btn alt" data-a="set">${icon('gear')}Настройки</button></div></div>`);
+    const node = el(`<div id="title"><div><h1>Порох<br>и Соль</h1><p class="sub">Архипелаг, четыре короны и один пират, который мешает всем. Ведите эскадру по карте, торгуйте, нанимайте офицеров и принимайте бой под парусами.</p>${store.ok ? '' : '<p class="sub au">Браузер не даёт сохранять игру. Код сохранения есть в настройках, скопируйте его перед выходом.</p>'}</div><div class="acts">${hasSave ? '<button class="btn" data-a="cont">Продолжить плавание</button><button class="btn alt" data-a="new">Новая игра</button>' : '<button class="btn" data-a="new">Выйти в море</button>'}<button class="btn alt" data-a="set">${icon('gear')}Настройки</button></div></div>`);
     const s = { node, sticky: true, act: (a) => { if (a === 'cont') { this.close(s); onContinue(); } else if (a === 'set') this.settings(); else this.newGame((o) => { this.close(s); onNew(o); }, hasSave); } };
     this.push(s);
   }
   newGame(cb, hasSave) {
     const st = { nation: 'england', difficulty: 'normal', name: '' };
-    const draw = () => `${hasSave ? '<p class="lead">Текущее сохранение будет заменено.</p>' : ''}<div class="cl"><label>Имя капитана<input type="text" id="cname" maxlength="18" placeholder="Капитан Соль" value="${esc(st.name)}" autocomplete="off"></label><h3>Сложность</h3><div class="seg">${Object.entries(DIFFICULTIES).map(([k, d]) => `<button data-a="d:${k}" class="${st.difficulty === k ? 'on' : ''}">${d.name}</button>`).join('')}</div></div><div class="cl"><h3>Флаг</h3><div class="nat">${CROWNS.map((n) => `<button data-a="n:${n}" class="${st.nation === n ? 'on' : ''}">${flag(n)}${NATIONS[n].name}</button>`).join('')}</div><p class="sub" style="margin-top:8px">Решает, где ваш дом и кто вам не рад. Торговать можно со всеми.</p><button class="btn wide" data-a="go">${icon('anchor')}Поднять якорь</button></div>`;
+    const draw = () => `${hasSave ? '<p class="lead">Текущее сохранение будет заменено.</p>' : ''}<div class="cl"><label>Имя капитана<input type="text" id="cname" maxlength="18" placeholder="Капитан Соль" value="${esc(st.name)}" autocomplete="off"></label><h3>Сложность</h3><div class="seg">${Object.entries(DIFFICULTIES).map(([k, d]) => `<button data-a="d:${k}" class="${st.difficulty === k ? 'on' : ''}">${d.name}</button>`).join('')}</div></div><div class="cl"><h3>Флаг</h3><div class="nat">${CROWNS.map((n) => `<button data-a="n:${n}" class="${st.nation === n ? 'on' : ''}">${flag(n)}${NATIONS[n].name}</button>`).join('')}</div><p class="sub" style="margin-top:8px"><b>${NATION_TRAITS[st.nation].title}.</b> ${NATION_TRAITS[st.nation].perk}. ${NATION_TRAITS[st.nation].lore}</p><button class="btn wide" data-a="go">${icon('anchor')}Поднять якорь</button></div>`;
     const node = el('<div class="modal"><div class="dlg two"><h2>Новый капитан</h2><div class="in"></div></div></div>'), paint = () => { $('.in', node).innerHTML = draw(); };
     const s = { node, modal: true, act: (a, r) => { const i = $('#cname', node); if (i) st.name = i.value; if (a === 'n') st.nation = r[0]; else if (a === 'd') st.difficulty = r[0]; else if (a === 'go') { this.close(s); cb({ ...st, name: st.name.trim() || 'Капитан Соль' }); return; } paint(); } };
     node.addEventListener('click', (e) => { if (e.target === node) this.close(s); });
     paint(); this.push(s);
   }
   settings() {
-    const o = this.opts, g = this.g, row = (k, name, vals) => `<div><h3>${name}</h3><div class="seg">${vals.map(([v, t]) => `<button data-a="s:${k}:${v}" class="${String(o[k]) === String(v) ? 'on' : ''}">${t}</button>`).join('')}</div></div>`;
-    const draw = () => `${row('sound', 'Звук', [[0, 'Выкл'], [0.5, 'Тише'], [1, 'Громко']])}${row('music', 'Музыка', [[0, 'Выкл'], [0.5, 'Тише'], [1, 'Громко']])}${row('quality', 'Графика', [[0, 'Быстро'], [1, 'Обычно'], [2, 'С тенями']])}${row('shake', 'Тряска камеры', [[0, 'Выкл'], [1, 'Вкл']])}<div class="btns">${g.ready ? '<button class="btn alt" data-a="exp">Код сохранения</button>' : ''}<button class="btn alt" data-a="imp">Загрузить код</button>${g.ready ? '<button class="btn alt" data-a="menu">Сохранить и в меню</button>' : ''}</div><button class="btn wide" data-a="close" style="margin-top:10px">Готово</button>`;
+    const o = this.opts, g = this.g, live = g.ready && !this.demo, row = (k, name, vals) => `<div><h3>${name}</h3><div class="seg">${vals.map(([v, t]) => `<button data-a="s:${k}:${v}" class="${String(o[k]) === String(v) ? 'on' : ''}">${t}</button>`).join('')}</div></div>`;
+    const draw = () => `${row('sound', 'Звук', [[0, 'Выкл'], [0.5, 'Тише'], [1, 'Громко']])}${row('music', 'Музыка', [[0, 'Выкл'], [0.5, 'Тише'], [1, 'Громко']])}${row('quality', 'Графика боя', [[0, 'Быстро'], [1, 'Обычно'], [2, 'С тенями']])}${row('shake', 'Тряска камеры', [[0, 'Выкл'], [1, 'Вкл']])}<div class="btns">${live ? '<button class="btn alt" data-a="exp">Код сохранения</button>' : ''}<button class="btn alt" data-a="imp">Загрузить код</button>${live ? '<button class="btn alt" data-a="menu">Сохранить и в меню</button>' : ''}</div><button class="btn wide" data-a="close" style="margin-top:10px">Готово</button>`;
     const node = el('<div class="modal"><div class="dlg two"><h2>Настройки</h2><div class="in"></div></div></div>'), paint = () => { $('.in', node).innerHTML = draw(); };
-    const s = { node, modal: true, act: (a, r) => { if (a === 's') { o[r[0]] = +r[1]; this.applyOpts(r[0]); } else if (a === 'exp') this.exportSave(); else if (a === 'imp') this.importSave(); else if (a === 'menu') { this.save(); location.reload(); return; } paint(); } };
+    const s = { node, modal: true, act: (a, r) => { if (a === 's') { o[r[0]] = +r[1]; this.applyOpts(r[0]); } else if (a === 'exp') this.exportSave(); else if (a === 'imp') this.importSave(); else if (a === 'menu') { if (g.mode !== 'map') return this.toast('Посреди боя не сохраниться. Сначала завершите его', 'bad'); this.save(); location.reload(); return; } paint(); } };
     paint(); this.push(s);
   }
   exportSave() {
+    if (this.g.mode !== 'map') return this.toast('Посреди боя не сохраниться. Сначала завершите его', 'bad');
     const code = btoa(unescape(encodeURIComponent(this.g.save())));
     const node = el(`<div class="modal"><div class="dlg"><h2>Код сохранения</h2><p>Скопируйте и вставьте на другом устройстве.</p><textarea rows="5" readonly style="margin:10px 0"></textarea><div class="btns"><button class="btn" data-a="copy">Скопировать</button><button class="btn alt" data-a="close">Закрыть</button></div></div></div>`), ta = $('textarea', node); ta.value = code;
     this.push({ node, modal: true, act: async () => { try { await navigator.clipboard.writeText(code); this.toast('Скопировано', 'good'); } catch { ta.select(); this.toast('Выделено — скопируйте вручную'); } } });
@@ -121,201 +131,64 @@ export class UI {
     this.push({ node, modal: true, act: () => { try { const j = decodeURIComponent(escape(atob($('textarea', node).value.trim()))), d = JSON.parse(j); if (!d.squad || !d.profile) throw 0; store.set(this.saveKey, j); this.noSave = true; location.reload(); } catch { this.toast('Код повреждён', 'bad'); } } });
   }
 
-  // ————— Каюта: корабль, капитан, журнал, отношения —————
-  openCabin({ tab = 'ship' } = {}) {
-    const g = this.g, p = g.profile;
-    const ship = { id: 'ship', name: 'Корабль', icon: 'ship', draw: (s) => {
-      const i = clamp(s.state.i ?? g.squad.indexOf(g.player), 0, g.squad.length - 1), x = g.squad[i], all = g.squadCargo(), cap = g.squad.reduce((a, q) => a + q.stats.cargo, 0), used = g.squad.reduce((a, q) => a + q.cargoUsed, 0);
-      return `${g.squad.length > 1 ? `<div class="chips">${g.squad.map((q, k) => `<button data-a="i:${k}" class="${k === i ? 'on' : ''}">${q === g.player ? icon('helm') : ''}${esc(q.name)}</button>`).join('')}</div>` : ''}
-      <div class="card"><div class="rowx"><div class="grow"><h3 style="margin:0">«${esc(x.name)}»</h3><small>${x.cls.name}, класс ${x.cls.tier} · ${GUN_KINDS[x.guns.kind].name.toLowerCase()} ${x.guns.cal} ф.</small></div>${x !== g.player ? `<button class="btn alt" data-a="helm:${i}">К штурвалу</button>` : ''}</div>
-      <div class="stats"><div class="stat">Корпус<b>${num(x.hull)} / ${num(x.stats.hull)}</b>${bar(x.hull / x.stats.hull, '#5fc08a')}</div><div class="stat">Паруса<b>${num(x.sails)} / ${num(x.stats.sails)}</b>${bar(x.sails / x.stats.sails, '#f7eeda')}</div><div class="stat">Команда<b>${Math.round(x.crew)} / ${x.stats.crew}</b>${bar(x.crew / x.stats.crew, '#f4c04a')}</div></div>${statGrid(withBroad(x.stats))}
-      ${Object.keys(x.mods).filter((m) => x.mods[m]).length ? `<div class="stats">${Object.keys(x.mods).filter((m) => x.mods[m]).map((m) => `<div class="stat">${MODULES[m].name}<b style="padding-top:6px">${pips(x.mods[m], MODULES[m].max)}</b></div>`).join('')}</div>` : ''}</div>
-      <h3>Трюм${g.squad.length > 1 ? ' эскадры' : ''}: ${used} из ${cap}</h3>${bar(used / cap, '#67b6dd')}<div class="list" style="margin-top:8px">${Object.keys(all).map((k) => `<div class="card rowx"><span class="ic">${goodIcon(k)}</span><div class="grow"><b>${GOODS[k].name}</b><small>${all[k]} шт.${g.sealedCount(k) ? `, из них ${Math.min(all[k], g.sealedCount(k))} по контракту` : ''}</small></div><button class="btn alt" data-a="dump:${k}">За борт 10</button></div>`).join('') || '<p class="lead">Пусто. Самое время что-нибудь купить или отобрать.</p>'}</div>
-      <h3>Припасы</h3><div class="stats"><div class="stat">Ремкомплекты<b>${p.items.repair || 0}</b></div><div class="stat">Пороховые бочки<b>${p.items.keg || 0}</b></div>${AMMO_LIST.slice(1).map((a) => `<div class="stat">${AMMO[a].name}<b>${p.ammo[a] || 0}</b></div>`).join('')}</div>`;
-    }, act: (a, r, s) => { if (a === 'i') s.state.i = +r[0]; else if (a === 'helm') g.takeHelm(+r[0], true); else if (a === 'dump') g.dumpCargo(r[0], 10); } };
-    const cap = { id: 'cap', name: 'Капитан', icon: 'star', draw: () => {
-      const need = xpForLevel(p.level), top = p.level >= MAX_LEVEL;
-      return `<div class="card"><div class="rowx">${flag(p.nation)}<div class="grow"><h3 style="margin:0">${esc(p.name)}</h3><small>Уровень ${p.level}${top ? ', выше некуда' : ` · ${num(p.xp)} из ${num(need)} опыта`}</small></div>${p.points ? `<b class="au">${p.points} ${plural(p.points, 'талант', 'таланта', 'талантов')}</b>` : ''}</div>${bar(top ? 1 : p.xp / need, '#f4c04a')}</div>
-      <h3>Таланты</h3><div class="perk">${Object.values(PERKS).map((b) => `<div class="col"><h3>${b.name}</h3>${b.list.map((x) => `<button data-a="perk:${x.id}" class="${p.perks.includes(x.id) ? 'have' : g.canTakePerk(x.id) ? 'can' : ''}"><b>${x.name}</b>${x.text}</button>`).join('')}</div>`).join('')}</div>
-      <h3>Офицеры</h3><div class="list">${Object.values(OFFICERS).map((o) => { const h = p.officers[o.id]; return `<div class="card rowx"><span class="ic">${icon(o.icon)}</span><div class="grow"><b>${o.name}${h ? `: ${esc(h.name)}` : ''}</b><small>${h ? o.text(h.level) : 'Место свободно. Ищите в тавернах'}</small></div>${h ? pips(h.level, 3) : ''}</div>`; }).join('')}</div>
-      <h3>Реликвии</h3><p class="lead">Носить можно две. Их находят в кладах и снимают с легендарных капитанов.</p><div class="list">${p.relics.map((r) => `<button class="card rowx ${p.relicsOn.includes(r) ? 'sel' : ''}" data-a="relic:${r}"><span class="ic">${icon('chest')}</span><span class="grow"><b>${RELICS[r].name}</b><small>${RELICS[r].text}</small></span><small>${p.relicsOn.includes(r) ? 'Надета' : 'Надеть'}</small></button>`).join('') || '<p class="sub">Пока ни одной.</p>'}</div>
-      <h3>Послужной список</h3><div class="stats">${[['Потоплено', p.stats.sunk], ['Захвачено', p.stats.captured], ['Контрактов', p.stats.contracts], ['Кладов', p.stats.treasure], ['Торговая прибыль', p.stats.profit], ['Пройдено, миль', p.stats.dist / 1852], ['Дней в море', g.day], ['Крушений', p.stats.defeats]].map(([a, b]) => `<div class="stat">${a}<b>${num(b)}</b></div>`).join('')}</div>`;
-    }, act: (a, r) => { if (a === 'perk') { if (g.takePerk(r[0])) { this.audio.ui('level'); return { ok: true, msg: 'Талант изучен' }; } return { ok: false, msg: p.perks.includes(r[0]) ? 'Уже изучен' : p.points ? 'Сначала предыдущая ступень' : 'Нужен новый уровень' }; } if (a === 'relic') g.toggleRelic(r[0]); } };
-    const journal = { id: 'journal', name: 'Журнал', icon: 'scroll', draw: () => {
-      const st = g.quests.story, list = p.contracts;
-      return `<div class="card ${p.tracked === 'story' ? 'sel' : ''}"><h3 style="margin:0 0 4px">${st.title}</h3><p>${st.text}</p>${st.end ? '' : `<p class="au" style="margin-top:8px"><b>${st.goal}</b></p><div class="btns"><button class="btn ${p.tracked === 'story' ? 'alt' : ''}" data-a="tr:story">${p.tracked === 'story' ? 'Отслеживается' : 'Отслеживать'}</button>${g.docked ? '' : '<button class="btn alt" data-a="go:story">Проложить курс</button>'}</div>`}</div>
-      <h3>Контракты: ${list.length} из ${MAX_CONTRACTS}</h3><div class="list">${list.map((q) => this.contractCard(q, `<div class="btns"><button class="btn ${p.tracked === q.id ? 'alt' : ''}" data-a="tr:${q.id}">${p.tracked === q.id ? 'Отслеживается' : 'Отслеживать'}</button>${g.docked ? '' : `<button class="btn alt" data-a="go:${q.id}">Курс</button>`}<button class="btn alt" data-a="drop:${q.id}">Отказаться</button></div>`, p.tracked === q.id)).join('') || '<p class="lead">Ни одного. Загляните к губернатору любого порта.</p>'}</div>
-      ${p.maps.length ? `<h3>Карты кладов</h3><div class="list">${p.maps.map((m, i) => `<div class="card rowx"><span class="ic">${icon('chest')}</span><div class="grow"><b>Остров под крестиком</b><small>${num(dist(m.x, m.z, g.player.x, g.player.z))} м отсюда</small></div>${g.docked ? '' : `<button class="btn alt" data-a="dig:${i}">Курс</button>`}</div>`).join('')}</div>` : ''}
-      <h3>Путь капитана</h3><div class="list">${STORY.slice(0, p.story + 1).reverse().slice(0, 12).map((s, i) => `<div class="rowx" style="color:${i ? 'var(--dim)' : 'inherit'}">${icon(i ? 'check' : 'flag')}<span>${s.title}</span></div>`).join('')}</div>`;
-    }, act: (a, r, s) => {
-      if (a === 'tr') p.tracked = r[0]; else if (a === 'drop') g.quests.abandon(r.join(':'));
-      else if (a === 'go' || a === 'dig') { const m = a === 'dig' ? p.maps[+r[0]] : g.quests.marker(r[0]); if (!m) return { ok: false, msg: 'Точного места нет' }; if (a === 'go') p.tracked = r[0]; const pt = g.world.ports.find((q) => dist(q.dockX, q.dockZ, m.x, m.z) < 5); if (g.sailTo(m.x, m.z, pt || null)) this.closeAllTo(s); }
-    } };
-    const rep = { id: 'rep', name: 'Державы', icon: 'flag', draw: () => `<p class="lead">Ниже −30 флаг вас атакует. Звание даёт скидки на верфях, а лучшие корабли продают только своим.</p><div class="list">${[...CROWNS, 'pirates'].map((n) => { const v = p.rep[n], r = n === 'pirates' ? { name: v >= 20 ? 'Свой человек' : 'Добыча' } : rankFor(v), next = RANKS.find((q) => q.rep > v); return `<div class="card"><div class="rowx">${flag(n)}<div class="grow"><b>${NATIONS[n].name}</b><small>${r.name}${n !== 'pirates' && next ? ` · до звания «${next.name}» ${Math.ceil(next.rep - v)}` : ''}${n === 'pirates' ? ' · с 20 пираты не нападают' : ''}</small></div><b class="${v < 0 ? 'bad' : 'good'}">${v > 0 ? '+' : ''}${Math.round(v)}</b></div><div class="repb"><i style="${v < 0 ? `right:50%;width:${-v / 2}%;background:var(--red)` : `left:50%;width:${v / 2}%;background:var(--green)`}"></i></div></div>`; }).join('')}</div><h3>Войны</h3><div class="list">${p.wars.map((w) => { const [a, b] = w.split('|'); return `<div class="card rowx">${flag(a)}<b class="grow" style="text-align:center">${NATIONS[a].name} против ${NATIONS[b].gen}</b>${flag(b)}</div>`; }).join('')}</div><p class="sub" style="margin-top:8px">Потопив врага одной короны, вы понравитесь её противнику.</p>` };
-    const sys = { id: 'sys', name: 'Ещё', icon: 'gear', draw: () => `<div class="list"><button class="btn alt wide" data-a="set">${icon('gear')}Настройки и сохранение</button>${g.docked ? '' : `<button class="btn alt wide" data-a="map">${icon('map')}Карта архипелага</button>`}</div><h3>Как играть</h3><div class="card">
-      <p><b>Ветер.</b> Быстрее всего идти, когда он дует в борт или сзади. Прямо против ветра корабль почти стоит. Косые паруса (шлюп, люггер, шебека) терпимее к встречному ветру, прямые сильнее на попутном.</p><p><b>Бой.</b> Пушки стоят по бортам, сектор подсвечен на воде. Удержание «Огня» сужает разброс, протяжка вносит поправку. Залп вдоль корпуса в нос или корму сильнее на треть.</p><p><b>Снаряды.</b> Ядра ломают корпус, книппели рвут паруса, картечь косит команду, брандскугели поджигают.</p><p><b>Абордаж.</b> Подойдите вплотную на малой скорости. Корабль можно забрать себе, продать или отпустить.</p><p><b>Качка.</b> В шторм корабль кренится, и прицел гуляет. Полные паруса в шторм рвутся.</p><p><b>Клавиатура.</b> A и D — руль, W и S — паруса, пробел — огонь, 1–4 — снаряды, R — ремонт, Q — бочка, Tab — цель, E — действие, M — карта.</p></div>`, act: (a, r, s) => { if (a === 'set') this.settings(); else if (a === 'map') { this.close(s); this.openMap(); } } };
-    return this.sheet({ title: 'Каюта', tabs: [ship, cap, journal, rep, sys], tab });
+  // ————— Встречи в море —————
+  encounter(h, note = '') {
+    const g = this.g; if (!h || !h.token || h.token.gone || g.map.hold !== h) return;
+    const i = g.meet.info(h), t = h.token;
+    const opts = i.options.map((o) => ({ label: esc(o.label), note: o.note ? esc(o.note) : '', off: o.off, cls: o.kind === 'danger' ? 'btn red' : o.id === 'leave' ? 'btn alt' : o.id === 'news' ? 'btn alt' : 'btn', fn: () => {
+      const r = g.meet.choose(h, o.id);
+      if (r.battle) return;
+      if (r.again) return this.encounter(h, r.text || '');
+      if (r.text) this.dialog({ title: esc(i.title), text: `<p>${esc(r.text)}</p>`, opts: [{ label: 'Дальше', cls: 'btn' }] });
+    } }));
+    this.dialog({ title: `<span class="rowx">${flag(i.nation)}<span>${esc(i.title)}</span></span>`, text: `${note ? `<p class="tell">${esc(note)}</p>` : ''}<p>${esc(i.text)}</p>`, opts, sticky: true, col: true, big: opts.length > 3 });
   }
-  closeAllTo(s) { while (this.stack.length && this.stack.includes(s)) this.close(this.stack[this.stack.length - 1]); }
-  contractCard(q, foot = '', sel) {
-    const g = this.g, left = q.deadline ? q.deadline - g.now : q.days, ic = { deliver: 'crate', bring: 'scale', bounty: 'skull', escort: 'shield', passenger: 'hourglass', hunt: 'cannon', survey: 'anchor' }[q.type];
-    return `<div class="card ${sel ? 'sel' : ''}"><div class="rowx"><span class="ic">${icon(ic)}</span><div class="grow"><b>${esc(q.title)}</b><small>${[left ? `${Math.max(1, Math.ceil(left))} ${plural(Math.ceil(left), 'день', 'дня', 'дней')}` : q.seconds ? `${Math.ceil((q.left ?? q.seconds) / 60)} мин` : '', q.to && q.to !== q.from ? `${num(dist(PORT_BY_ID[q.from].x, PORT_BY_ID[q.from].z, PORT_BY_ID[q.to].x, PORT_BY_ID[q.to].z))} м` : '', NATIONS[q.nation].name].filter(Boolean).join(' · ')}</small></div><b class="au">${num(q.reward)}</b></div><p class="sub" style="margin-top:6px">${esc(q.text)}</p>${foot}</div>`;
+  battleSummary(sum, b) {
+    const g = this.g, port = sum.siege && g.world.portById[sum.siege], next = () => { if (port) this.portBlocked(port, g.portStatus(port)); };
+    const dull = !sum.fought && !sum.sunk && !sum.captured && !sum.shipsLost && !sum.gold && !Object.keys(sum.goods || {}).length;
+    if (sum.result === 'tutorial' || dull) return next();
+    const title = sum.result === 'won' ? (port ? 'Форт пал' : 'Победа') : sum.result === 'fled' ? 'Ушли от боя' : 'Бой окончен', rows = [];
+    if (sum.sunk) rows.push(['Потоплено', sum.sunk]); if (sum.captured) rows.push(['Взято на абордаж', sum.captured]); if (sum.escaped) rows.push(['Ушло за горизонт', sum.escaped]);
+    if (sum.gold) rows.push([sum.gold > 0 ? 'Добыча, монет' : 'Потрачено, монет', `<span class="${sum.gold > 0 ? 'au' : 'bad'}">${num(Math.abs(sum.gold))}</span>`]);
+    if (sum.shipsLost) rows.push(['Потеряно кораблей', `<span class="bad">${sum.shipsLost}</span>`]);
+    if (sum.crewLost) rows.push(['Выбыло из команды', `${sum.crewLost}${sum.wounded ? `, раненых ${sum.wounded}` : ''}`]);
+    const gs = goodsLine(sum.goods || {}), mood = sum.morale > 0 ? '<span class="good">Команда воодушевлена</span>' : sum.morale < 0 ? '<span class="bad">Команда пала духом</span>' : '';
+    this.audio.ui(sum.result === 'won' ? 'level' : 'click');
+    this.dialog({ title, text: `${sum.names && sum.names.length ? `<p class="sub">${esc(sum.names.slice(0, 5).map((n) => `«${n}»`).join(', '))}</p>` : ''}<div class="stats one" style="margin:10px 0">${rows.map(([a, v]) => `<div class="stat">${a}<b>${v}</b></div>`).join('')}</div>${gs ? `<p>В трюм поднято: ${gs}.</p>` : ''}${mood ? `<p style="margin-top:6px">${mood}${sum.wounded ? '. Раненые вернутся в строй через несколько дней, быстрее — с врачом или в госпитале' : ''}.</p>` : ''}`, opts: [{ label: port ? 'К порту' : 'На карту', cls: 'btn', fn: next }] });
   }
-
-  // ————— Порт —————
-  tryPort(p) {
-    if (!p) return;
-    const g = this.g, st = g.portStatus(p), n = NATIONS[p.nation];
+  // Порт не пускает: враждебен, закрыт после набега или форт подавлен
+  portBlocked(p, st) {
+    const g = this.g, n = NATIONS[p.nation], fort = g.fortOf(p);
     if (st === 'open') return g.enterPort(p);
-    if (st === 'closed') return this.toast('Порт закрыт: жители ещё не простили прошлый визит', 'bad');
-    if (st === 'raid') return this.dialog({ title: p.name, text: 'Форт молчит, гарнизон бежал. Город ваш, но держава этого не забудет (−30 к отношению), а порт закроется на четыре дня.', opts: [{ label: 'Взять добычу', cls: 'btn red', fn: () => { const r = g.raidPort(p); this.dialog({ title: 'Добыча', text: `<p>${gold(r.gold)} ${coins(r.gold)}${Object.keys(r.goods).map((k) => `, ${GOODS[k].name.toLowerCase()} ×${r.goods[k]}`).join('')}.</p><p>Потери команды: ${r.crew}.</p>`, opts: [{ label: 'Уходим', cls: 'btn' }] }); } }, { label: 'Уйти' }] });
+    if (st === 'closed') return this.dialog({ title: p.name, text: `Порт закрыт: жители ещё не простили прошлый визит. Ворота откроют через ${Math.max(1, Math.ceil(g.eco.ports[p.id].closed - g.now))} дн.`, opts: [{ label: 'Понятно', cls: 'btn' }] });
+    if (st === 'raid') {
+      const cap = g.canCapture(p), me = NATIONS[g.profile.nation];
+      return this.dialog({ title: p.name, sticky: true, col: true, text: `<p>Форт молчит, гарнизон бежал. Город в вашей власти.</p><p class="sub" style="margin-top:8px">${cap ? `Можно поднять над фортом флаг ${me.gen}: порт сменит хозяина, вам достанется его казна, а ${me.name} это оценит.` : p.kind === 'capital' || p.kind === 'free' ? 'Такой город не удержать: его можно только разграбить.' : `Забрать порт себе можно у пиратов или у державы, с которой воюет ${me.name}.`} Грабёж даёт больше золота и товары со складов, но ${n.name} этого не простит (−30), а порт закроется на пятнадцать дней.</p>`, opts: [
+        ...(cap ? [{ label: `Поднять флаг ${me.gen}`, cls: 'btn', fn: () => { const r = g.capturePort(p); if (!r) return; this.audio.ui('level'); this.dialog({ title: 'Порт взят', text: `<p>Над фортом ваш флаг. ${p.name} теперь принадлежит ${me.gen}.</p><p>Казна порта: ${gold(r.gold)} ${coins(r.gold)}. Потери команды: ${r.crew}.</p>`, opts: [{ label: 'Войти в порт', cls: 'btn', fn: () => g.arriveAt(p) }, { label: 'На карту' }] }); } }] : []),
+        { label: 'Разграбить город', cls: 'btn red', fn: () => { const r = g.raidPort(p), gs = goodsLine(r.goods); this.audio.ui('coin'); this.dialog({ title: 'Добыча', text: `<p>${gold(r.gold)} ${coins(r.gold)}${gs ? `, ${gs}` : ''}.</p><p>Потери команды: ${r.crew}.</p>`, opts: [{ label: 'Уходим', cls: 'btn' }] }); } },
+        { label: 'Уйти', cls: 'btn alt' }] });
+    }
     const c = g.port.bribeCost(p.id);
-    this.dialog({ title: p.name, text: `${n.name} не пускает вас в гавань. Начальник порта готов смотреть в другую сторону за ${gold(c)} ${coins(c)}.`, opts: [{ label: `Заплатить ${num(c)}`, cls: 'btn', fn: () => { if (g.profile.gold < c) return this.toast('Не хватает денег', 'bad'); g.addGold(-c); g.enterPort(p); } }, { label: 'Уйти' }] });
+    this.dialog({ title: p.name, sticky: true, col: true, text: `${n.name} не пускает вас в гавань. Комендант готов смотреть в другую сторону за ${gold(c)} ${coins(c)}.`, opts: [
+      { label: `Заплатить ${num(c)}`, cls: 'btn', off: g.profile.gold < c, fn: () => this.say(g.port.bribeEntry(p.id)) },
+      ...(fort && fort.hp > 0 ? [{ label: 'Штурмовать форт', cls: 'btn red', fn: () => this.siege(p) }] : []),
+      { label: 'Уйти', cls: 'btn alt' }] });
   }
-  openPort(p) {
-    const g = this.g, sv = servicesOf(p), P = g.port, all = [];
-    all.push({ id: 'hub', name: 'Порт', icon: 'anchor', ...this.tabHub(p) });
-    all.push({ id: 'market', name: 'Рынок', icon: 'scale', ...this.tabMarket(p) });
-    if (sv.factory) all.push({ id: 'factory', name: 'Фактория', icon: 'house', ...this.tabFactory(p) });
-    if (sv.workshop) all.push({ id: 'shop', name: 'Мастерская', icon: 'hammer', ...this.tabWorkshop(p) });
-    if (sv.shipyard) all.push({ id: 'yard', name: 'Верфь', icon: 'ship', ...this.tabYard(p) });
-    if (sv.tavern) all.push({ id: 'tavern', name: 'Таверна', icon: 'mug', ...this.tabTavern(p) });
-    if (sv.governor) all.push({ id: 'gov', name: p.nation === 'pirates' ? 'Совет' : 'Губернатор', icon: 'hall', ...this.tabGov(p) });
-    void P; this.save && this.save();
-    return this.sheet({ title: p.name, sub: () => `${KIND_NAMES[p.kind]} · ${NATIONS[p.nation].name}${CROWNS.includes(p.nation) ? ` · ${P.rank(p.id).name}` : ''}`, tabs: all, closeLabel: 'Выйти в море', onClose: () => { g.leavePort(); this.save && this.save(); } });
+  siege(p) {
+    const g = this.g, f = g.fortOf(p), n = NATIONS[p.nation], me = g.profile.nation; if (!f || f.hp <= 0) return;
+    const hostile = g.nationHostile(p.nation), legit = p.nation === 'pirates' || hostile || (CROWNS.includes(p.nation) && (g.atWar(me, p.nation) || g.hasLetter(p.nation)));
+    const cost = [!hostile || p.nation === 'pirates' ? `${n.name}: ${p.nation === 'pirates' ? '−25' : '−40'} к отношению` : '', legit ? '' : `${NATIONS[me].name} осудит нападение без войны и патента: −8`].filter(Boolean);
+    this.dialog({ title: `Штурм: ${p.name}`, sticky: true, text: `<p>Форт ${f.level}-го уровня, орудий: ${f.guns}, калибр ${f.cal} фунтов. Из гавани выйдет гарнизонная эскадра.</p><p class="sub" style="margin-top:8px">Бомбы и тяжёлые пушки ломают стены быстрее. Подавите форт и корабли, тогда порт можно будет ${g.canCapture(p) ? 'взять под свой флаг или разграбить' : 'разграбить'}.${cost.length ? `<br><span class="bad">${cost.join('. ')}.</span>` : ''}</p>`, opts: [{ label: 'На штурм', cls: 'btn red', fn: () => g.startSiege(p) }, { label: 'Отставить' }] });
   }
-  tabHub(p) {
-    const g = this.g, P = g.port, sv = servicesOf(p);
-    return { draw: () => {
-      const rc = g.squad.reduce((a, s) => a + P.repairCost(p.id, s), 0), crewNeed = g.player.stats.crewOpt - Math.round(g.player.crew), ev = g.eco.ports[p.id].ev, n = g.eco.news.slice(0, 4), t = [];
-      t.push(['market', 'scale', 'Рынок', `Дёшево: ${p.prod.map((x) => GOODS[x].name.toLowerCase()).join(', ')}`]);
-      if (sv.factory) { const f = P.factory(p.id); t.push(['factory', 'house', 'Фактория', f ? `На складе ${Math.floor(f.stock)}` : 'Открыть своё дело']); }
-      if (sv.workshop) t.push(['shop', 'hammer', 'Мастерская', 'Пушки, модули, краска']); if (sv.shipyard) t.push(['yard', 'ship', 'Верфь', `Корабли до ${p.yard}-го класса`]);
-      if (sv.tavern) t.push(['tavern', 'mug', 'Таверна', `Моряков на берегу: ${P.tavern(p.id).crew}`]); if (sv.governor) t.push(['gov', 'hall', p.nation === 'pirates' ? 'Совет братства' : 'Губернатор', `Контрактов: ${g.quests.board(p.id).length}`]);
-      return `<p class="lead">${p.desc}</p>${rc > 0 || crewNeed > 0 ? `<div class="btns" style="margin:0 auto 12px">${rc > 0 ? `<button class="btn" data-a="fix">${icon('hammer')}Починить всё: ${num(rc)}</button>` : ''}${crewNeed > 0 && sv.tavern ? `<button class="btn alt" data-a="crew">${icon('crew')}Добрать ${crewNeed} в команду</button>` : ''}</div>` : ''}<div class="grid">${t.map((x) => `<button class="tile" data-a="tab:${x[0]}">${icon(x[1])}<span>${x[2]}<small>${x[3]}</small></span></button>`).join('')}</div>${ev ? `<h3>Новость порта</h3><p class="${ev.mul > 1 ? 'au' : 'good'}">${GOODS[ev.good].name}: ${ev.mul > 1 ? 'острая нехватка, платят втридорога' : 'склады ломятся, отдают за бесценок'}</p>` : ''}${n.length ? `<h3>Слухи с моря</h3><div class="list">${n.map((x) => `<p class="sub">${esc(x.text)}</p>`).join('')}</div>` : ''}<button class="btn wide" data-a="close" style="margin-top:20px">${icon('sail')}Выйти в море</button>`;
-    }, act: (a) => { if (a === 'fix') { for (const s of g.squad) if (P.repairCost(p.id, s) > 0) { const r = P.repair(p.id, s); if (!r.ok) return r; } return { ok: true, msg: 'Плотники довольны, корабли целы' }; } if (a === 'crew') { const r = P.hireCrew(p.id, g.player, g.player.stats.crewOpt - Math.round(g.player.crew)); if (r.ok) r.msg = `Нанято ${r.n} за ${num(r.gold)}`; return r; } } };
+  seaEvent(kind, poi) {
+    const e = SEA_EVENTS[kind], g = this.g, done = () => { if (poi && g.map.hold && g.map.hold.poi === poi) g.map.release(0.1); };
+    this.dialog({ title: e.title, text: `<p>${e.text}</p>`, sticky: true, col: true, opts: e.options.map((o, i) => ({ label: o.label, note: o.cost ? `${o.cost} ${coins(o.cost)}` : '', off: !!o.cost && g.profile.gold < o.cost, cls: i ? 'btn alt' : 'btn', fn: () => { const t = g.resolveEvent(kind, o.id, poi); done(); this.dialog({ title: e.title, text: `<p>${esc(t)}</p>`, opts: [{ label: 'Дальше', cls: 'btn' }] }); } })) });
   }
-  tabMarket(p) {
-    const g = this.g, P = g.port, calc = (s) => { const { good, mode, n } = s.state; return mode === 'sell' ? g.eco.sellGain(p.id, good, n, P.trade) : g.eco.buyCost(p.id, good, n, P.trade); };
-    const lim = (s) => { const { good, mode } = s.state; return mode === 'sell' ? g.cargoCount(good) - g.sealedCount(good) : P.maxBuy(p.id, good); };
-    const label = (s) => { const { mode, n, good } = s.state, v = calc(s), c = g.profile.costs[good]; return `<button class="btn wide ${n ? '' : 'no'}" data-a="deal">${mode === 'sell' ? 'Продать' : 'Купить'} ${n} за ${num(v)}${mode === 'sell' && c ? ` (${v - c * n >= 0 ? '+' : '−'}${num(Math.abs(v - c * n))})` : ''}</button>`; };
-    return { draw: (s) => {
-      const rows = P.market(p.id).sort((a, b) => (b.have > 0) - (a.have > 0) || p.prod.includes(b.good) - p.prod.includes(a.good) || b.base - a.base), used = g.squad.reduce((a, x) => a + x.cargoUsed, 0), cap = g.squad.reduce((a, x) => a + x.stats.cargo, 0), q = s.state; q.mode ||= 'buy';
-      const mark = (pr, base) => { const k = pr / base; return k < 0.85 ? '<small class="good">дёшево</small>' : k > 1.18 ? '<small class="au">дорого</small>' : '<small>обычно</small>'; };
-      return `<div class="rowx" style="margin-bottom:10px"><small>Трюм ${used} из ${cap}</small><div class="grow">${bar(used / cap, '#67b6dd').replace('margin-top', 'x')}</div></div><div class="mk" style="padding:0 12px 4px"><span></span><small>Товар</small><small style="text-align:right">Купить</small><small style="text-align:right">Продать</small></div><div class="list">${rows.map((r) => {
-        const on = q.good === r.good, best = on && g.eco.bestKnownSale(r.good, p.id), who = on && q.mode === 'buy' ? g.buyersOf(r.good, p.dockX, p.dockZ, p.id).slice(0, 3) : null;
-        let t = ''; if (on) { const m = lim(s); q.n = clamp(q.n ?? m, 0, m); t = `<div class="trade"><div class="seg"><button data-a="mode:buy" class="${q.mode === 'buy' ? 'on' : ''}">Купить</button><button data-a="mode:sell" class="${q.mode === 'sell' ? 'on' : ''}">Продать</button></div>${m > 0 ? `<div class="qty"><button class="btn alt" data-a="q:-1" aria-label="Меньше">${icon('minus')}</button><input type="range" min="0" max="${m}" value="${q.n}" aria-label="Количество"><button class="btn alt" data-a="q:1" aria-label="Больше">${icon('plus')}</button></div><div class="lb" style="margin-top:6px">${label(s)}</div>` : `<p class="sub">${q.mode === 'sell' ? 'У вас этого нет' : g.squadFree() <= 0 ? 'Трюм полон' : r.stock <= 0 ? 'Товар разобрали' : 'Не хватает денег'}</p>`}${who ? `<p class="sub" style="margin-top:8px">${who.length ? `Нужно в портах: ${who.map((x) => `<b>${x.name}</b>, ${num(dist(x.dockX, x.dockZ, p.dockX, p.dockZ))} м`).join('; ')}` : 'Кому это нужно, пока неизвестно. Спросите в таверне или откройте новые порты'}</p>` : ''}${best ? `<p class="sub" style="margin-top:8px">Лучшая известная цена продажи: <b class="au">${best.price}</b>, ${best.port.name}${g.day > best.day ? ` (${g.day - best.day} ${plural(g.day - best.day, 'день', 'дня', 'дней')} назад)` : ''}</p>` : ''}</div>`; }
-        return `<div class="card ${on ? 'sel' : ''}"><button class="mk" style="width:100%;text-align:left" data-a="g:${r.good}"><span class="ic">${goodIcon(r.good)}</span><span><b>${r.name}</b><small>${r.have ? `<span class="au">в трюме ${r.have}</span> · ` : ''}${r.ev ? (r.ev.mul > 1 ? '<span class="au">дефицит</span> · ' : '<span class="good">избыток</span> · ') : ''}склад ${r.stock}</small></span><span class="pr">${r.buy}${mark(r.buy, r.base)}</span><span class="pr">${r.sell}${mark(r.sell, r.base)}</span></button>${t}</div>`; }).join('')}</div>`;
-    }, act: (a, r, s) => { const q = s.state; if (a === 'g') { s.reveal = true; if (q.good === r[0]) q.good = null; else { q.good = r[0]; q.mode = g.cargoCount(r[0]) - g.sealedCount(r[0]) > 0 && !p.prod.includes(r[0]) ? 'sell' : 'buy'; q.n = null; } } else if (a === 'mode') { q.mode = r[0]; q.n = null; } else if (a === 'q') q.n = clamp((q.n || 0) + +r[0], 0, lim(s)); else if (a === 'deal' && q.n > 0) { const x = q.mode === 'sell' ? P.sell(p.id, q.good, q.n) : P.buy(p.id, q.good, q.n); if (x.ok) { x.msg = q.mode === 'sell' ? `+${num(x.gold)}${x.profit > 0 ? `, прибыль ${num(x.profit)}` : ''}` : `Куплено: ${GOODS[q.good].name.toLowerCase()}, ${x.n}`; q.n = null; if (q.mode === 'sell' && !(g.cargoCount(q.good) - g.sealedCount(q.good))) q.good = null; } return x; } },
-    input: (t, s, body) => { s.state.n = +t.value; $('.lb', body).innerHTML = label(s); } };
-  }
-  tabFactory(p) {
-    const g = this.g, P = g.port, o = p.own;
-    return { draw: () => { const f = P.factory(p.id), c = P.factoryCost(p.id), r = P.factoryRate(p.id), cap = P.factoryCap(p.id);
-      return `<p class="lead">Своё представительство производит ${GOODS[o.good].name.toLowerCase()}, пока вы в море. Забирайте бесплатно и продавайте там, где дорого.</p><div class="card"><div class="rowx"><span class="ic">${goodIcon(o.good)}</span><div class="grow"><b>${GOODS[o.good].name}: ${f ? `уровень ${f.lvl}` : 'не открыто'}</b><small>${r.toFixed(1).replace('.', ',')} в день, склад на ${cap}</small></div>${f ? pips(f.lvl, 3) : ''}</div>${f ? `<p style="margin-top:10px">На складе ${Math.floor(f.stock)} из ${cap}</p>${bar(f.stock / cap, '#f4c04a')}` : ''}<div class="btns">${f ? `<button class="btn ${f.stock >= 1 ? '' : 'no'}" data-a="take">Забрать товар</button>` : ''}${c != null ? `<button class="btn ${f ? 'alt' : ''}" data-a="up">${f ? 'Расширить' : 'Открыть'}: ${num(c)}</button>` : ''}</div></div><p class="sub" style="margin-top:10px">Первый уровень окупается примерно за ${Math.ceil(o.cost / (o.rate * GOODS[o.good].base))} ${plural(Math.ceil(o.cost / (o.rate * GOODS[o.good].base)), 'день', 'дня', 'дней')}.</p>`; },
-    act: (a) => { if (a === 'up') return P.factoryBuy(p.id); if (a === 'take') { const r = P.factoryCollect(p.id); if (r.ok) r.msg = `Погружено: ${r.n}`; return r; } } };
-  }
-  shipChips(s) { const g = this.g; s.state.i = clamp(s.state.i ?? g.squad.indexOf(g.player), 0, g.squad.length - 1); return g.squad.length > 1 ? `<div class="chips">${g.squad.map((q, k) => `<button data-a="i:${k}" class="${k === s.state.i ? 'on' : ''}">${q === g.player ? icon('helm') : ''}${esc(q.name)}</button>`).join('')}</div>` : ''; }
-  tabWorkshop(p) {
-    const g = this.g, P = g.port;
-    return { draw: (s) => {
-      const chips = this.shipChips(s), x = g.squad[s.state.i], rc = P.repairCost(p.id, x), kind = s.state.kind || x.guns.kind, cal = Math.min(s.state.cal || x.guns.cal, x.cls.maxCal), same = kind === x.guns.kind && cal === x.guns.cal, sec = s.state.sec || 'mod';
-      const nav = `<div class="seg">${[['mod', 'Модули'], ['gun', 'Орудия'], ['sup', 'Припасы'], ['col', 'Краска']].map(([k, t]) => `<button data-a="sec:${k}" class="${sec === k ? 'on' : ''}">${t}</button>`).join('')}</div>`;
-      const fix = rc > 0 ? `<div class="card rowx" style="margin-bottom:10px"><span class="ic">${icon('hammer')}</span><div class="grow"><b>Ремонт</b><small>Корпус ${Math.round((x.hull / x.stats.hull) * 100)}%, паруса ${Math.round((x.sails / x.stats.sails) * 100)}%</small></div><button class="btn" data-a="rep">${num(rc)}</button></div>` : '';
-      let h = '';
-      if (sec === 'mod') h = `<p class="sub" style="margin-bottom:8px">Материалы берём из вашего трюма, недостающее докупаем с наценкой.</p><div class="list">${MODULE_LIST.map((id) => { const m = MODULES[id], c = P.moduleCost(p.id, x, id), ex = c ? P.matsPrice(c.mats) : 0; return `<div class="card"><div class="rowx"><span class="ic">${icon(m.icon)}</span><div class="grow"><b>${m.name}</b><small>${m.text}</small></div>${pips(x.mods[id] || 0, m.max)}</div>${c ? `<div class="rowx" style="margin-top:9px"><small class="grow">${Object.keys(c.mats).map((k) => { const hv = Math.max(0, g.cargoCount(k) - g.sealedCount(k)); return `<span class="${hv >= c.mats[k] ? 'good' : ''}">${GOODS[k].name.toLowerCase()} ${Math.min(hv, c.mats[k])}/${c.mats[k]}</span>`; }).join(', ')}${ex ? `<br>докупка: ${num(ex)}` : ''}</small><button class="btn ${g.profile.gold >= c.gold + ex ? '' : 'no'}" data-a="mod:${id}">${num(c.gold + ex)}</button></div>` : '<p class="sub good" style="margin-top:6px">Предел</p>'}</div>`; }).join('')}</div>`;
-      else if (sec === 'gun') {
-        const t = createShip(x.cls.id, { mods: x.mods, guns: { kind, cal }, capFx: g.captainFxRaw }), c = P.gunsCost(p.id, x, kind, cal);
-        h = `<div class="list">${Object.values(GUN_KINDS).map((k) => `<button class="card ${kind === k.id ? 'sel' : ''}" data-a="kind:${k.id}"><b>${k.name}${x.guns.kind === k.id ? ' (стоят сейчас)' : ''}</b><small>${k.desc}</small></button>`).join('')}</div><h3>Калибр</h3><div class="seg">${CALIBER_LIST.filter((c2) => c2 <= x.cls.maxCal).map((c2) => `<button data-a="cal:${c2}" class="${cal === c2 ? 'on' : ''}">${c2}</button>`).join('')}</div><div class="card"><div class="stats" style="margin:0">${[['Залп борта', t.stats.guns * t.stats.dmg, x.stats.guns * x.stats.dmg, 1], ['Дальность', t.stats.range, x.stats.range, 1, ' м'], ['Перезарядка', t.stats.reload, x.stats.reload, -1, ' с'], ['Разброс', t.stats.spread * 57.3, x.stats.spread * 57.3, -1, '°']].map(([n, a, b, d, u = '']) => `<div class="stat">${n}<b class="${Math.abs(a - b) < 0.05 ? '' : (a - b) * d > 0 ? 'good' : 'bad'}">${a < 20 ? a.toFixed(1).replace('.', ',') : num(a)}${u}</b></div>`).join('')}</div><button class="btn wide ${same || g.profile.gold < c ? 'no' : ''}" data-a="guns" style="margin-top:12px">${same ? 'Уже установлены' : `Поставить за ${num(c)}`}</button></div>`;
-      } else if (sec === 'sup') h = `<div class="list">${AMMO_LIST.slice(1).map((id) => `<div class="card rowx"><span class="ic">${icon(AMMO_ICON[id])}</span><div class="grow"><b>${AMMO[id].name}: ${g.profile.ammo[id] || 0}</b><small>${AMMO[id].desc}</small></div><button class="btn" data-a="am:${id}">+10<br>${num(AMMO[id].price * 10)}</button></div>`).join('')}${Object.values(ITEMS).map((i) => `<div class="card"><div class="rowx"><span class="ic">${icon(i.icon)}</span><div class="grow"><b>${i.name}: ${g.profile.items[i.id] || 0} из ${i.max}</b><small>${i.desc}</small></div></div><div class="btns"><button class="btn" data-a="it:${i.id}">Купить за ${num(i.price)}</button><button class="btn ${P.hasMats(i.mats) ? 'alt' : 'no'}" data-a="cr:${i.id}">Собрать: ${Object.keys(i.mats).map((k) => `${GOODS[k].name.toLowerCase()} ${i.mats[k]}`).join(', ')}</button></div></div>`).join('')}</div>`;
-      else h = `<h3>Паруса</h3><div class="list">${SAIL_COLORS.map((c) => `<button class="card rowx ${x.sailColor === c.id ? 'sel' : ''}" data-a="ps:${c.id}"><span class="sw" style="background:${c.hex}"></span><b class="grow">${c.name}</b><span class="au">${c.price ? num(c.price) : 'даром'}</span></button>`).join('')}</div><h3>Борта</h3><div class="list">${HULL_COLORS.map((c) => `<button class="card rowx ${x.hullColor === c.id ? 'sel' : ''}" data-a="ph:${c.id}"><span class="sw" style="background:linear-gradient(${c.hex} 40%,${c.stripe} 40% 62%,${c.hex} 62%)"></span><b class="grow">${c.name}</b><span class="au">${c.price ? num(c.price) : 'даром'}</span></button>`).join('')}</div>`;
-      return chips + fix + nav + h;
-    }, act: (a, r, s) => { const x = g.squad[s.state.i], q = s.state;
-      if (a === 'i') { q.i = +r[0]; q.kind = q.cal = null; } else if (a === 'sec') q.sec = r[0]; else if (a === 'kind') q.kind = r[0]; else if (a === 'cal') q.cal = +r[0]; else if (a === 'rep') return P.repair(p.id, x); else if (a === 'mod') return P.upgrade(p.id, x, r[0]); else if (a === 'guns') return P.setGuns(p.id, x, q.kind || x.guns.kind, q.cal || x.guns.cal); else if (a === 'am') return P.buyAmmo(r[0]); else if (a === 'it') return P.buyItem(r[0]); else if (a === 'cr') return P.craftItem(r[0]);
-      else if (a === 'ps' && x.sailColor !== r[0]) return P.paint(x, 'sail', r[0]); else if (a === 'ph' && x.hullColor !== r[0]) return P.paint(x, 'hull', r[0]); } };
-  }
-  tabYard(p) {
-    const g = this.g, P = g.port;
-    return { draw: (s) => {
-      const sec = s.state.sec || 'buy', cur = withBroad(g.player.stats), nav = `<div class="seg"><button data-a="sec:buy" class="${sec === 'buy' ? 'on' : ''}">Купить</button><button data-a="sec:my" class="${sec === 'my' ? 'on' : ''}">Мои корабли: ${g.squad.length + g.profile.docked.length}</button></div>`;
-      if (sec === 'my') return `${nav}<p class="sub" style="margin-bottom:8px">В эскадре до ${g.squadMax} кораблей. Док общий для всех верфей.</p><div class="list">${g.squad.map((x, i) => `<div class="card"><div class="rowx"><div class="grow"><b>«${esc(x.name)}»${x === g.player ? ' — флагман' : ''}</b><small>${x.cls.name}, класс ${x.cls.tier} · корпус ${Math.round((x.hull / x.stats.hull) * 100)}% · команда ${Math.round(x.crew)}</small></div></div><div class="btns">${x === g.player ? '' : `<button class="btn alt" data-a="flag:${i}">Сделать флагманом</button>`}<button class="btn alt" data-a="dock:${i}">В док</button><button class="btn alt" data-a="sell:${i}">Продать за ${num(P.shipValue(x))}</button></div></div>`).join('')}${g.profile.docked.map((d, i) => `<div class="card rowx"><div class="grow"><b>«${esc(d.name)}» — в доке</b><small>${SHIPS[d.cls].name}, класс ${SHIPS[d.cls].tier}</small></div><button class="btn" data-a="out:${i}">Вывести</button></div>`).join('')}</div>`;
-      const val = P.shipValue(g.player), sel = s.state.cls;
-      return `${nav}<p class="sub" style="margin-bottom:8px">Полоски сравнивают с вашим флагманом. Его примут в зачёт за ${num(val)}.</p><div class="list">${P.yardStock(p.id).map((o) => { const t = createShip(o.cls.id, { guns: { kind: 'cannon', cal: CALIBER_LIST.filter((c) => c <= o.cls.maxCal).slice(-2)[0] }, capFx: g.captainFxRaw }), on = sel === o.cls.id; return `<div class="card ${on ? 'sel' : ''}"><button class="rowx" style="width:100%;text-align:left" data-a="cls:${o.cls.id}"><span class="ic">${icon(o.locked ? 'lock' : 'ship')}</span><span class="grow"><b>${o.cls.name}</b><small>Класс ${o.cls.tier} · ${{ square: 'прямые паруса', fore: 'косые паруса', lateen: 'латинские паруса' }[o.cls.rig]} · ${o.cls.guns * 2} ${plural(o.cls.guns * 2, 'пушка', 'пушки', 'пушек')}</small></span><b class="au">${num(o.price)}</b></button>${on ? `<p class="sub" style="margin-top:8px">${o.cls.desc}</p>${statGrid(withBroad(t.stats), cur)}${o.locked ? `<p class="bad" style="margin-top:10px">Нужно отношение ${o.needRep} и выше</p>` : `<div class="btns"><button class="btn ${g.profile.gold + val >= o.price ? '' : 'no'}" data-a="buy:trade">Обменять: ${num(Math.max(0, o.price - val))}</button><button class="btn alt" data-a="buy:squad">В эскадру</button><button class="btn alt" data-a="buy:dock">В док</button></div>`}` : ''}</div>`; }).join('')}</div>`;
-    }, act: (a, r, s) => { const q = s.state; if (a === 'sec') q.sec = r[0]; else if (a === 'cls') s.reveal = true, q.cls = q.cls === r[0] ? null : r[0]; else if (a === 'buy') { const x = P.buyShip(p.id, q.cls, r[0]); if (x.ok) q.cls = null; return x; } else if (a === 'flag') { g.takeHelm(+r[0], true); return { ok: true, msg: 'Флаг поднят' }; } else if (a === 'dock') return P.toDock(g.squad[+r[0]]); else if (a === 'sell') { const x = g.squad[+r[0]]; if (g.squad.length < 2) return P.sellShip(x); this.dialog({ title: 'Продать корабль?', text: `«${esc(x.name)}» уйдёт за ${gold(P.shipValue(x))} ${coins(P.shipValue(x))} вместе с модулями.`, opts: [{ label: 'Продать', cls: 'btn red', fn: () => { this.say(P.sellShip(x)); } }, { label: 'Оставить' }] }); } else if (a === 'out') return P.fromDock(+r[0]); } };
-  }
-  tabTavern(p) {
-    const g = this.g, P = g.port;
-    return { draw: (s) => {
-      const t = P.tavern(p.id), chips = this.shipChips(s), x = g.squad[s.state.i], pr = P.crewPrice(p.id), m = Math.max(0, Math.min(Math.floor(x.stats.crew - x.crew), t.crew, Math.floor(g.profile.gold / pr))); s.state.n = clamp(s.state.n ?? Math.min(m, Math.max(0, x.stats.crewOpt - Math.round(x.crew))), 0, m);
-      return `${chips}<div class="card"><div class="rowx"><span class="ic">${icon('crew')}</span><div class="grow"><b>Моряки: ${Math.round(x.crew)} из ${x.stats.crew}</b><small>Для полной отдачи нужно ${x.stats.crewOpt}. На берегу ${t.crew}, по ${pr} ${coins(pr)}</small></div></div>${m > 0 ? `<div class="qty" style="margin-top:8px"><input type="range" min="0" max="${m}" value="${s.state.n}" aria-label="Сколько нанять"><div class="lb"><button class="btn ${s.state.n ? '' : 'no'}" data-a="hire">Нанять ${s.state.n}: ${num(s.state.n * pr)}</button></div></div>` : `<p class="sub" style="margin-top:8px">${x.stats.crew - x.crew < 1 ? 'Кубрики полны' : t.crew ? 'Не хватает денег' : 'Все, кто мог, уже нанялись'}</p>`}</div>
-      <h3>Офицеры без места</h3><div class="list">${t.officers.map((o, i) => { const O = OFFICERS[o.role], h = g.profile.officers[o.role]; return `<div class="card"><div class="rowx"><span class="ic">${icon(O.icon)}</span><div class="grow"><b>${esc(o.name)}, ${O.name.toLowerCase()}</b><small>${O.text(o.level)}</small></div>${pips(o.level, 3)}</div><div class="rowx" style="margin-top:8px"><small class="grow">${h ? `Заменит: ${esc(h.name)}, уровень ${h.level}` : ''}</small><button class="btn ${h && h.level >= o.level ? 'alt' : ''}" data-a="off:${i}">${num(o.cost)}</button></div></div>`; }).join('') || '<p class="sub">Сегодня никого. Загляните завтра.</p>'}</div>
-      <h3>За соседним столом</h3><div class="list">${t.map ? `<div class="card rowx"><span class="ic">${icon('map')}</span><div class="grow"><b>Карта с крестиком</b><small>Продавец божится, что копал сам. И не докопал</small></div><button class="btn" data-a="map">${num(t.map.cost)}</button></div>` : ''}<div class="card rowx"><span class="ic">${icon('mug')}</span><div class="grow"><b>Угостить старого лоцмана</b><small>Расскажет о дальних портах и ценах</small></div><button class="btn ${t.rumor ? '' : 'no'}" data-a="rum">40</button></div></div>`;
-    }, input: (t, s, body) => { s.state.n = +t.value; $('.lb', body).innerHTML = `<button class="btn" data-a="hire">Нанять ${s.state.n}: ${num(s.state.n * P.crewPrice(p.id))}</button>`; },
-    act: (a, r, s) => { const x = g.squad[s.state.i]; if (a === 'i') { s.state.i = +r[0]; s.state.n = null; } else if (a === 'hire') { const q = P.hireCrew(p.id, x, s.state.n); s.state.n = null; if (q.ok) q.msg = `Нанято: ${q.n}`; return q; } else if (a === 'off') return P.hireOfficer(p.id, +r[0]); else if (a === 'map') return P.buyMap(p.id); else if (a === 'rum') return P.rumor(p.id); } };
-  }
-  tabGov(p) {
-    const g = this.g, P = g.port;
-    return { draw: () => { const pc = CROWNS.includes(p.nation) ? P.pardonCost(p.nation) : 0, v = g.profile.rep[p.nation] ?? 0;
-      return `<div class="card rowx">${flag(p.nation)}<div class="grow"><b>${p.nation === 'pirates' ? 'Совет береговых капитанов' : `Губернатор, ${NATIONS[p.nation].name}`}</b><small>${p.nation === 'pirates' ? (v >= 20 ? 'Вы здесь свой' : 'Свой — это с отношением 20') : `Ваше звание: ${P.rank(p.id).name}${P.rank(p.id).discount ? `, скидка верфи ${Math.round(P.rank(p.id).discount * 100)}%` : ''}`}</small></div><b class="${v < 0 ? 'bad' : 'good'}">${v > 0 ? '+' : ''}${Math.round(v)}</b></div>${pc > 0 ? `<div class="btns"><button class="btn" data-a="pardon">Купить прощение: ${num(pc)}</button></div>` : ''}<h3>Контракты</h3><div class="list">${g.quests.board(p.id).map((q) => this.contractCard(q, `<button class="btn wide" style="margin-top:10px" data-a="take:${q.id}">Взять</button>`)).join('') || '<p class="lead">Всё разобрали. Новые появятся через день.</p>'}</div>`; },
-    act: (a, r) => { if (a === 'pardon') return P.pardon(p.nation); if (a === 'take') { const c = g.quests.board(p.id).find((q) => q.id === r[0]); return c && g.quests.accept(c); } } };
-  }
-
-  // ————— Карта —————
-  openMap() {
-    const g = this.g, art = this.art, pl = g.player; art.updateMask(g.profile.explored);
-    const node = el(`<section class="scr notabs"><header><h2>Архипелаг</h2><button class="x" data-a="close" aria-label="Закрыть">${icon('close')}</button></header><div class="mapw"><canvas></canvas><div class="mapz"><button class="x" data-a="z:1.5" aria-label="Ближе">${icon('plus')}</button><button class="x" data-a="z:0.667" aria-label="Дальше">${icon('minus')}</button><button class="x" data-a="me" aria-label="Мой корабль">${icon('target')}</button></div><div class="mapc" hidden></div></div></section>`);
-    const wrap = $('.mapw', node), cv = $('canvas', node), info = $('.mapc', node), c = cv.getContext('2d'); let W, H, D, k = 0.28, cx = pl.x, cz = pl.z, sel = null, live = true;
-    const P = (x, z) => [W / 2 + (x - cx) * k, H / 2 + (z - cz) * k], U = (x, y) => [cx + (x - W / 2) / k, cz + (y - H / 2) / k];
-    const txt = (s, x, y, sz, col = '#33210f') => { c.font = `700 ${sz}px "Alegreya Sans",sans-serif`; c.textAlign = 'center'; c.lineWidth = 3.5; c.lineJoin = 'round'; c.strokeStyle = 'rgba(246,234,204,.9)'; c.strokeText(s, x, y); c.fillStyle = col; c.fillText(s, x, y); };
-    const draw = () => {
-      if (!live) return; W = wrap.clientWidth; H = wrap.clientHeight; D = Math.min(2, devicePixelRatio || 1); if (cv.width !== Math.round(W * D)) { cv.width = Math.round(W * D); cv.height = Math.round(H * D); } c.setTransform(D, 0, 0, D, 0, 0);
-      const lim = WORLD_HALF * 1.05; cx = clamp(cx, -lim, lim); cz = clamp(cz, -lim, lim); art.draw(c, W, H, cx, cz, k);
-      for (const s of g.env.storms) { const [x, y] = P(s.x, s.z); const gr = c.createRadialGradient(x, y, s.r * k * 0.2, x, y, s.r * k); gr.addColorStop(0, `rgba(58,62,84,${0.55 * (s.fade ?? 1)})`); gr.addColorStop(1, 'rgba(58,62,84,0)'); c.fillStyle = gr; c.beginPath(); c.arc(x, y, s.r * k, 0, 7); c.fill(); }
-      const ap = g.autopilot; if (ap) { c.beginPath(); let [x, y] = P(pl.x, pl.z); c.moveTo(x, y); for (let i = ap.pi; i < ap.path.length; i++) { [x, y] = P(ap.path[i].x, ap.path[i].z); c.lineTo(x, y); } c.setLineDash([7, 7]); c.strokeStyle = '#9c2f18'; c.lineWidth = 3; c.stroke(); c.setLineDash([]); }
-      for (const p of g.world.ports) { if (!g.profile.known[p.id]) continue; const [x, y] = P(p.x, p.z); if (x < -60 || y < -40 || x > W + 60 || y > H + 40) continue; if (sel && sel.id === p.id) { c.beginPath(); c.arc(x, y, 17, 0, 7); c.strokeStyle = '#9c2f18'; c.lineWidth = 3; c.stroke(); } MapArt.port(c, x, y, p, p.kind === 'capital' ? 11 : 8); if (k > 0.13) txt(p.name, x, y + (p.kind === 'capital' ? 28 : 24), p.kind === 'capital' ? 17 : 15); if (g.profile.factories[p.id]) { c.fillStyle = '#f4c04a'; c.beginPath(); c.arc(x + 9, y - 9, 5, 0, 7); c.fill(); c.strokeStyle = '#33210f'; c.lineWidth = 1.5; c.stroke(); } }
-      for (const m of g.profile.maps) { const [x, y] = P(m.x, m.z); c.strokeStyle = '#c22a12'; c.lineWidth = 5; c.lineCap = 'round'; c.beginPath(); c.moveTo(x - 9, y - 9); c.lineTo(x + 9, y + 9); c.moveTo(x + 9, y - 9); c.lineTo(x - 9, y + 9); c.stroke(); }
-      const mk = (m, col) => { const [x, y] = P(m.x, m.z); if (m.r) { c.beginPath(); c.arc(x, y, Math.max(16, m.r * k), 0, 7); c.setLineDash([6, 5]); c.strokeStyle = col; c.lineWidth = 2.5; c.stroke(); c.setLineDash([]); } c.beginPath(); c.moveTo(x, y); c.lineTo(x - 8, y - 15); c.arc(x, y - 20, 9.5, Math.PI * 0.85, Math.PI * 2.15); c.closePath(); c.fillStyle = col; c.strokeStyle = '#33210f'; c.lineWidth = 2; c.fill(); c.stroke(); };
-      for (const q of g.profile.contracts) { const m = g.quests.marker(q.id); if (m) mk(m, q.id === g.profile.tracked ? '#f4c04a' : '#e9dcc0'); } const sm = g.quests.marker('story'); if (sm) mk(sm, g.profile.tracked === 'story' ? '#f4c04a' : '#e9dcc0');
-      if (sel && !sel.id) { const [x, y] = P(sel.x, sel.z); c.beginPath(); c.arc(x, y, 8, 0, 7); c.fillStyle = '#9c2f18'; c.fill(); }
-      for (const s of g.squad) { const [x, y] = P(s.x, s.z); MapArt.ship(c, x, y, s.yaw, s === pl ? 14 : 9, s === pl ? '#e9573a' : '#5fc08a'); }
-    };
-    const card = () => {
-      info.hidden = !sel; if (!sel) return;
-      if (sel.id) { const p = sel, st = g.eco.ports[p.id], hos = p.nation !== 'pirates' && g.nationHostile(p.nation); info.innerHTML = `<div class="rowx">${flag(p.nation)}<div class="grow"><b style="font:800 20px var(--title)">${p.name}</b><small>${KIND_NAMES[p.kind]} · ${NATIONS[p.nation].name}${hos ? ' · <span class="bad">враждебен</span>' : ''} · ${num(dist(p.dockX, p.dockZ, pl.x, pl.z))} м</small></div></div><p class="sub" style="margin-top:6px"><span class="good">Дёшево:</span> ${p.prod.map((x) => GOODS[x].name.toLowerCase()).join(', ')}<br><span class="au">Нужно:</span> ${p.need.map((x) => `${GOODS[x].name.toLowerCase()}${st.seen && st.seen.sell[x] ? ` ${st.seen.sell[x]}` : ''}`).join(', ')}${p.yard ? `<br>Верфь до ${p.yard}-го класса` : ''}</p><button class="btn wide" data-a="go" style="margin-top:10px">${icon('helm')}Проложить курс</button>`; }
-      else info.innerHTML = `<div class="rowx"><div class="grow"><b>Точка в море</b><small>${num(dist(sel.x, sel.z, pl.x, pl.z))} м по прямой</small></div><button class="btn" data-a="go">${icon('helm')}Идти сюда</button></div>`;
-    };
-    const s = { node, refresh: () => { draw(); card(); }, onClose: () => { live = false; ro.disconnect(); }, act: (a, r) => { if (a === 'z') { k = clamp(k * +r[0], 0.09, 1.1); draw(); } else if (a === 'me') { cx = pl.x; cz = pl.z; draw(); } else if (a === 'go' && sel) { if (g.docked) return this.toast('Сначала выйдите из порта', 'bad'); if (sel.id ? g.sailTo(sel.dockX, sel.dockZ, sel) : g.sailTo(sel.x, sel.z)) this.close(s); } } };
-    const pts = new Map(); let pin = 0, moved = 0;
-    cv.addEventListener('pointerdown', (e) => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size === 1) moved = 0; if (pts.size === 2) { const [a, b] = [...pts.values()]; pin = Math.hypot(a[0] - b[0], a[1] - b[1]); moved = 99; } });
-    cv.addEventListener('pointermove', (e) => { const o = pts.get(e.pointerId); if (!o) return; if (pts.size === 1) { const dx = e.clientX - o[0], dy = e.clientY - o[1]; moved += Math.abs(dx) + Math.abs(dy); if (moved > 6) { cx -= dx / k; cz -= dy / k; } } pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pin) k = clamp((k * d) / pin, 0.09, 1.1); pin = d; } draw(); });
-    cv.addEventListener('pointerup', (e) => { pts.delete(e.pointerId); if (moved <= 6) { const b = cv.getBoundingClientRect(), [x, z] = U(e.clientX - b.left, e.clientY - b.top); let best = null, bd = 30 / k; for (const p of g.world.ports) { if (!g.profile.known[p.id]) continue; const d = dist(p.x, p.z, x, z); if (d < bd) { bd = d; best = p; } } sel = best || (g.world.navOk(x, z) ? { x, z } : null); if (!sel) this.toast('Здесь не пройти'); card(); draw(); } });
-    cv.addEventListener('pointercancel', (e) => pts.delete(e.pointerId)); cv.addEventListener('wheel', (e) => { k = clamp(k * (1 - e.deltaY * 0.0012), 0.09, 1.1); draw(); }, { passive: true });
-    const ro = new ResizeObserver(draw); this.push(s); ro.observe(wrap); k = clamp(Math.min(wrap.clientWidth, wrap.clientHeight) / 1500, 0.2, 0.45); draw();
-  }
-
-  // ————— Встречи, клады, абордаж, добыча —————
-  seaEvent(kind) { const e = SEA_EVENTS[kind]; this.dialog({ title: e.title, text: e.text, sticky: true, opts: e.options.map((o, i) => ({ label: o.label, cls: i ? 'btn alt' : 'btn', fn: () => { const t = this.g.resolveEvent(kind, o.id); this.dialog({ title: e.title, text: t, opts: [{ label: 'Дальше', cls: 'btn' }] }); } })) }); }
-  dig(m) { const r = this.g.dig(m), gs = Object.keys(r.goods).map((k) => `${GOODS[k].name.toLowerCase()} ×${r.goods[k]}`).join(', '); this.audio.ui('coin'); this.dialog({ title: 'Клад!', text: `<p>Лопата звякнула о крышку: ${gold(r.gold)} ${coins(r.gold)}${gs ? `, ${gs}` : ''}.</p>${r.ambush ? '<p class="bad" style="margin-top:8px">Но за вами следили: на горизонте чёрный парус.</p>' : ''}`, opts: [{ label: 'На борт', cls: 'btn' }] }); }
-  board(foe, defending = false) {
-    const g = this.g, r = g.startBoarding(foe, defending); if (r.loot) return this.loot(r.loot);
-    const b = r.fight, me = g.player; this.audio.ui('alarm');
-    const node = el(`<div class="modal"><div class="dlg big brd"><h2>${defending ? 'Нас берут на абордаж!' : 'Абордаж!'}</h2><div class="vs"><div class="side me"><div class="rw"><b></b><span class="n"></span></div><div class="ln"><small>команда</small><div class="bar cr" style="--c:#f4c04a"><u></u><i></i></div></div><div class="ln"><small>дух</small><div class="bar mo" style="--c:#5fc08a"><i></i></div></div></div><div class="side fo"><div class="rw"><b></b><span class="n"></span></div><div class="ln"><small>команда</small><div class="bar cr" style="--c:#f4c04a"><u></u><i></i></div></div><div class="ln"><small>дух</small><div class="bar mo" style="--c:#5fc08a"><i></i></div></div></div></div><div class="tell"></div><div class="st3">${Object.values(STANCES).map((x) => `<button data-a="st:${x.id}">${icon(x.icon)}${x.name}<small>${x.text}</small></button>`).join('')}</div><div class="btns"><button class="btn alt" data-a="out">Отступить</button></div></div></div>`);
-    $('.me b', node).textContent = `«${me.name}»`; $('.fo b', node).textContent = foe.elite ? foe.captain : `«${foe.name}»`;
-    let busy = false;
-    const paint = () => { for (const [c, x] of [['.me', b.a], ['.fo', b.b]]) { const e = $(c, node); $('.n', e).textContent = Math.max(0, Math.round(x.crew)); $('.cr i', e).style.transform = $('.cr u', e).style.transform = `scaleX(${clamp01(x.crew / x.start)})`; $('.mo i', e).style.transform = `scaleX(${clamp01(x.morale / 100)})`; } };
-    const finish = () => { busy = true; $('.tell', node).textContent = { win: 'Враг бросает оружие!', lose: 'Команда дрогнула и отступает…', retreat: 'Крючья сброшены, отходим' }[b.done]; for (const x of node.querySelectorAll('.st3 button,.btns button')) x.disabled = true; setTimeout(() => { this.close(s); const f = g.finishBoarding(b); if (f.loot) { this.audio.ui('level'); this.loot(f.loot); } else if (f.lost) this.toast('Абордаж отбит', 'bad'); }, 1100); };
-    const s = this.push({ node, modal: true, sticky: true, act: (a, r2) => { if (busy) return; if (a === 'out') { const l = b.retreat(); paint(); this.toast(`При отходе потеряно ${l}`, 'bad'); finish(); return; } const x = b.play(r2[0]); busy = true; this.audio.ui(r2[0] === 'shoot' ? 'volley' : 'steel'); vibrate(30); paint(); const hurt = $(x.lossA > x.lossB ? '.me' : '.fo', node); hurt.classList.remove('hitf'); void hurt.offsetWidth; hurt.classList.add('hitf');
-      $('.tell', node).textContent = `${STANCES[x.stance].name} против: ${STANCES[x.foe].name.toLowerCase()}. ${x.res > 0 ? 'Вы переиграли их!' : x.res < 0 ? 'Они угадали вас' : 'Стенка на стенку'} (−${x.lossA} / −${x.lossB})`;
-      if (b.done) finish(); else setTimeout(() => { busy = false; $('.tell', node).textContent = b.tell; }, 1250); } });
-    $('.tell', node).textContent = b.tell; paint();
-  }
-  loot(l) {
-    const g = this.g, sh = l.ship, take = {}; let free = g.squadFree(); const goods = Object.keys(l.cargo).filter((k) => l.cargo[k] > 0).sort((a, b) => GOODS[b].base - GOODS[a].base);
-    for (const k of goods) { take[k] = Math.min(free, l.cargo[k]); free -= take[k]; }
-    const full = g.squad.length >= g.squadMax, pv = g.prizeValue(sh), merchant = sh.nation !== 'pirates';
-    const draw = () => `<h2>«${esc(sh.name)}» — ваш</h2><div class="in"><div class="cl"><p class="sub">${sh.cls.name}, класс ${sh.cls.tier} · корпус ${Math.round((sh.hull / sh.stats.hull) * 100)}%</p><p style="margin:10px 0">Казна: ${gold(l.gold)}${l.recruits ? ` · к нам просятся ${l.recruits} ${plural(l.recruits, 'моряк', 'моряка', 'моряков')}` : ''}</p>${goods.length ? `<div class="list">${goods.map((k) => `<div class="card rowx"><span class="ic">${goodIcon(k)}</span><div class="grow"><b>${GOODS[k].name}</b><small>беру ${take[k]} из ${l.cargo[k]}</small></div><button class="btn alt" data-a="m:${k}" aria-label="Меньше">${icon('minus')}</button><button class="btn alt" data-a="p:${k}" aria-label="Больше">${icon('plus')}</button></div>`).join('')}</div><p class="sub" style="margin-top:6px">Свободно в трюме: ${g.squadFree() - Object.values(take).reduce((a, b) => a + b, 0)}</p>` : ''}</div><div class="cl"><h3>Что делать с кораблём?</h3><div class="btns" style="margin:0"><button class="btn ${full ? 'no' : ''}" data-a="f:squad">${full ? 'Эскадра полна' : 'В эскадру'}</button><button class="btn" data-a="f:prize">Продать приз: ${num(pv)}</button><button class="btn alt" data-a="f:sink">Затопить</button>${merchant ? '<button class="btn alt" data-a="f:free">Отпустить (+4)</button>' : ''}</div></div></div>`;
-    const node = el('<div class="modal"><div class="dlg big two"></div></div>'), paint = () => { $('.dlg', node).innerHTML = draw(); };
-    const s = this.push({ node, modal: true, sticky: true, act: (a, r) => { const k = r[0], room = g.squadFree() - Object.values(take).reduce((x, y) => x + y, 0); if (a === 'm') take[k] = Math.max(0, take[k] - 5); else if (a === 'p') take[k] = Math.min(l.cargo[k], take[k] + Math.min(5, room)); else if (a === 'f') { if (k === 'squad' && full) return this.toast(`В эскадре не больше ${g.squadMax} кораблей`, 'bad'); this.close(s); g.takeLoot(l, take, k); this.audio.ui('coin'); if (k === 'squad') this.toast(`«${sh.name}» идёт за вами`, 'good'); return; } paint(); } });
-    paint();
+  dig(m) {
+    const g = this.g; if (!g.profile.maps.includes(m)) return;
+    const r = g.dig(m), gs = goodsLine(r.goods); this.audio.ui('coin');
+    this.dialog({ title: 'Клад!', text: `<p>Лопата звякнула о крышку: ${gold(r.gold)} ${coins(r.gold)}${gs ? `, ${gs}` : ''}.</p>${r.ambush ? '<p class="bad" style="margin-top:8px">Но за вами следили: к острову идут чужие паруса.</p>' : ''}`, opts: [{ label: 'На борт', cls: 'btn' }] });
   }
 }
+Object.assign(UI.prototype, cabinScreens, portScreens, fightScreens);
+export { flag, days, plural };

@@ -50,6 +50,8 @@ function hullGeo(c, colorId, mods) {
     const t = per > 1 ? (i / (per - 1)) * 2 - 1 : 0, z = t * c.L * 0.36, w = halfW(c, (z / L2)) * 1.01, y = c.H * (rows === 1 ? 0.55 : 0.26 + r * 0.27), sz = Math.min(0.9, 0.4 + c.H * 0.08);
     for (const s of [1, -1]) { g.box(s * w, y, z, 0.16, sz, sz, DARK); g.rod([s * w, y, z], [s * (w + 0.55 + c.H * 0.08), y, z], 0.15 + c.H * 0.02, 0.13 + c.H * 0.02, 5, DARK); }
   }
+  // Вёсла галеры
+  if (c.rig === 'oar') { const n = Math.floor(c.L / 2.4); for (let i = 0; i < n; i++) { const t = (i / (n - 1)) * 1.2 - 0.62, z = t * L2, w = halfW(c, t); for (const sd of [1, -1]) g.rod([sd * w, c.H * 0.5, z], [sd * (w + c.B * 0.95), -0.25, z - 0.9], 0.1, 0.16, 4, MAST); } }
   // Рангоут: мачты и бушприт
   for (const m of mastLayout(c)) g.rod([0, c.H * 0.6, m.z * c.L], [0, m.h, m.z * c.L - m.h * 0.02], 0.014 * c.L + 0.08, 0.06, 6, MAST);
   const by = sheer(c, 0.95);
@@ -110,22 +112,27 @@ function rigGeo(c, sailId, nation) {
   };
   const tri = (a, b, d, pz, type, k) => R.sheet(3, 4, (u, v) => { // a — верх, b–d — нижняя кромка
     const x = [b[0] + (d[0] - b[0]) * u, b[1] + (d[1] - b[1]) * u, b[2] + (d[2] - b[2]) * u]; return [a[0] + (x[0] - a[0]) * v, a[1] + (x[1] - a[1]) * v, a[2] + (x[2] - a[2]) * v]; }, (u, v) => Math.sin(u * Math.PI) * v * (1.3 - v) * k, col, pz, a[1], type, ++seed * 7);
-  if (c.rig === 'square') {
-    for (const m of masts) {
-      const z = m.z * c.L, b = c.H + 1.6, h = m.h, w = c.B * 1.75 * (m.h / masts[Math.min(1, masts.length - 1)].h);
-      const last = masts.length === 3 && m === masts[2];
-      if (!last) square(z, b, b + (h - b) * 0.36, w * 1.02, w * 0.94);
-      else gaff(z, b, h * 0.62, c.L * 0.19);
-      square(z, b + (h - b) * 0.4, b + (h - b) * 0.69, w * 0.92, w * 0.74);
-      square(z, b + (h - b) * 0.72, b + (h - b) * 0.93, w * 0.7, w * 0.5);
-    }
-  } else if (c.rig === 'lateen') {
-    for (const m of masts) {
-      const z = m.z * c.L, h = m.h, len = c.L * 0.2 * (h / masts[0].h);
-      R.rod([0, c.H + 1.2, z + len * 1.05], [0, h * 1.04, z - len * 0.75], 0.16, MAST, z, 2);
-      tri([0, h * 1.02, z - len * 0.7], [0, c.H + 1.3, z + len], [0, c.H + 1.5, z - len * 1.15], z, 3, len * 0.42);
-    }
-  } else for (const m of masts) gaff(m.z * c.L, c.H + 1.1, m.h * 0.86, c.L * (masts.length === 1 ? 0.42 : 0.28));
+  const b0 = c.H + 1.6, wide = (m) => c.B * 1.75 * (m.h / masts[Math.min(1, masts.length - 1)].h), last = masts[masts.length - 1];
+  // Мачта с прямыми парусами; low — вместо нижнего паруса стоит бизань на гафеле
+  const squareMast = (m, low) => {
+    const z = m.z * c.L, h = m.h, w = wide(m);
+    if (low) gaff(z, b0, h * 0.62, c.L * 0.19); else square(z, b0, b0 + (h - b0) * 0.36, w * 1.02, w * 0.94);
+    square(z, b0 + (h - b0) * 0.4, b0 + (h - b0) * 0.69, w * 0.92, w * 0.74);
+    square(z, b0 + (h - b0) * 0.72, b0 + (h - b0) * 0.93, w * 0.7, w * 0.5);
+  };
+  const topsail = (m, k = 1) => square(m.z * c.L, b0 + (m.h - b0) * 0.72, b0 + (m.h - b0) * 0.94, wide(m) * 0.62 * k, wide(m) * 0.44 * k);
+  const lateen = (m) => {
+    const z = m.z * c.L, h = m.h, len = c.L * 0.2 * (h / masts[0].h);
+    R.rod([0, c.H + 1.2, z + len * 1.05], [0, h * 1.04, z - len * 0.75], 0.16, MAST, z, 2);
+    tri([0, h * 1.02, z - len * 0.7], [0, c.H + 1.3, z + len], [0, c.H + 1.5, z - len * 1.15], z, 3, len * 0.42);
+  };
+  if (c.rig === 'square') for (const m of masts) squareMast(m, masts.length === 3 && m === last);
+  // Смешанное: прямые паруса впереди, косой грот с марселем над ним
+  else if (c.rig === 'mixed') for (const m of masts) { if (m !== last) squareMast(m, false); else { gaff(m.z * c.L, c.H + 1.1, m.h * 0.68, c.L * 0.27); topsail(m); } }
+  else if (c.rig === 'lateen' || c.rig === 'oar') for (const m of masts) lateen(m);
+  // Шхуна: гафельные паруса на всех мачтах и марсель на фок-мачте
+  else if (c.rig === 'schooner') masts.forEach((m, i) => { gaff(m.z * c.L, c.H + 1.1, m.h * (i ? 0.86 : 0.7), c.L * 0.27); if (!i) topsail(m, 1.1); });
+  else for (const m of masts) gaff(m.z * c.L, c.H + 1.1, m.h * 0.86, c.L * (masts.length === 1 ? 0.42 : 0.28));
   function gaff(z, y0, y1, len) {
     R.rod([0, y0, z], [0, y0 + 0.2, z - len], 0.13, MAST, z, 2); R.rod([0, y1 * 0.9, z], [0, y1, z - len * 0.66], 0.1, MAST, z, 2);
     R.sheet(4, 4, (u, v) => [0, (y1 * 0.9 + (y1 - y1 * 0.9) * u) * (1 - v) + (y0 + 0.25) * v, z - 0.15 - u * (len * 0.66 + (len * 0.3) * v)], (u, v) => Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * len * 0.2, col, z, y1, 3, ++seed * 7);

@@ -6,6 +6,8 @@ import { clamp, clamp01, angleDiff, dist } from '../core/math.js';
 export const BALL_G = 22;         // гравитация для ядер — дуга читается на экране телефона
 export const SIDE_ARC = 0.66;     // ±38° от перпендикуляра борта
 const CHASE_ARC = 0.34;
+const SWIVEL_R = 45;              // дальность вертлюжных пушек, от борта до борта
+const SWIVEL_T = 2.6;
 
 export const sideNormal = (s, side) => s.yaw + (side === 0 ? Math.PI / 2 : -Math.PI / 2); // 0 — левый борт, 1 — правый
 
@@ -102,7 +104,7 @@ export class Combat {
 
   // Погонные орудия: сами ищут цель впереди по курсу
   #chasers(s, dt) {
-    const lv = s.mods.chasers;
+    const lv = s.stats.chasers;
     if (!lv || s.state !== 'ok') return;
     s.chaser -= dt;
     if (s.chaser > 0) return;
@@ -127,6 +129,25 @@ export class Combat {
     }
   }
 
+  // Вертлюжные пушки: сами бьют картечью по палубам тех, кто подошёл вплотную
+  #swivels(s, dt) {
+    const g = this.g;
+    s.swivelT -= dt;
+    if (s.swivelT > 0) return;
+    s.swivelT = SWIVEL_T * (0.85 + g.rng.next() * 0.3) / (0.4 + 0.6 * s.crewEff);
+    let best = null, bd = SWIVEL_R;
+    for (const t of g.ships) {
+      if (t === s || t.state !== 'ok' || !g.hostile(s, t)) continue;
+      const d = dist(s.x, s.z, t.x, t.z) - (s.cls.B + t.cls.B) * 0.5;
+      if (d < bd) { bd = d; best = t; }
+    }
+    if (!best) { s.swivelT = 0.5; return; }
+    const n = s.stats.swivel * (1.1 + s.cls.L * 0.035) * g.rng.range(0.7, 1.3) * (1 - (bd / SWIVEL_R) * 0.5);
+    this.damage(best, 0, n * 0.6, n, s);
+    const b = bearingTo(s, best.x, best.z);
+    g.emit('swivel', s, best, { x: s.x + Math.sin(b) * s.cls.B * 0.5, y: s.y + s.cls.H + 1.2, z: s.z + Math.cos(b) * s.cls.B * 0.5, dx: Math.sin(b), dz: Math.cos(b) });
+  }
+
   fortFire(f, target) {
     const g = this.g, rng = g.rng, speed = 92;
     f.vx = f.vz = 0;
@@ -149,6 +170,7 @@ export class Combat {
       if (s.reload[1] > 0) s.reload[1] -= dt;
       if (s.hitFlash > 0) s.hitFlash -= dt;
       this.#chasers(s, dt);
+      if (s.stats.swivel > 0 && s.state === 'ok') this.#swivels(s, dt);
       if (s.fire > 0) this.#burn(s, dt);
     }
     for (let i = this.volleys.length - 1; i >= 0; i--) {
@@ -185,11 +207,11 @@ export class Combat {
       if (!dead) for (const f of g.forts) {
         if (f === b.owner || f.hp <= 0) continue;
         const dx = b.x - f.x, dz = b.z - f.z;
-        if (dx * dx + dz * dz < 81 && b.y < f.y + 11) { g.hitFort(f, b); dead = true; break; }
+        if (dx * dx + dz * dz < 81 && b.y < f.y + 11) { g.hitFort(f, b); if (b.ammo === 'bomb') this.#burst(b, b.y, null); dead = true; break; }
       }
       if (!dead && b.y < 12) {
         const h = g.world.height(b.x, b.z);
-        if (h > 0 && b.y < h) { g.emit('dust', b.x, h, b.z); dead = true; }
+        if (h > 0 && b.y < h) { if (b.ammo === 'bomb') this.#burst(b, h, null); else g.emit('dust', b.x, h, b.z); dead = true; }
         else if (b.y < 1.8) {
           const wh = g.waves.height(b.x, b.z);
           if (b.y < wh) {
@@ -198,12 +220,18 @@ export class Combat {
             if (b.ammo === 'round' && b.skip < 2 && -b.vy < hs * 0.2 && g.rng.chance(0.5)) {
               b.vy = -b.vy * 0.45; b.vx *= 0.72; b.vz *= 0.72; b.dmg *= 0.65; b.y = wh + 0.1; b.skip++;
               g.emit('splash', b.x, wh, b.z, 0.5);
-            } else { g.emit('splash', b.x, wh, b.z, 1); dead = true; }
+            } else { g.emit('splash', b.x, wh, b.z, 1); if (b.ammo === 'bomb') this.#burst(b, wh, null); dead = true; }
           }
         }
       }
       if (dead) { balls[i] = balls[balls.length - 1]; balls.pop(); this.pool.push(b); }
     }
+  }
+
+  // Разрыв бомбы: задевает всех рядом, кроме того, кто уже получил прямое попадание
+  #burst(b, y, direct) {
+    const own = b.owner, k = own.stats ? own.stats.blast : 1;
+    this.explode(b.x, y, b.z, AMMO.bomb.blast * Math.sqrt(k), b.dmg * 0.6 * k, own, direct, 0.25);
   }
 
   #hitShip(b, s, dx, dz) {
@@ -234,14 +262,17 @@ export class Combat {
       crew = b.dmg * a.crew * k * (rake ? 2 : 1);
     } else { sail = b.dmg * a.sail * k; crew = b.dmg * a.crew * 0.25 * k; }
     this.damage(s, hull, sail, crew, b.owner, rake && zone === 'hull');
-    if (b.ammo === 'fire' && s.state === 'ok' && rng.chance((zone === 'sail' ? 0.16 : 0.1) * (1 - s.stats.fireproof))) this.ignite(s, b.owner);
+    const heat = 1 + ((b.owner.stats && b.owner.stats.heat) || 0);
+    if (b.ammo === 'fire' && s.state === 'ok' && rng.chance((zone === 'sail' ? 0.16 : 0.1) * heat * (1 - s.stats.fireproof))) this.ignite(s, b.owner);
     g.emit('hit', b.x, b.y, b.z, { s, zone, dmg: hull || sail, ammo: b.ammo, rake, by: b.owner });
+    if (b.ammo === 'bomb' && zone === 'hull') this.#burst(b, b.y, s);
   }
 
   damage(s, hull, sail, crew, by, rake) {
     if (s.state === 'sinking' || s.state === 'gone') return;
     const g = this.g;
     if (s.squad) { const d = g.difficulty.taken; hull *= d; sail *= d; crew *= d; }
+    hull *= 1 - s.stats.armor; sail *= 1 - s.stats.sailArmor;
     s.hull -= hull;
     s.sails = Math.max(0, s.sails - sail);
     s.crew = Math.max(1, s.crew - crew * (1 - s.stats.crewSave));
@@ -265,7 +296,7 @@ export class Combat {
 
   dropKeg(s) {
     const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw), d = s.cls.L * 0.5 + 3;
-    this.kegs.push({ x: s.x - fx * d, z: s.z - fz * d, vx: s.vx * 0.2, vz: s.vz * 0.2, owner: s, t: 0, dmg: 130 + 75 * s.cls.tier * s.cls.tier * 0.6 });
+    this.kegs.push({ x: s.x - fx * d, z: s.z - fz * d, vx: s.vx * 0.2, vz: s.vz * 0.2, owner: s, t: 0, dmg: (130 + 75 * s.cls.tier * s.cls.tier * 0.6) * s.stats.blast });
     this.g.emit('kegDrop', s);
   }
   #stepKegs(dt) {
@@ -283,15 +314,16 @@ export class Combat {
       if (boom) { this.kegs.splice(i, 1); this.explode(k.x, k.y, k.z, 17, k.dmg, k.owner); }
     }
   }
-  explode(x, y, z, r, dmg, by) {
+  // skip — корабль, которому урон уже засчитан; push — сила толчка (у бочки 1)
+  explode(x, y, z, r, dmg, by, skip = null, push = 1) {
     const g = this.g;
     g.emit('explosion', x, y, z, r);
     for (const s of g.ships) {
-      if (s.state === 'gone' || (by && by.squad && s.squad)) continue;
+      if (s.state === 'gone' || s === skip || s === by || (by && by.squad && s.squad)) continue;
       const d = Math.max(0, dist(x, z, s.x, s.z) - s.cls.B * 0.5 - s.cls.L * 0.2);
       if (d > r) continue;
       const k = 1 - (d / r) * 0.7, n = dist(x, z, s.x, s.z) || 1;
-      s.vx += ((s.x - x) / n) * k * 4; s.vz += ((s.z - z) / n) * k * 4; s.vy += k * 2.2; s.vr += g.rng.range(-0.5, 0.5) * k;
+      s.vx += ((s.x - x) / n) * k * 4 * push; s.vz += ((s.z - z) / n) * k * 4 * push; s.vy += k * 2.2 * push; s.vr += g.rng.range(-0.5, 0.5) * k * push;
       this.damage(s, dmg * k, dmg * k * 0.25, (dmg * k) / 60, by);
     }
   }

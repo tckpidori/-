@@ -1,19 +1,24 @@
-// Рисованная карта архипелага: общая картинка для мини-карты и большой карты.
+// Рисованная карта архипелага: пергамент с берегами и туманом неразведанного.
 import { WORLD_HALF } from '../sim/world.js';
 import { EXPLORE, EXN } from '../sim/game.js';
 import { NATIONS } from '../data/nations.js';
 import { clamp01 } from '../core/math.js';
 
+const INK = '#2a1a10';
 export class MapArt {
-  constructor(world) {
-    const n = world.n, g = world.grid, c = (this.base = document.createElement('canvas')); c.width = c.height = n;
+  // res — пикселей картинки на клетку мира: берега на крупном плане выходят чище
+  constructor(world, res = 2) {
+    const n = (this.n = (world.n - 1) * res + 1), step = (WORLD_HALF * 2) / (n - 1), h = new Float32Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) h[j * n + i] = world.height(i * step - WORLD_HALF, j * step - WORLD_HALF);
+    const c = (this.base = document.createElement('canvas')); c.width = c.height = n;
     const x = c.getContext('2d'), im = x.createImageData(n, n), d = im.data;
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const k = j * n + i, h = g[k], q = k * 4; let r, gg, b;
-      if (h > 0) { const e = i > 0 ? (h - g[k - 1]) * 5 : 0, s = Math.max(-26, Math.min(26, e)); const t = clamp01(h / 34); r = 190 - t * 46 + s; gg = 158 - t * 48 + s; b = 102 - t * 36 + s; } else { const t = clamp01(-h / 20), w = h > -3 ? 1 : 0; r = 176 + t * 54 - w * 8; gg = 196 + t * 19 - w * 10; b = 172 + t * 6 - w * 14; }
+      const k = j * n + i, v = h[k], q = k * 4; let r, g, b;
+      if (v > 0) { const e = i > 0 ? (v - h[k - 1]) * 5 * res : 0, s = Math.max(-26, Math.min(26, e)), t = clamp01(v / 34); r = 190 - t * 46 + s; g = 158 - t * 48 + s; b = 102 - t * 36 + s; }
+      else { const t = clamp01(-v / 20), w = v > -3 ? 1 : 0; r = 176 + t * 54 - w * 8; g = 196 + t * 19 - w * 10; b = 172 + t * 6 - w * 14; }
       // Чернильный контур берега
-      if (i > 0 && j > 0 && i < n - 1 && j < n - 1) { const m = [g[k - 1], g[k + 1], g[k - n], g[k + n]]; if (h > 0 !== m.every((v) => v > 0) && h > 0) { r = 72; gg = 50; b = 34; } }
-      d[q] = r; d[q + 1] = gg; d[q + 2] = b; d[q + 3] = 255;
+      if (v > 0 && i > 0 && j > 0 && i < n - 1 && j < n - 1 && (h[k - 1] <= 0 || h[k + 1] <= 0 || h[k - n] <= 0 || h[k + n] <= 0)) { r = 72; g = 50; b = 34; }
+      d[q] = r; d[q + 1] = g; d[q + 2] = b; d[q + 3] = 255;
     }
     x.putImageData(im, 0, 0);
     this.mask = document.createElement('canvas'); this.mask.width = this.mask.height = EXN;
@@ -37,10 +42,18 @@ export class MapArt {
       c.stroke(); c.restore(); c.strokeStyle = 'rgba(96,66,34,.55)'; c.lineWidth = 3; c.strokeRect(ox, oy, S, S);
     }
   }
-  static ship(c, x, y, yaw, r, col) {
-    c.save(); c.translate(x, y); c.rotate(Math.PI - yaw); c.beginPath(); c.moveTo(0, -r); c.lineTo(r * 0.62, r * 0.75); c.lineTo(0, r * 0.35); c.lineTo(-r * 0.62, r * 0.75); c.closePath(); c.fillStyle = col; c.strokeStyle = '#2a1a10'; c.lineWidth = 2; c.stroke(); c.fill(); c.restore();
+  // Фишка эскадры: клин по курсу
+  static ship(c, x, y, yaw, r, col, line = INK) {
+    c.save(); c.translate(x, y); c.rotate(Math.PI - yaw); c.beginPath(); c.moveTo(0, -r); c.lineTo(r * 0.62, r * 0.75); c.lineTo(0, r * 0.35); c.lineTo(-r * 0.62, r * 0.75); c.closePath(); c.fillStyle = col; c.strokeStyle = line; c.lineWidth = 2; c.lineJoin = 'round'; c.stroke(); c.fill(); c.restore();
   }
+  // Значок порта: форма говорит о типе, цвет — о флаге
   static port(c, x, y, p, r) {
-    const n = NATIONS[p.nation]; c.beginPath(); if (p.kind === 'factory') c.rect(x - r * 0.85, y - r * 0.85, r * 1.7, r * 1.7); else c.arc(x, y, r, 0, 7); c.fillStyle = n.color; c.strokeStyle = '#fff7e2'; c.lineWidth = 2.5; c.fill(); c.stroke(); c.lineWidth = 1; c.strokeStyle = '#2a1a10'; c.stroke();
+    const n = NATIONS[p.nation], k = p.kind; c.beginPath();
+    if (k === 'factory') c.rect(x - r * 0.85, y - r * 0.85, r * 1.7, r * 1.7);
+    else if (k === 'cove' || k === 'village') { c.moveTo(x, y - r); c.lineTo(x + r, y); c.lineTo(x, y + r); c.lineTo(x - r, y); c.closePath(); }
+    else if (k === 'mission') { const a = r * 0.42; c.rect(x - a, y - r, a * 2, r * 2); c.rect(x - r, y - a, r * 2, a * 2); }
+    else c.arc(x, y, r, 0, 7);
+    c.fillStyle = n.color; c.strokeStyle = '#fff7e2'; c.lineWidth = 2.5; c.lineJoin = 'round'; c.stroke(); c.fill(); c.lineWidth = 1; c.strokeStyle = INK; c.stroke();
+    if (k === 'capital' || k === 'free') { c.beginPath(); c.arc(x, y, r * 0.42, 0, 7); c.fillStyle = n.color2; c.fill(); }
   }
 }

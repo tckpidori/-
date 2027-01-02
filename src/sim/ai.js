@@ -114,6 +114,8 @@ export function gunnery(g, s, ai, dt) {
 }
 function pickAmmo(g, s, t, d) {
   const r = g.rng.next();
+  // Военные постарше вблизи заряжают по два ядра
+  if (s.cls.tier >= 3 && s.role !== 'merchant' && r > 0.62 && d < g.combat.maxRange(s, 'double') * 0.8) return 'double';
   if (s.nation === 'pirates' || s.elite) {
     if (d < g.combat.maxRange(s, 'grape') * 0.9 && r < 0.2) return 'grape';
     if (t.sails / t.stats.sails > 0.6 && r > 0.82 && d < g.combat.maxRange(s, 'chain')) return 'chain';
@@ -175,7 +177,7 @@ function think(g, s, ai) {
   if (threat && hp < 0.34 && !s.elite && !s.quest?.noSurrender) {
     const adv = shipPower(threat) / shipPower(s);
     let p = 0.012 * clamp(adv, 0.5, 3) * (s.role === 'merchant' ? 2.6 : s.nation === 'pirates' ? 0.8 : 1);
-    if (threat.squad) p *= 1 + g.captain.fear;
+    if (threat.squad) p *= 1 + threat.stats.fear;
     if (dist(s.x, s.z, threat.x, threat.z) < 120 && g.rng.chance(p)) { g.surrender(s, threat); return; }
   }
 
@@ -237,11 +239,12 @@ function think(g, s, ai) {
       ai.target = null;
       return formation(g, s, ai);
     }
-    case 'follow': { // торговец под охраной игрока
+    case 'follow': { // купец под нашей охраной: держится за флагманом, от врагов уходит
       const L = g.player;
-      if (threat && dist(s.x, s.z, threat.x, threat.z) < 110) { ai.target = threat; flee(g, s, threat); if (dist(s.x, s.z, L.x, L.z) < 160) return; }
-      if (ai.path) { if (followPath(g, s, ai)) g.arrived(s); return; }
-      return;
+      ai.leader = L; ai.slot = g.squad.length + (ai.idx || 0);
+      ai.target = threat && dist(s.x, s.z, threat.x, threat.z) < 150 ? threat : null;
+      if (ai.target && dist(s.x, s.z, threat.x, threat.z) < 95 && dist(s.x, s.z, L.x, L.z) < 170) { s.boost = 1; return flee(g, s, threat); }
+      return formation(g, s, ai);
     }
     case 'idle': s.sailTarget = 0; return;
   }

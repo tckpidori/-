@@ -15,5 +15,10 @@ export const GOODS = {
   weapons: { id: 'weapons', name: 'Оружие', base: 126 },
   silk: { id: 'silk', name: 'Шёлк', base: 165 },
   silver: { id: 'silver', name: 'Серебро', base: 225 },
+  // Запрещённый товар: продаётся только на чёрных рынках, сбывается через скупщиков
+  contraband: { id: 'contraband', name: 'Контрабанда', base: 95, illegal: true },
 };
 export const GOOD_LIST = Object.keys(GOODS);
+export const LEGAL_GOODS = GOOD_LIST.filter((g) => !GOODS[g].illegal);
+// Провизия: сколько человек кормит одна мера в сутки
+export const MEN_PER_FOOD = 40;

@@ -39,7 +39,7 @@ export class View {
     on('pickup', (f) => this.fx.pickup(f.x, f.y, f.z));
     on('despawn', (s) => this.#drop(s));
     on('start', () => { for (const s of [...this.views.keys()]) this.#drop(s); this.snap = true; });
-    on('defeat', () => { this.snap = true; }); on('leavePort', () => { this.snap = true; });
+    on('defeat', () => { this.snap = true; }); on('battleStart', () => { this.snap = true; this.zoom = 1; this.shakeK = 0; });
   }
   #drop(s) { const v = this.views.get(s); if (v) { this.scene.remove(v.root); v.dispose(); this.views.delete(s); this.fx.forget(s); } }
   // Мягкие тени-пятна под корпусами: дёшево и хорошо «сажает» корабль на воду

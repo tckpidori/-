@@ -1,11 +1,12 @@
 // Рынки: цена зависит от профиля порта и текущего запаса. Покупка поднимает цену, продажа роняет.
-import { GOODS, GOOD_LIST } from '../data/goods.js';
+import { GOODS, GOOD_LIST, LEGAL_GOODS } from '../data/goods.js';
 import { PORTS, PORT_BY_ID } from '../data/ports.js';
 
-const SIZE = { capital: 1.7, colony: 1.05, factory: 1.15, pirate: 1 };
+const SIZE = { capital: 1.7, colony: 1.05, factory: 1.15, pirate: 1, free: 1.5, cove: 0.5, village: 0.6, mission: 0.4 };
+const RECOVER = 0.1; // доля отклонения запаса, уходящая за сутки
 const ZONE_PROD = 0.6, ZONE_NEED = 1.6, ELAST = 0.42, MARGIN = 0.12;
 
-export const portGoods = (p) => (p.goods === 'all' ? GOOD_LIST : GOOD_LIST.filter((g) => p.goods.includes(g)));
+export const portGoods = (p) => (p.goods === 'all' ? LEGAL_GOODS : GOOD_LIST.filter((g) => p.goods.includes(g)));
 export const portZone = (p, good) => (p.prod.includes(good) ? 'prod' : p.need.includes(good) ? 'need' : 'mid');
 
 export class Economy {
@@ -49,18 +50,18 @@ export class Economy {
 
   // Возвращение запасов к равновесию
   step(days) {
-    const k = 1 - Math.exp(-0.55 * days);
+    const k = 1 - Math.exp(-RECOVER * days);
     for (const p of PORTS) { const st = this.ports[p.id].stock; for (const g in st) st[g] += (this.eq(p, g) - st[g]) * k; }
   }
   dailyEvents(day) {
     const out = [];
     for (const p of PORTS) { const st = this.ports[p.id]; if (st.ev && st.ev.until <= day) st.ev = null; }
-    const n = this.rng.int(1, 3);
+    const n = this.rng.chance(0.4) ? 1 : 0;
     for (let i = 0; i < n; i++) {
       const p = this.rng.pick(PORTS), st = this.ports[p.id];
       if (st.ev) continue;
       const g = this.rng.pick(portGoods(p)), up = this.rng.chance(0.62);
-      st.ev = { good: g, mul: up ? this.rng.range(1.45, 1.9) : this.rng.range(0.5, 0.68), until: day + this.rng.int(2, 4) };
+      st.ev = { good: g, mul: up ? this.rng.range(1.45, 1.9) : this.rng.range(0.5, 0.68), until: day + this.rng.int(9, 18) };
       out.push({ port: p.id, good: g, up, day, text: `${p.name}: ${up ? 'не хватает товара' : 'склады переполнены'} — ${GOODS[g].name.toLowerCase()}` });
     }
     this.news = [...out, ...this.news].slice(0, 8);

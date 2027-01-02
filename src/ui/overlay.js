@@ -18,13 +18,14 @@ export class Overlay {
     this.resize();
   }
   resize() { const d = (this.d = Math.min(2, window.devicePixelRatio || 1)); this.c.width = this.v.w * d; this.c.height = this.v.h * d; }
+  clear() { this.pops.length = 0; this.aim = null; this.steering = false; this.x.setTransform(1, 0, 0, 1, 0, 0); this.x.clearRect(0, 0, this.c.width, this.c.height); }
   text(s, x, y, size, col, w = 800, align = 'center') {
     const c = this.x; c.font = `${w} ${size}px "Alegreya Sans",sans-serif`; c.textAlign = align; c.lineWidth = 3.5; c.strokeStyle = 'rgba(4,22,28,.85)'; c.lineJoin = 'round'; c.strokeText(s, x, y); c.fillStyle = col; c.fillText(s, x, y);
   }
   render(dt, alpha) {
     const c = this.x, v = this.v, g = this.g, pl = g.player;
     c.setTransform(this.d, 0, 0, this.d, 0, 0); c.clearRect(0, 0, v.w, v.h);
-    if (!pl || this.hidden) return;
+    if (!pl || this.hidden || g.mode !== 'battle') return;
     this.#course(c); this.#arcs(c);
     for (const s of g.ships) this.#ship(c, s, pl);
     this.#marks(c, pl);
@@ -64,11 +65,6 @@ export class Overlay {
   #course(c) {
     const g = this.g, s = g.player, v = this.v;
     if (s.state !== 'ok') return;
-    if (g.autopilot) {
-      const p = g.autopilot.path; c.beginPath(); v.project(s.x, 0.5, s.z, o); c.moveTo(o.x, o.y);
-      for (let i = g.autopilot.pi; i < Math.min(p.length, g.autopilot.pi + 3); i++) { v.project(p[i].x, 0.5, p[i].z, o); if (o.behind) break; c.lineTo(o.x, o.y); }
-      c.setLineDash([3, 10]); c.lineCap = 'round'; c.strokeStyle = 'rgba(247,238,218,.75)'; c.lineWidth = 3; c.stroke(); c.setLineDash([]); return;
-    }
     const e = Math.abs(Math.atan2(Math.sin(s.heading - s.yaw), Math.cos(s.heading - s.yaw)));
     if (!this.steering && e < 0.12) return;
     const a = s.cls.L * 0.62 + 2, b = a + 26; v.project(s.x + Math.sin(s.heading) * a, 0.5, s.z + Math.cos(s.heading) * a, o); v.project(s.x + Math.sin(s.heading) * b, 0.5, s.z + Math.cos(s.heading) * b, o2);
@@ -102,16 +98,14 @@ export class Overlay {
   }
   // Метка цели контракта и ближайший враг: над точкой или у края экрана
   #marks(c, pl) {
-    const g = this.g, m = g.quests.marker();
+    const g = this.g, m = g.quests.tut ? g.quests.marker() : null;
     if (m) this.#pin(c, pl, m.x, m.z, '#f4c04a', m.label, m.r);
-    for (const q of g.profile.maps) if (dist(q.x, q.z, pl.x, pl.z) < 420) this.#pin(c, pl, q.x, q.z, '#ff8a6c', 'Клад', 0);
-    for (const f of g.floats) if (f.type === 'event') this.#pin(c, pl, f.x, f.z, '#bfe6ff', 'Сигнал', 0);
     for (const s of g.ships) {
       if (s.squad || s.role === 'dummy') continue;
       if (s.state === 'surrendered') this.#edge(c, pl, s, '#fff'); else if (s.state === 'ok' && g.hostile(pl, s) && dist(s.x, s.z, pl.x, pl.z) < 260) this.#edge(c, pl, s, '#ff6a48');
       else if (s.quest && s.quest.ally) this.#edge(c, pl, s, '#8fe0b0');
     }
-    for (const p of g.world.ports) { const d = dist(p.dockX, p.dockZ, pl.x, pl.z); if (d > 340 || !g.profile.known[p.id]) continue; this.v.project(p.x, 34, p.z, o); if (o.x > 30 && o.x < this.v.w - 30 && o.y > 20 && o.y < this.v.h) { this.text(p.name, o.x, o.y, 19, NATIONS[p.nation].id === 'pirates' ? '#e9e4d8' : '#fff7e2'); } }
+    for (const p of g.world.ports) { const d = dist(p.dockX, p.dockZ, pl.x, pl.z); if (d > 420 || !g.profile.known[p.id]) continue; this.v.project(p.x, 34, p.z, o); if (o.x > 30 && o.x < this.v.w - 30 && o.y > 20 && o.y < this.v.h) { this.text(p.name, o.x, o.y, 19, NATIONS[p.nation].id === 'pirates' ? '#e9e4d8' : '#fff7e2'); } }
   }
   #edgePos(x, z) {
     const v = this.v, mx = 34, my0 = this.top, my1 = v.w < 620 ? 236 : 40; v.project(x, 2, z, o);

@@ -1,9 +1,8 @@
-// Боевой интерфейс и ввод: плавающий штурвал, рычаг парусов, кнопка огня, клавиатура, щипок.
+// Боевой интерфейс и ввод: плавающий штурвал, рычаг парусов, кнопка огня, клавиатура, щипок. На карте он скрыт.
 import { $, el, num, vibrate, esc } from './dom.js';
 import { icon, AMMO_ICON } from './icons.js';
 import { AMMO, AMMO_LIST } from '../data/ships.js';
 import { NATIONS } from '../data/nations.js';
-import { TUTORIAL_TEXT } from '../sim/quests.js';
 import { clamp, clamp01, dist } from '../core/math.js';
 import { sideFor, SIDE_ARC } from '../sim/combat.js';
 import { windKnots, seaName } from '../sim/waves.js';
@@ -19,15 +18,15 @@ export class Hud {
       <div id="squad"></div>
       <button id="goal" class="plate" aria-label="Журнал">${icon('flag')}<span><b></b><small></small></span></button>
       <div id="foe" class="plate" hidden><div class="hd"><b></b><span class="th"></span></div><small><span class="kd"></span><span class="ds"></span></small><div class="two"><div class="bar h"><u></u><i></i></div><div class="bar s" style="--c:#bfe6ff"><i></i></div><div class="bar c" style="--c:#f4c04a"><i></i></div></div></div>
-      <button id="mini" aria-label="Карта"><canvas width="208" height="208"></canvas><span class="lbl"></span></button>
+      <div id="mini" aria-hidden="true"><canvas width="208" height="208"></canvas><span class="lbl"></span></div>
       <div id="stick">${icon('helm')}<u></u></div>
       <div id="sails" class="plate" role="slider" aria-label="Паруса" aria-valuemin="0" aria-valuemax="3" tabindex="0"><span class="tick" style="bottom:129px">${icon('sail')}</span><span class="tick" style="bottom:88px"><s></s></span><span class="tick" style="bottom:47px"><s></s></span><span class="tick" style="bottom:5px">${icon('anchor')}</span><span class="knob"></span></div>
       <div id="speed"></div>
       <div id="guns"><div id="ammos" class="plate" hidden></div>
         <button id="keg" class="sm" aria-label="Пороховая бочка">${icon('keg')}<em></em></button><button id="rep" class="sm" aria-label="Ремонт">${icon('hammer')}<em></em></button><button id="ammo" class="sm" aria-label="Снаряды"></button>
         <button id="fire" aria-label="Огонь"><svg class="ring" viewBox="0 0 122 122"><g fill="none" stroke-width="6" stroke-linecap="butt"><circle cx="61" cy="61" r="57" stroke="rgba(4,22,28,.7)"/><path class="rl" stroke="#f4c04a" d="M58 4A57 57 0 0 0 58 118"/><path class="rr" stroke="#f4c04a" d="M64 4A57 57 0 0 1 64 118"/></g></svg>${icon('cannon')}<span>Огонь</span></button></div>
-      <div id="ctx"></div><div id="grap" hidden>Крючья на борту! Уходите!<div class="bar"><i></i></div></div><div id="tut" hidden></div>`;
-    this.q = {}; for (const id of ['zone', 'ship', 'squad', 'goal', 'foe', 'mini', 'stick', 'sails', 'speed', 'guns', 'ammos', 'keg', 'rep', 'ammo', 'fire', 'ctx', 'grap', 'tut']) this.q[id] = $('#' + id, root);
+      <div id="ctx"></div><div id="grap" hidden>Крючья на борту! Уходите!<div class="bar"><i></i></div></div>`;
+    this.q = {}; for (const id of ['zone', 'ship', 'squad', 'goal', 'foe', 'mini', 'stick', 'sails', 'speed', 'guns', 'ammos', 'keg', 'rep', 'ammo', 'fire', 'ctx', 'grap']) this.q[id] = $('#' + id, root);
     this.mini = $('canvas', this.q.mini).getContext('2d'); this.rl = $('.rl', root); this.rr = $('.rr', root);
     for (const r of [this.rl, this.rr]) r.style.strokeDasharray = RING / 2;
     this.#stick(); this.#sailLever(); this.#fire(); this.#buttons(); this.#keyboard(); this.#canvas(); this.#events();
@@ -82,20 +81,19 @@ export class Hud {
   }
   #buttons() {
     const g = this.g, q = this.q, ui = this.ui, on = (e, f) => e.addEventListener('click', () => { ui.audio.unlock(); f(); });
-    on(q.ship, () => ui.open('cabin')); on(q.mini, () => ui.open('map')); on(q.goal, () => ui.open('cabin', { tab: 'journal' }));
+    on(q.ship, () => ui.open('cabin')); on(q.goal, () => ui.open('cabin', { tab: 'journal' }));
     on(q.rep, () => this.repair()); on(q.keg, () => this.keg());
     on(q.ammo, () => { q.ammos.hidden = !q.ammos.hidden; this.drawAmmos(); });
     q.ammos.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && g.setAmmo(b.dataset.id)) { q.ammos.hidden = true; ui.audio.ui('tick'); } });
     q.squad.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.i === 'hold') { g.squadHold = !g.squadHold; ui.toast(g.squadHold ? 'Эскадра держится рядом' : 'Эскадра атакует по готовности'); this.drawSquad(); } else if (g.takeHelm(+b.dataset.i)) ui.audio.ui('tick'); });
     q.ctx.addEventListener('click', (e) => { const b = e.target.closest('[data-c]'); if (b) this.ctx(b.dataset.c); });
-    q.tut.addEventListener('click', (e) => { if (e.target.closest('button')) g.quests.skipTutorial(); });
   }
   repair() { const r = this.g.useRepair(); if (r === 'none') this.ui.toast('Ремкомплекты кончились', 'bad'); else if (r === 'full') this.ui.toast('Чинить нечего'); else if (r === 'wait') this.ui.toast('Плотники ещё заняты'); }
   keg() { const r = this.g.useKeg(); if (r === 'none') this.ui.toast('Пороховых бочек нет', 'bad'); }
   ctx(c) {
     const g = this.g;
-    if (c === 'port') this.ui.tryPort(g.dockable()); else if (c === 'board') { const b = g.boardable(); if (b) this.ui.board(b); } else if (c === 'dig') { const m = g.diggable(); if (m) this.ui.dig(m); }
-    else if (c === 'stop') { g.autopilot = null; g.warp = 1; g.setSails(0.34); g.emit('autopilot', null); } else if (c === 'warp') { g.warp = g.warp >= 4 ? 1 : g.warp * 2; }
+    if (c === 'board') { const b = g.boardable(); if (b) this.ui.board(b); }
+    else if (c === 'leave' && g.battle && g.battle.canLeave) { g.leaveBattle(); return; }
     this.slow(true);
   }
   // ————— Сцена: выбор цели и масштаб —————
@@ -105,7 +103,7 @@ export class Hud {
     const move = (e) => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, e); if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); if (pinch > 0) this.v.zoom = clamp((this.v.zoom * pinch) / d, 0.55, 2.1); pinch = d; } };
     const up = (e) => { pts.delete(e.pointerId); if (tap && performance.now() - tap.t < 350 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 14) this.pick(e.clientX, e.clientY); tap = null; };
     c.addEventListener('pointerdown', down); c.addEventListener('pointermove', move); c.addEventListener('pointerup', up); c.addEventListener('pointercancel', (e) => { pts.delete(e.pointerId); tap = null; });
-    addEventListener('wheel', (e) => { if (!this.ui.stack.length) this.v.zoom = clamp(this.v.zoom * (1 + e.deltaY * 0.001), 0.55, 2.1); }, { passive: true });
+    addEventListener('wheel', (e) => { if (!this.ui.stack.length && this.g.mode === 'battle') this.v.zoom = clamp(this.v.zoom * (1 + e.deltaY * 0.001), 0.55, 2.1); }, { passive: true });
     // Короткий тап в зоне штурвала тоже выбирает цель
     let zt = null; this.q.zone.addEventListener('pointerdown', (e) => { zt = { x: e.clientX, y: e.clientY, t: performance.now() }; }); this.q.zone.addEventListener('pointerup', (e) => { if (zt && performance.now() - zt.t < 240 && Math.hypot(e.clientX - zt.x, e.clientY - zt.y) < 9) this.pick(e.clientX, e.clientY, true); });
   }
@@ -122,16 +120,16 @@ export class Hud {
     addEventListener('keydown', (e) => {
       if (/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) return;
       if (e.code === 'Escape') { if (this.ui.stack.length) this.ui.back(); else this.ui.open('cabin'); return; }
-      if (this.ui.stack.length || !this.g.player) return;
+      if (this.ui.stack.length || !this.g.player || this.g.mode !== 'battle' || this.root.hidden) return;
       const a = map[e.code];
       if (a) { e.preventDefault(); if (document.activeElement === this.q.sails) return; if (e.repeat) return; if (a === 'up') this.stepSail(1); else if (a === 'down') this.stepSail(-1); else K.add(a); return; }
       if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) this.startAim(); }
       else if (e.repeat) return;
-      else if (/^Digit[1-4]$/.test(e.code)) this.g.setAmmo(AMMO_LIST[+e.code[5] - 1]);
-      else if (e.code === 'KeyR') this.repair(); else if (e.code === 'KeyQ') this.keg(); else if (e.code === 'KeyM') this.ui.open('map'); else if (e.code === 'KeyJ') this.ui.open('cabin', { tab: 'journal' });
+      else if (/^Digit[1-6]$/.test(e.code)) this.g.setAmmo(AMMO_LIST[+e.code[5] - 1]);
+      else if (e.code === 'KeyR') this.repair(); else if (e.code === 'KeyQ') this.keg(); else if (e.code === 'KeyL') this.ctx('leave'); else if (e.code === 'KeyJ') this.ui.open('cabin', { tab: 'journal' });
       else if (e.code === 'Tab') { e.preventDefault(); this.cycle(); } else if (e.code === 'KeyE' || e.code === 'Enter') { const b = $('.cta', this.q.ctx); if (b) b.click(); }
     });
-    addEventListener('keyup', (e) => { const a = map[e.code]; if (a) { K.delete(a); if (!K.size && this.g.player) { this.g.player.manualRudder = null; } } if (e.code === 'Space') this.endAim(!this.ui.stack.length); });
+    addEventListener('keyup', (e) => { const a = map[e.code]; if (a) { K.delete(a); if (!K.size && this.g.player) { this.g.player.manualRudder = null; } } if (e.code === 'Space' && this.ov.aim) this.endAim(!this.ui.stack.length && this.g.mode === 'battle'); });
     addEventListener('blur', () => { K.clear(); this.ov.aim = null; if (this.g.player) this.g.player.manualRudder = null; });
   }
   cycle() { const g = this.g, p = g.player, l = g.ships.filter((s) => !s.squad && s.state === 'ok' && dist(s.x, s.z, p.x, p.z) < 260).sort((a, b) => g.hostile(p, b) - g.hostile(p, a) || dist(a.x, a.z, p.x, p.z) - dist(b.x, b.z, p.x, p.z)); if (l.length) g.selectTarget(l[(l.indexOf(g.target) + 1) % l.length]); }
@@ -140,32 +138,26 @@ export class Hud {
   #events() {
     const g = this.g, on = (e, f) => g.on(e, f);
     on('sails', () => this.drawSails()); on('gold', () => this.slow(true)); on('squad', () => this.drawSquad()); on('helm', (s, quiet) => { this.drawSquad(); this.drawSails(); if (!quiet) this.ui.toast(`Вы у штурвала: «${s.name}»`, 'good'); });
-    on('items', () => this.drawItems()); on('ammo', () => this.drawItems()); on('tutorial', (t) => this.drawTut(t)); on('start', () => this.refresh());
-    on('grapple', (s) => { this.q.grap.hidden = !s; if (s) vibrate([60, 60, 60]); }); on('boarded', () => { this.q.grap.hidden = true; }); on('explored', () => { this.maskDirty = true; }); on('autopilot', () => this.slow(true)); on('leavePort', () => this.refresh());
+    on('items', () => this.drawItems()); on('ammo', () => this.drawItems()); on('start', () => this.refresh()); on('battleStart', () => this.refresh()); on('battleState', () => this.slow(true));
+    on('grapple', (s) => { this.q.grap.hidden = !s; if (s) vibrate([60, 60, 60]); }); on('boarded', () => { this.q.grap.hidden = true; });
   }
-  refresh() { this.cache = {}; this.drawSquad(); this.drawSails(); this.drawItems(); this.drawTut(this.g.quests.tut); this.maskDirty = true; this.slow(true); }
+  refresh() { this.cache = {}; this.keys.clear(); this.ov.aim = null; this.q.fire.classList.remove('hold'); this.q.grap.hidden = !this.g.grapple; this.q.ammos.hidden = true; this.drawSquad(); this.drawSails(); this.drawItems(); this.ui.drawTut(this.g.quests.tut); this.slow(true); }
   drawSails() { const i = this.sailIdx(); const k = $('.knob', this.q.sails); k.style.bottom = [5, 47, 88, 129][i] + 'px'; k.innerHTML = i ? ['', '⅓', '⅔', ''][i] || icon('sail') : icon('anchor'); this.q.sails.setAttribute('aria-valuenow', i); }
   drawItems() {
     const g = this.g, p = g.profile, s = g.player; if (!s) return;
     $('em', this.q.rep).textContent = p.items.repair || 0; $('em', this.q.keg).textContent = p.items.keg || 0;
     this.q.keg.classList.toggle('off', !p.items.keg); this.q.ammo.innerHTML = icon(AMMO_ICON[s.ammo]) + (s.ammo === 'round' ? '' : `<em>${p.ammo[s.ammo] || 0}</em>`); this.drawAmmos();
   }
-  drawAmmos() { const g = this.g, p = g.profile; if (this.q.ammos.hidden) return; this.q.ammos.innerHTML = AMMO_LIST.map((id) => `<button data-id="${id}" class="${g.player.ammo === id ? 'on' : ''} ${id !== 'round' && !p.ammo[id] ? 'off' : ''}">${icon(AMMO_ICON[id])}${AMMO[id].short}<br>${id === 'round' ? '∞' : p.ammo[id] || 0}</button>`).join(''); }
+  drawAmmos() { const g = this.g, p = g.profile; if (this.q.ammos.hidden) return; this.q.ammos.innerHTML = AMMO_LIST.map((id) => `<button data-id="${id}" class="${g.player.ammo === id ? 'on' : ''} ${id !== 'round' && !p.ammo[id] ? 'off' : ''}" aria-label="${AMMO[id].name}">${icon(AMMO_ICON[id])}${AMMO[id].short}<br>${id === 'round' ? '∞' : p.ammo[id] || 0}</button>`).join(''); }
   drawSquad() {
     const g = this.g; if (!g.squad) return;
     this.q.squad.innerHTML = g.squad.length < 2 ? '' : g.squad.map((s, i) => (s === g.player ? '' : `<button class="plate" data-i="${i}" aria-label="Взять штурвал: ${esc(s.name)}">${icon('swap')}<span>${esc(s.name.length > 12 ? s.name.slice(0, 11) + '…' : s.name)}<div class="bar" style="--c:#5fc08a"><i data-sq="${i}"></i></div></span></button>`)).join('') + `<button class="plate" data-i="hold">${icon(g.squadHold ? 'shield' : 'sabre')}${g.squadHold ? 'Держаться' : 'В атаку'}</button>`;
     this.sqBars = [...this.q.squad.querySelectorAll('[data-sq]')];
   }
-  drawTut(t) {
-    const q = this.q; for (const e of this.root.querySelectorAll('.hl')) e.classList.remove('hl');
-    q.tut.hidden = !t; if (!t) return;
-    const x = TUTORIAL_TEXT[t.step]; q.tut.innerHTML = `<h3>${x.title}</h3><p>${x.text}</p><button>Пропустить</button>`;
-    if (x.hl && q[x.hl]) q[x.hl].classList.add('hl');
-  }
   // Указатели у края экрана не должны прятаться под верхними плашками
   insets() {
     const q = this.q, narrow = innerWidth < 620; let b = 0;
-    for (const e of narrow ? [q.ship, q.mini, q.foe, q.goal, q.tut] : [q.foe, q.goal, q.tut]) if (!e.hidden) b = Math.max(b, e.getBoundingClientRect().bottom);
+    for (const e of narrow ? [q.ship, q.mini, q.foe, q.goal, this.ui.tutEl] : [q.foe, q.goal, this.ui.tutEl]) if (!e.hidden) b = Math.max(b, e.getBoundingClientRect().bottom);
     this.ov.top = Math.max(narrow ? 130 : 64, b + 26);
   }
 
@@ -182,7 +174,7 @@ export class Hud {
     this.t -= dt; if (this.t <= 0) { this.t = 0.12; this.slow(); }
   }
   slow(force) {
-    const g = this.g, s = g.player, q = this.q; if (!s || !g.ready) return; if (force) this.t = 0.12;
+    const g = this.g, s = g.player, q = this.q, bt = g.battle; if (!s || !g.ready || g.mode !== 'battle' || !bt) return; if (force) this.t = 0.12;
     const sc = (k, e, v) => this.set(k, Math.round(clamp01(v) * 200) / 200, (x) => { e.style.transform = `scaleX(${x})`; });
     this.set('nm', s.name, (v) => { $('b', q.ship).textContent = v; });
     const hp = s.hull / s.stats.hull; sc('hull', $('.hull i', q.ship), hp); sc('hull2', $('.hull u', q.ship), hp); sc('sl', $('.sl i', q.ship), s.sails / s.stats.sails);
@@ -194,9 +186,14 @@ export class Hud {
     if (g.grapple) $('.bar i', q.grap).style.transform = `scaleX(${clamp01(g.grapple.t / 5)})`;
     // Цель или задание
     const t = g.target; this.set('foe', !!t, (v) => { q.foe.hidden = !v; });
-    const info = g.quests.trackedInfo(), m = g.quests.marker(), showGoal = !!info && !g.quests.tut && !(t && (innerWidth < 1100 || innerHeight < 420));
+    // Что происходит в бою: вместо цели задания
+    const fort = bt.kind === 'siege' && bt.port ? g.fortOf(bt.port) : null, showGoal = bt.kind !== 'sandbox' && !(t && (innerWidth < 1100 || innerHeight < 420));
     this.set('goalv', showGoal, (v) => { q.goal.hidden = !v; });
-    if (showGoal) { this.set('g1', info.title, (v) => { $('b', q.goal).textContent = v; }); this.set('g2', [info.sub, m ? `${num(dist(s.x, s.z, m.x, m.z))} м` : ''].filter(Boolean).join(' · '), (v) => { $('small', q.goal).textContent = v; }); }
+    if (showGoal) {
+      const a = fort ? `Штурм: ${bt.port.name}` : bt.foes ? `Противников: ${bt.foes}` : bt.prizes ? 'Противник сдался' : 'Море чистое';
+      const b = fort && fort.hp > 0 ? `Форт ${Math.round((fort.hp / fort.hpMax) * 100)}%${bt.foes ? `, кораблей ${bt.foes}` : ''}` : fort && bt.foes ? `Форт молчит, кораблей ${bt.foes}` : bt.canLeave ? (bt.foes ? 'Оторвались: можно уходить' : bt.prizes ? 'Заберите добычу или уходите' : 'Можно возвращаться на карту') : bt.fort ? 'Под огнём форта не уйти' : 'Чтобы уйти, оторвитесь от врага';
+      this.set('g1', a, (v) => { $('b', q.goal).textContent = v; }); this.set('g2', b, (v) => { $('small', q.goal).textContent = v; });
+    }
     if (t) {
       const ship = !!t.cls, d = dist(s.x, s.z, t.x, t.z); this.set('fo', ship, (v) => q.foe.classList.toggle('fort', !v)); this.set('fn', ship ? (t.elite ? t.captain : `«${t.name}»`) : 'Форт', (v) => { $('b', q.foe).textContent = v; });
       const r = ship ? g.powerRatio(t) : 2, hos = ship ? g.hostile(s, t) : t.mad || g.nationHostile(t.nation), th = !hos ? ['мирный', 'good'] : r < 0.65 ? ['слабее вас', 'good'] : r < 1.25 ? ['на равных', 'au'] : r < 2 ? ['сильнее вас', 'bad'] : ['смертельно опасен', 'bad'];
@@ -205,25 +202,24 @@ export class Hud {
       const hk = ship ? t.hull / t.stats.hull : t.hp / t.hpMax; sc('fh', $('.h i', q.foe), hk); sc('fh2', $('.h u', q.foe), hk); sc('fs', $('.s i', q.foe), ship ? t.sails / t.stats.sails : 0); sc('fc', $('.c i', q.foe), ship ? t.crew / t.stats.crew : 0);
     }
     // Контекстные кнопки
-    const b = g.boardable(), p = g.dockable(), dg = g.diggable(), ap = g.autopilot; let h = '';
+    const b = g.boardable(); let h = '';
     if (b) h += `<button class="cta red" data-c="board">${icon(b.state === 'surrendered' ? 'chest' : 'sabre')}${b.state === 'surrendered' ? 'Забрать добычу' : 'На абордаж'}</button>`;
-    if (dg) h += `<button class="cta" data-c="dig">${icon('spade')}Копать</button>`;
-    if (p && !g.inCombat) h += `<button class="cta" data-c="port">${icon('anchor')}В порт</button>`; else if (p && g.portStatus(p) === 'raid') h += `<button class="cta red" data-c="port">${icon('chest')}Взять порт</button>`;
-    if (ap && !p) h += `<div id="auto" class="plate">${icon('helm')}<span>${ap.dest ? esc(ap.dest.name) : 'По курсу'}</span><button data-c="warp" class="${g.warp > 1 ? 'on' : ''}" aria-label="Ускорение времени">×${g.warp}</button><button data-c="stop" aria-label="Взять штурвал">${icon('close')}</button></div>`;
+    if (bt.canLeave) h += bt.foes ? `<button class="cta dim" data-c="leave">${icon('sail')}Уйти из боя</button>` : `<button class="cta" data-c="leave">${icon('map')}${bt.sum.sunk + bt.sum.captured > 0 || bt.prizes ? 'Завершить бой' : 'На карту'}</button>`;
     this.set('ctx', h, (v) => { q.ctx.innerHTML = v; });
     this.#mini(s);
     const e = g.env; this.set('wl', `${windKnots(e.wind)} уз · ${seaName(g.waves.sea)}`, (v) => { $('.lbl', q.mini).textContent = v; });
-    this.set('ins', `${!q.tut.hidden && g.quests.tut?.step}|${q.foe.hidden}|${q.goal.hidden}|${innerWidth}|${innerHeight}`, () => this.insets());
+    this.set('ins', `${g.quests.tut?.step}|${q.foe.hidden}|${q.goal.hidden}|${innerWidth}|${innerHeight}`, () => this.insets());
     this.ui.veil(e);
   }
   #mini(s) {
-    const c = this.mini, g = this.g, W = 208, k = 0.27, art = this.ui.art; if (this.maskDirty) { art.updateMask(g.profile.explored); this.maskDirty = false; }
+    const c = this.mini, g = this.g, W = 208, k = 0.27, art = this.ui.art;
     c.save(); c.beginPath(); c.arc(W / 2, W / 2, W / 2, 0, 7); c.clip(); art.draw(c, W, W, s.x, s.z, k, { mask: false });
     const P = (x, z) => [W / 2 + (x - s.x) * k, W / 2 + (z - s.z) * k];
     for (const st of g.env.storms) { const [x, y] = P(st.x, st.z); c.fillStyle = `rgba(52,62,84,${0.4 * (st.fade ?? 1)})`; c.beginPath(); c.arc(x, y, st.r * k * 0.8, 0, 7); c.fill(); }
-    for (const p of g.world.ports) { const [x, y] = P(p.dockX, p.dockZ); if (Math.hypot(x - W / 2, y - W / 2) < W) MapArt.port(c, x, y, p, 8); }
+    for (const p of g.world.ports) { const [x, y] = P(p.shoreX, p.shoreZ); if (Math.hypot(x - W / 2, y - W / 2) < W) MapArt.port(c, x, y, p, 8); }
+    for (const f of g.forts) { if (f.hp <= 0 || !g.fortHostile(f)) continue; const [x, y] = P(f.x, f.z); if (Math.hypot(x - W / 2, y - W / 2) > W) continue; c.beginPath(); c.arc(x, y, f.range * k, 0, 7); c.fillStyle = 'rgba(216,50,26,.13)'; c.fill(); c.strokeStyle = 'rgba(216,50,26,.7)'; c.lineWidth = 2; c.stroke(); }
     for (const o of g.ships) { if (o === s || o.state === 'gone' || o.state === 'sinking') continue; const [x, y] = P(o.x, o.z); c.fillStyle = o.squad ? '#2f9b62' : o.state === 'surrendered' ? '#fff' : g.hostile(s, o) ? '#d8321a' : '#3a5f74'; c.beginPath(); c.arc(x, y, 5.5, 0, 7); c.fill(); c.strokeStyle = '#fff7e2'; c.lineWidth = 1.5; c.stroke(); }
-    const m = g.quests.marker(); if (m) { let [x, y] = P(m.x, m.z); const d = Math.hypot(x - W / 2, y - W / 2), R = W / 2 - 14; if (d > R) { x = W / 2 + ((x - W / 2) / d) * R; y = W / 2 + ((y - W / 2) / d) * R; } c.fillStyle = '#f4c04a'; c.strokeStyle = '#2a1a10'; c.lineWidth = 2; c.beginPath(); c.moveTo(x, y - 10); c.lineTo(x + 8, y); c.lineTo(x, y + 10); c.lineTo(x - 8, y); c.closePath(); c.fill(); c.stroke(); }
+    const m = g.quests.tut ? g.quests.marker() : null; if (m) { let [x, y] = P(m.x, m.z); const d = Math.hypot(x - W / 2, y - W / 2), R = W / 2 - 14; if (d > R) { x = W / 2 + ((x - W / 2) / d) * R; y = W / 2 + ((y - W / 2) / d) * R; } c.fillStyle = '#f4c04a'; c.strokeStyle = '#2a1a10'; c.lineWidth = 2; c.beginPath(); c.moveTo(x, y - 10); c.lineTo(x + 8, y); c.lineTo(x, y + 10); c.lineTo(x - 8, y); c.closePath(); c.fill(); c.stroke(); }
     MapArt.ship(c, W / 2, W / 2, s.yaw, 13, '#fff7e2'); c.restore();
     // Ветер: стрелка на ободе показывает, куда он дует
     const a = g.env.windDir, x = W / 2 - Math.sin(a) * (W / 2 - 13), y = W / 2 - Math.cos(a) * (W / 2 - 13); c.save(); c.translate(x, y); c.rotate(Math.PI - a); c.beginPath(); c.moveTo(0, -17); c.lineTo(11, 3); c.lineTo(4, 3); c.lineTo(4, 15); c.lineTo(-4, 15); c.lineTo(-4, 3); c.lineTo(-11, 3); c.closePath(); c.fillStyle = '#1f7f9c'; c.strokeStyle = '#fff7e2'; c.lineWidth = 3; c.stroke(); c.fill(); c.restore();

@@ -37,6 +37,24 @@ const S = {
   ram: '<path d="M3 8h9l9 4-9 4H3zM7 8v8"/>', bow: '<path d="M4 19c0-8 4-13 8-16 4 3 8 8 8 16zM12 3v10M9 13h6"/>', pump: '<path d="M8 21V9h8v12zM12 9V3M8 3h8M16 13h4v4M10 21h4"/>', fin: '<path d="M3 9c6 2 12 2 18 0-1 6-4.500 9-9 9s-8-3-9-9ZM12 18v3.500"/>', scope: '<path d="M3 14l10-5 2 4-10 5zM13 8.500l5-2.500 2.500 5-5 2.500z"/>',
   wind: '<path d="M3 9h11a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 17h7"/>', spade: '<path d="M14.500 9.500 21 3M8 11l5 5-3.500 4c-1.500 1.500-4.500 1.500-6 .500-1-1.500-1-4.500.500-6zM18.500 2.500l3 3"/>', swap: '<path d="M4 8h14l-4-4M20 16H6l4 4"/>',
   drop: '<path d="M12 3c4 5 6.500 8 6.500 11.500a6.500 6.500 0 0 1-13 0C5.500 11 8 8 12 3Z"/>', hourglass: '<path d="M6 3h12M6 21h12M7.500 3c0 5 3 6.500 4.500 9-1.500 2.500-4.500 4-4.500 9M16.500 3c0 5-3 6.500-4.500 9 1.500 2.500 4.500 4 4.500 9"/>',
+  link: '<rect x="3" y="8.500" width="10" height="7" rx="3.500"/><rect x="11" y="8.500" width="10" height="7" rx="3.500"/>',
+  dice: '<rect x="4" y="4" width="16" height="16" rx="3"/><g fill="currentColor" stroke="none"><circle cx="8.500" cy="8.500" r="1.400"/><circle cx="15.500" cy="8.500" r="1.400"/><circle cx="12" cy="12" r="1.400"/><circle cx="8.500" cy="15.500" r="1.400"/><circle cx="15.500" cy="15.500" r="1.400"/></g>',
+  bell: '<path d="M6 17c1-2 1.500-4 1.500-7a4.500 4.500 0 0 1 9 0c0 3 .500 5 1.500 7zM4.500 17h15M10 20a2 2 0 0 0 4 0M12 3v2.500"/>',
+  book: '<path d="M4 5c3-1.500 5.500-1.500 8 0 2.500-1.500 5-1.500 8 0v14c-3-1.500-5.500-1.500-8 0-2.500-1.500-5-1.500-8 0zM12 5v14"/>',
+  bomb: '<circle cx="11" cy="14" r="6.500" fill="currentColor"/><path d="M15 9l2.500-2.500M17.500 6.500c.500-2 2-3 3.500-2.500"/>',
+  double: '<circle cx="8.500" cy="13" r="5.500" fill="currentColor"/><circle cx="16" cy="11" r="5" fill="currentColor" stroke="var(--ink,#0c2a33)" stroke-width="1.200"/>',
+  bread: '<path d="M4 12c-1.500-4 2-7 8-7s9.500 3 8 7c-.500 1.400-1.500 2-2 2v5H6v-5c-.500 0-1.500-.600-2-2ZM9 9.500V12M12 9v3M15 9.500V12"/>',
+  play: '<path d="M7 5l12 7-12 7z" fill="currentColor"/>', pause: '<path d="M8 5v14M16 5v14" stroke-width="3"/>',
+  bank: '<path d="M8.500 4h7l-1.500 3.500h-4zM10 7.500C6.500 10 4.500 12.500 4.500 15.500c0 3.200 2.800 5 7.500 5s7.500-1.800 7.500-5c0-3-2-5.500-5.500-8"/><circle cx="12" cy="14.500" r="2.200"/>',
+  town: '<path d="M3 20.500h18M5 20.500V11l4-3 4 3v9.500M13 20.500V7.500l3-3 3 3v13M8 14.500h2M8 17.500h2M15.500 10.500h1M15.500 13.500h1M15.500 16.500h1"/>',
+  medal: '<circle cx="12" cy="15" r="5.500"/><path d="M8.500 10.500 6 3h4l2 5 2-5h4l-2.500 7.500M12 12.500v5"/>',
+  tag: '<path d="M3.500 12.500V4.500h8l9 9-8 8zM8 8.500h.010"/>',
+  door: '<path d="M6 21V4l9-1.500V21M4 21h16M15 5.500h3V21M11.500 12.500v1.500"/>',
+  moon: '<path d="M19.500 14.500A8 8 0 1 1 9.500 4.500a6.500 6.500 0 0 0 10 10Z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.500v2.500M12 19v2.500M2.500 12H5M19 12h2.500M5.300 5.300l1.800 1.800M16.900 16.900l1.800 1.800M18.700 5.300l-1.800 1.800M7.100 16.900l-1.800 1.800"/>',
+  storm: '<path d="M7 15.500a4.500 4.500 0 0 1 .500-9 5.500 5.500 0 0 1 10.500 1.500 3.800 3.800 0 0 1-.500 7.500M12.500 12l-3 5h4l-2.500 4.500"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4.500 21c0-4.500 3-7 7.500-7s7.500 2.500 7.500 7"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.500h.010"/>',
 };
 const G = {
   food: ['#d9a14e', '<path d="M3 14c0-5 4-8 9-8s9 3 9 8c0 3-2 4-4 4H7c-2 0-4-1-4-4Z"/><path d="M8 9l1.500 3M12 8l1.500 3M16 9l1.500 3" stroke="#8a5a24" fill="none"/>'],
@@ -55,8 +73,9 @@ const G = {
   weapons: ['#7d868f', '<path d="M21 2 9 14l1.500 1.500L22 4zM5 14l5.500 5.500M7.500 16.500 3 21" stroke="#c9a24a" stroke-width="2.200"/>'],
   silk: ['#c65b8e', '<path d="M3 9c6-6 12 5 18-1v8c-6 6-12-5-18 1z"/><path d="M3 13c6-6 12 5 18-1" stroke="#f0b6d0" fill="none"/>'],
   silver: ['#d5dde4', '<path d="M4 13h7l2 6H2zM13 13h7l2 6h-9zM8.500 6h7l2 6h-11z" stroke="#8d99a5"/>'],
+  contraband: ['#3d3546', '<path d="M3.500 8h17v12h-17z"/><path d="M3.500 8l3-4h11l3 4" fill="#5a4f66"/><path d="M9 12.500l6 4M15 12.500l-6 4" stroke="#e9e4d8" stroke-width="2" fill="none"/>'],
 };
 const num = (s) => s.replace(/(\d\.\d)00/g, '$1');
 export const icon = (id, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${num(S[id] || S.star)}</svg>`;
-export const goodIcon = (id) => { const g = G[id]; return `<svg class="g" viewBox="0 0 24 24" aria-hidden="true" fill="${g[0]}" stroke="#1d2b30" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round">${num(g[1])}</svg>`; };
-export const AMMO_ICON = { round: 'ball', chain: 'chain', grape: 'grape', fire: 'flame' };
+export const goodIcon = (id) => { const g = G[id] || G.contraband; return `<svg class="g" viewBox="0 0 24 24" aria-hidden="true" fill="${g[0]}" stroke="#1d2b30" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round">${num(g[1])}</svg>`; };
+export const AMMO_ICON = { round: 'ball', double: 'double', chain: 'chain', grape: 'grape', fire: 'flame', bomb: 'bomb' };

@@ -91,10 +91,11 @@ export function stepShip(s, env, world, waves, dt) {
   const wr = G / D;
   // Кренящие моменты: парус, циркуляция, повреждения
   let heel = -wp * s.sailSet * sailHp * env.wind * st.tender + clamp(u * s.r * 0.03, -0.24, 0.24);
+  heel = 0.5 * Math.tanh(heel / 0.5); // в шторм под всеми парусами кренит сильно, но мачты в воду не кладёт
   heel += s.list * (0.1 + 0.5 * s.flood);
   let tr = -thrust * 0.006 + s.trim * s.flood * 0.3;
   s.vp += (ap + wr * tr - s.vp * 0.7) * dt;
-  s.vr += (ar + wr * heel - s.vr * 0.55) * dt;
+  s.vr += (ar + wr * heel - s.vr * (0.55 + Math.max(0, 1.8 - D) * 0.9)) * dt; // плоскодонки гасят качку быстрее
   if (sinking) { s.vr += s.list * 0.35 * Math.min(1, s.sinkT * 0.4) * dt; s.vp += s.trim * 0.12 * dt; }
 
   // — Мели и берег —
