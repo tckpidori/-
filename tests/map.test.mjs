@@ -114,3 +114,30 @@ test('шторм на карте треплет паруса и тормозит
   const g = makeGame(); quiet(g); const s = g.player, v = g.map.fleetSpeed(0); g.env.storm = 1; assert.ok(g.map.fleetSpeed(0) < v * 0.8); const st = g.env.stepMap.bind(g.env); g.env.stepMap = (d, x, z) => { const r = st(d, x, z); g.env.storm = 1; return r; };
   g.map.wait(true); g.map.advance(2); assert.ok(s.sails < s.stats.sails, 'паруса целы'); assert.ok(s.sails >= s.stats.sails * 0.34, 'шторм не должен рвать паруса в клочья'); assert.ok(s.hull >= s.stats.hull * 0.39); assert.equal(s.state, 'ok'); void CONTACT;
 });
+
+test('«Сдавайтесь!»: слабый купец спускает флаг без боя, сильному и патрулю кричать бесполезно', () => {
+  const g = makeGame(); quiet(g); g.replaceShip(g.player, createShip('frigate', { nation: g.profile.nation, role: 'player', capFx: g.captainFxRaw, crewCount: 999 })); if (g.docked) g.leavePort();
+  const E = g.meet, weak = token(g, 'merchant', { nation: 'france', ships: g.map.fleetOf('fisher', 'traders', 1).map((e) => ({ ...e, role: 'merchant' })) });
+  weak.cargo = { sugar: 20 };
+  const ch = E.yieldChance(weak); assert.ok(ch > 0.6 && ch <= 0.92, `шанс ${ch}`);
+  assert.equal(E.yieldChance(token(g, 'patrol', { nation: 'france' })), 0, 'военные без боя не сдаются');
+  const big = token(g, 'merchant', { nation: 'spain', ships: g.map.fleetOf('convoy', 'spain', 5) }); assert.equal(E.yieldChance(big), 0, 'кто сильнее — не сдаётся');
+  // Вариант есть в диалоге; при удаче бой начинается уже со спущенным флагом
+  const h = { token: weak, forced: false }; g.map.hold = h;
+  const opt = E.info(h).options.find((o) => o.id === 'demand'); assert.ok(opt && /Шанс \d+%/.test(opt.note) && /нападением/.test(opt.note), opt && opt.note);
+  const rep = g.profile.rep.france, chance = g.rng.chance; g.rng.chance = () => true;
+  const r = E.choose(h, 'demand'); g.rng.chance = chance;
+  assert.ok(r.battle && r.yielded); assert.equal(g.mode, 'battle'); assert.ok(g.profile.rep.france < rep, 'разбой портит отношения');
+  const ours = g.ships.filter((s) => s.tok === weak); assert.ok(ours.length >= 1 && ours.every((s) => s.state === 'surrendered'));
+  run(g, 2); assert.equal(g.battle.foes, 0); assert.ok(g.battle.canLeave);
+  const l = g.startBoarding(ours[0]).loot; assert.ok(l && l.cargo.sugar > 0, 'груз достаётся без боя');
+  g.takeLoot(l, { sugar: l.cargo.sugar }, 'sink'); assert.ok(g.cargoCount('sugar') > 0);
+  const sum = g.leaveBattle(); assert.equal(g.mode, 'map'); assert.ok(sum);
+});
+test('«Сдавайтесь!» может не сработать: тогда бой, и противник цел', () => {
+  const g = makeGame(); quiet(g); g.replaceShip(g.player, createShip('frigate', { nation: g.profile.nation, role: 'player', capFx: g.captainFxRaw, crewCount: 999 })); if (g.docked) g.leavePort();
+  const t = token(g, 'merchant', { nation: 'holland', tier: 1 }), h = { token: t, forced: false }; g.map.hold = h;
+  assert.ok(g.meet.yieldChance(t) > 0);
+  const chance = g.rng.chance; g.rng.chance = () => false; const r = g.meet.choose(h, 'demand'); g.rng.chance = chance;
+  assert.ok(r.battle && !r.yielded); assert.equal(g.mode, 'battle'); assert.ok(g.ships.filter((s) => s.tok === t).every((s) => s.state === 'ok'));
+});

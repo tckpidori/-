@@ -27,6 +27,15 @@ export class Meet {
     const g = this.g, m = g.map, mine = m.fleetSpeed() / CRUISE, his = m.tokenSpeed(t) / CRUISE;
     return clamp(0.5 + ((mine - his) / his) * 2.2 + g.env.fog * 0.2 + (1 - g.env.daylight) * 0.12, 0.08, 0.92);
   }
+  // Слабый может спустить флаг без единого выстрела: купец охотно, пират скрепя сердце, при охране вдвое реже
+  yieldChance(t) {
+    const g = this.g, m = g.map;
+    if (t.kind !== 'merchant' && t.kind !== 'smuggler' && t.kind !== 'pirate') return 0;
+    const r = m.tokenPower(t) / Math.max(1, m.fleetPower());
+    if (r > 0.8) return 0;
+    const k = (t.kind === 'pirate' ? 0.55 : 1) * (t.ships.some((e) => e.role === 'escort') ? 0.5 : 1) * (1 + 0.5 * g.captain.fear);
+    return clamp((0.95 - r) * 1.15 * k, 0.05, 0.92);
+  }
   tribute(t) { const g = this.g; return Math.max(80, r10(g.profile.gold * 0.15 + 40 * SHIPS[t.ships[0].cls].tier)); }
   fine(t) { return r10(this.g.profile.gold * 0.25 + 100); }
   bribe(t) { return r10(120 + this.g.contrabandSeen() * GOODS.contraband.base * 0.25 + 40 * this.g.threatTier()); }
@@ -45,6 +54,7 @@ export class Meet {
     const g = this.g, m = g.map, t = h.token, d = m.describe(t), foe = m.stance(t) === 'foe', lead = t.ships[0], p = g.profile;
     const sub = `${d.ships}. ${cap(d.power)}.`, o = [];
     const inspect = !foe && h.forced && t.kind === 'patrol';
+    const yc = this.yieldChance(t);
     let text;
     if (inspect) {
       const seen = g.contrabandSeen(), all = g.cargoCount('contraband');
@@ -62,6 +72,7 @@ export class Meet {
       else if (t.kind === 'hunter') text = `Вас выследили. ${sub}`;
       else text = `«Именем короны, спустить флаг!» ${sub}`;
       o.push({ id: 'fight', label: 'К бою!', kind: 'danger' });
+      if (!h.forced && yc > 0) o.push({ id: 'demand', label: 'Потребовать сдачи', note: `Шанс ${Math.round(yc * 100)}%, что сдадутся без боя` });
       if (h.forced) {
         if (t.kind === 'pirate' && !t.hot) { const c = this.tribute(t); o.push({ id: 'pay', label: `Откупиться: ${c}`, off: p.gold < c }); }
         if ((t.kind === 'patrol' || t.kind === 'hunter') && CROWNS.includes(t.nation) && p.rep[t.nation] > -85) { const c = this.fine(t); o.push({ id: 'yield', label: `Сдаться властям: штраф ${c}`, note: 'Запретный груз отберут, но обвинения снимут', off: p.gold < c }); }
@@ -84,6 +95,7 @@ export class Meet {
       else if (t.kind === 'convoy') text = `Галеоны идут плотным строем, орудийные порты охраны открыты. В трюмах — серебро. ${sub}`;
       else text = `${d.title}. ${sub}`;
       if (t.kind !== 'convoy' && t.kind !== 'invasion') o.push({ id: 'news', label: t.kind === 'patrol' ? 'Спросить, спокойно ли в этих водах' : t.kind === 'pirate' ? 'Обменяться слухами' : 'Расспросить о новостях', off: !!t.told, note: t.told ? 'Всё уже рассказали' : '' });
+      if (yc > 0) o.push({ id: 'demand', label: 'Потребовать сдачи', kind: 'danger', note: `Шанс ${Math.round(yc * 100)}%, что сдадутся без боя${c.kind === 'none' ? '' : '. Считается нападением'}` });
       if (t.kind !== 'fisher') o.push({ id: 'attack', label: 'Напасть', kind: 'danger', note: c.text });
       o.push({ id: 'leave', label: 'Идти своим курсом' });
     }
@@ -99,6 +111,12 @@ export class Meet {
       const crime = id === 'attack' ? this.crime(t).kind : h.forced && m.stance(t) !== 'foe' ? 'resist' : 'none';
       g.attackToken(t, { crime, near: false });
       return { battle: true };
+    }
+    if (id === 'demand') {
+      const crime = m.stance(t) === 'foe' ? 'none' : this.crime(t).kind, ok = rng.chance(this.yieldChance(t));
+      g.attackToken(t, { crime, near: true, text: ok ? '' : 'Вместо ответа — залп. К бою!' });
+      if (ok) for (const s of g.ships) if (s.tok === t && s.state === 'ok') g.surrender(s, g.player);
+      return { battle: true, yielded: ok };
     }
     if (id === 'flee') {
       if (rng.chance(this.fleeChance(t))) { t.cd = 1.6; t.chase = null; t.path = null; if (t.nosy) t.checked = true; return end('Ветер на вашей стороне: преследователи отстают и ложатся на другой галс.', 0.8); }
